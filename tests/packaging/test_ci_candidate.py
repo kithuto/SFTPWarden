@@ -62,6 +62,7 @@ def test_documentation_paths_need_only_the_docs_route(routing, paths):
         (["requirements/watcher.txt"], True),
         (["requirements/fuzz.txt"], True),
         (["tools/fuzz_metadata.py"], True),
+        (["tools/fuzz_providers.py"], True),
         ([".github/workflows/fuzz.yml"], True),
     ],
 )
@@ -328,6 +329,7 @@ def test_downloaded_receipt_matches_the_selected_run(routing, tmp_path):
         ("push", "refs/heads/dev", None, None, None, ["requirements/checks.txt"], "release-ci"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/fuzz.txt"], "release-ci"),
         ("push", "refs/heads/dev", None, None, None, ["tools/fuzz_metadata.py"], "release-ci"),
+        ("push", "refs/heads/dev", None, None, None, ["tools/fuzz_providers.py"], "release-ci"),
         ("push", "refs/heads/dev", None, None, None, [".github/dependabot.yml"], "release-ci"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/runtime.txt"], "full"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/watcher.txt"], "full"),
@@ -443,7 +445,7 @@ def test_event_routing_and_original_candidate_identity(
     result = routing.plan(event, event_name, ref, "d" * 40, 99, "test/repo")
     assert result["mode"] == expected
     assert json.loads(result["codeql"]) == routing.codeql_languages(paths)
-    if paths == ["sftpwarden/cli.py"] or paths == ["tools/fuzz_metadata.py"]:
+    if paths in (["sftpwarden/cli.py"], ["tools/fuzz_metadata.py"], ["tools/fuzz_providers.py"]):
         is_dev = base_branch == "dev" or ref == "refs/heads/dev"
         assert result["fuzz"] == str(is_dev).lower()
     assert bool(looked_up) == (expected == "reuse")

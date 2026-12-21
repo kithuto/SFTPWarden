@@ -24,7 +24,12 @@ DOC_FILES = frozenset(
     }
 )
 FUZZ_FILES = frozenset(
-    {".github/workflows/fuzz.yml", "tools/fuzz_metadata.py", "requirements/fuzz.txt"}
+    {
+        ".github/workflows/fuzz.yml",
+        "tools/fuzz_metadata.py",
+        "tools/fuzz_providers.py",
+        "requirements/fuzz.txt",
+    }
 )
 # Only files covered by focused checks may use this route alongside the contributor guide.
 RELEASE_CI_FILES = frozenset(

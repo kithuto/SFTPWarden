@@ -72,13 +72,16 @@ def test_fuzzing_uses_release_routing_and_an_isolated_manual_run() -> None:
     workflow = workflow_data("fuzz.yml")
     assert set(workflow["on"]) == {"workflow_call", "workflow_dispatch"}
     assert workflow["permissions"] == {"contents": "read"}
-    job = workflow["jobs"]["metadata"]
+    job = workflow["jobs"]["providers"]
     assert job["if"] == "github.ref == 'refs/heads/dev' || github.base_ref == 'dev'"
     assert job["timeout-minutes"] <= 5
     commands = "\n".join(step.get("run", "") for step in job["steps"])
     assert "-r requirements/fuzz.txt" in commands
-    assert "python -m tools.fuzz_metadata" in commands
-    assert "-runs=50000" in commands and "-max_total_time=30" in commands
+    assert "-r requirements/watcher.txt" in commands
+    for module, runs, seconds in (("fuzz_metadata", 50000, 30), ("fuzz_providers", 6000, 15)):
+        command = f"python -m tools.{module} -runs={runs} -max_len=512 -max_total_time={seconds}"
+        assert commands.splitlines().count(command) == 1
+        assert f"tools/{module}.py" in str(jobs["release-checks"]["steps"])
 
 
 def test_codeql_uses_the_release_diff_without_running_project_code() -> None:

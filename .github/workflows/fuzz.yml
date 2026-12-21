@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  metadata:
+  providers:
     if: github.ref == 'refs/heads/dev' || github.base_ref == 'dev'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -19,8 +19,10 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.14"
-      - name: Install Atheris
+      - name: Install Atheris and project dependencies
         run: |
-          python -m pip install --require-hashes --only-binary=:all: -r requirements/fuzz.txt
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/fuzz.txt -r requirements/watcher.txt
       - name: Check provider metadata with synthetic inputs
         run: python -m tools.fuzz_metadata -runs=50000 -max_len=512 -max_total_time=30
+      - name: Check JSON, YAML and CSV provider transfers
+        run: python -m tools.fuzz_providers -runs=6000 -max_len=512 -max_total_time=15

@@ -154,20 +154,29 @@ Each selected language runs once per workflow without building the project.
 results, including when reusing a candidate. Review findings in GitHub Code
 Scanning. A successful upload does not mean the scan found no alerts.
 
-### Fuzzing provider metadata
+### Fuzzing provider metadata and transfers
 
 Pushes and pull requests targeting `dev` run Atheris when application code,
 `pyproject.toml`, runtime or watcher dependencies, or the fuzzing setup changes.
 An unavailable diff also triggers the check. A required run must pass before
 validation can succeed. There is no scheduled run or repeat on `main`.
 
-The check generates synthetic JSON metadata and verifies round trips, duplicate
-field rejection and finite numbers. It stops after 50,000 inputs or 30 seconds.
-To run it locally in an isolated Linux x86-64 Python 3.14 environment, use
+Both checks run in one job using synthetic data in memory.
+
+- Metadata checks JSON round trips, duplicate field rejection and finite
+  numbers for up to 50,000 inputs or 30 seconds.
+- Transfers export and import users through the JSON, YAML and CSV codecs
+  for every registered schema. Each run starts with empty and multi-user
+  examples for every format and schema, then tries up to 6,000 inputs or
+  15 seconds. The complete model must survive, including user order, IDs,
+  upload directories, comments and disabled flags.
+
+To run both checks in an isolated Linux x86-64 Python 3.14 environment, use
 
 ```bash
-python -m pip install --require-hashes --only-binary=:all: -r requirements/fuzz.txt
+python -m pip install --require-hashes --only-binary=:all: -r requirements/fuzz.txt -r requirements/watcher.txt
 python -m tools.fuzz_metadata -runs=50000 -max_len=512 -max_total_time=30
+python -m tools.fuzz_providers -runs=6000 -max_len=512 -max_total_time=15
 ```
 
 Once the workflow is on the default branch, select **Actions → Fuzzing → Run

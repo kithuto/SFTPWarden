@@ -124,7 +124,10 @@ jobs:
             tests/packaging/test_promotion_guards.py
             tests/packaging/test_workflows.py
           )
-          helpers=(tools/ci_candidate.py tools/pypi_candidate.py tools/lock_requirements.py tools/fuzz_metadata.py)
+          helpers=(
+            tools/ci_candidate.py tools/pypi_candidate.py tools/lock_requirements.py
+            tools/fuzz_metadata.py tools/fuzz_providers.py
+          )
           ruff check "${helpers[@]}" "${suites[@]}"
           ruff format --check "${helpers[@]}" "${suites[@]}"
           python -m pytest --confcutdir=tests/packaging "${suites[@]}"
