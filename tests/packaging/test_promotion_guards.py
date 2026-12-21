@@ -369,7 +369,13 @@ def test_github_asset_missing_or_conflicting_digest_stops_promotion(
     def request(path):
         if "/git/ref/" in path:
             return {"object": {"type": "commit", "sha": "a" * 40}}
-        return {"assets": [{"name": "artifact-manifest.json", "digest": digest}]}
+        return {
+            "tag_name": f"v{VERSION}",
+            "draft": False,
+            "prerelease": False,
+            "immutable": True,
+            "assets": [{"name": "artifact-manifest.json", "state": "uploaded", "digest": digest}],
+        }
 
     monkeypatch.setattr(module, "request", request)
     with pytest.raises(RuntimeError, match="assets differ"):
@@ -395,7 +401,13 @@ def test_release_bundle_recovery_verifies_all_assets_and_rejects_mismatches(
     def request(path):
         if "/git/ref/" in path:
             return {"object": {"type": "commit", "sha": commit}}
-        return {"assets": assets}
+        return {
+            "tag_name": f"v{VERSION}",
+            "draft": False,
+            "prerelease": False,
+            "immutable": True,
+            "assets": [dict(asset, state="uploaded") for asset in assets],
+        }
 
     def run(cmd, **kwargs):
         assert kwargs["check"] is True
@@ -441,6 +453,168 @@ def test_invalid_attestation_blocks_even_a_new_release(promotion_tools, monkeypa
     monkeypatch.setattr(module, "request", lambda _: None)
     with pytest.raises(subprocess.CalledProcessError):
         module.check(release_files, "owner/repo", VERSION, "b" * 40, bundle=bundle)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "new",
+        "retry",
+        "missing",
+        "extra",
+        "duplicate",
+        "changed",
+        "uploading",
+        "other-commit",
+        "other-id",
+        "other-author",
+        "ambiguous",
+        "prerelease",
+        "no-draft",
+        "mutable",
+        "locked",
+    ],
+)
+def test_only_complete_matching_drafts_can_be_locked(
+    promotion_tools, monkeypatch, release_files, case
+):
+    module = promotion_tools.github_candidate
+    bundle = release_files.parent / module.BUNDLE
+    original = b"original proof"
+    bundle.write_bytes(original)
+    commit = "b" * 40
+    published = case in {"mutable", "locked"}
+    assets = [
+        {
+            "name": file.name,
+            "id": i,
+            "digest": "sha256:" + hashlib.sha256(file.read_bytes()).hexdigest(),
+            "state": "uploaded",
+        }
+        for i, file in enumerate([*module.release_files(release_files), bundle], start=1)
+    ]
+    release = {
+        "id": 42,
+        "tag_name": f"v{VERSION}",
+        "target_commitish": commit,
+        "draft": not published,
+        "immutable": case == "locked",
+        "prerelease": case == "prerelease",
+        "author": {"login": "github-actions[bot]"},
+        "assets": assets,
+    }
+    if case == "missing":
+        assets.pop()
+    elif case == "extra":
+        assets.append(dict(assets[0], name="unexpected"))
+    elif case == "duplicate":
+        assets.append(assets[0])
+    elif case == "changed":
+        assets[0]["digest"] = "sha256:" + "1" * 64
+    elif case == "uploading":
+        assets[0]["state"] = "starter"
+    elif case == "other-commit":
+        release["target_commitish"] = "a" * 40
+    elif case == "other-author":
+        release["author"]["login"] = "other"
+
+    def request(path):
+        if "/git/ref/" in path:
+            return {"object": {"type": "commit", "sha": commit}} if published else None
+        if "/releases/tags/" in path:
+            return release if published else None
+        assert "/releases?per_page=" in path
+        if case == "no-draft":
+            return []
+        return [release, release] if case == "ambiguous" else [release]
+
+    writes = []
+
+    def run(cmd, **kwargs):
+        assert kwargs["check"]
+        if cmd[:3] == ["gh", "attestation", "verify"]:
+            assert bundle.read_bytes() == original
+        elif cmd[:3] == ["gh", "api", "repos/owner/repo/releases/assets/5"]:
+            return SimpleNamespace(stdout=original)
+        else:
+            writes.append(cmd)
+
+    monkeypatch.setattr(module, "request", request)
+    monkeypatch.setattr(module.subprocess, "run", run)
+    args = (release_files, "owner/repo", VERSION, commit)
+    if case == "retry":
+        bundle.write_bytes(b"fresh proof")
+        assert not module.check(*args, bundle=bundle, prepare=True)
+        assert bundle.read_bytes() == original
+    if case in {"new", "retry"}:
+        module.check(*args, bundle=bundle, publish_draft=42)
+        assert writes == [
+            [
+                "gh",
+                "api",
+                "--method",
+                "PATCH",
+                "repos/owner/repo/releases/42",
+                "-F",
+                "draft=false",
+                "--silent",
+            ]
+        ]
+        return
+    if case == "locked":
+        assert module.check(*args, bundle=bundle, prepare=True)
+        assert module.check(*args, bundle=bundle, complete=True)
+    else:
+        with pytest.raises(RuntimeError):
+            if case == "mutable":
+                module.check(*args, bundle=bundle, complete=True)
+            else:
+                module.check(*args, bundle=bundle, publish_draft=99 if case == "other-id" else 42)
+    assert not writes
+
+
+def test_github_release_retry_only_waits_for_visibility(
+    promotion_tools, monkeypatch, release_files
+):
+    module = promotion_tools.github_candidate
+    argv = [
+        "github_candidate.py",
+        str(release_files),
+        "--repository",
+        "owner/repo",
+        "--version",
+        VERSION,
+        "--commit",
+        "a" * 40,
+        "--bundle",
+        module.BUNDLE,
+    ]
+    monkeypatch.setattr(sys, "argv", [*argv, "--complete"])
+    delays = []
+    monkeypatch.setattr(module.time, "sleep", delays.append)
+    results = iter([module.ReleaseNotReady(), True, RuntimeError("digest conflict")])
+
+    def check(*args, **kwargs):
+        assert kwargs["complete"]
+        result = next(results)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(module, "check", check)
+    module.main()
+    with pytest.raises(RuntimeError, match="digest conflict"):
+        module.main()
+    assert delays == [3]
+
+    monkeypatch.setattr(sys, "argv", [*argv, "--publish-draft", "42"])
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_SHA", "a" * 40)
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/dev")
+    with pytest.raises(SystemExit) as error:
+        module.main()
+    assert error.value.code == 2
 
 
 @pytest.mark.parametrize("fault", ["none", "image", "index", "chart", "missing", "drift"])

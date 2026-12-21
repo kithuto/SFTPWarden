@@ -258,6 +258,17 @@ workflow run to reuse its verified candidate artifacts. A new run may have to
 rebuild if the trusted dev artifacts are unavailable, and may correctly refuse
 to replace already published bytes.
 
+Keep GitHub release immutability enabled and block updates and deletions of
+`refs/tags/v*` without bypasses. The release workflow needs permission to
+create new tags. It checks the draft's target commit, the signed attestation
+and all five asset digests before publishing. Docker `latest` advances only
+after GitHub reports an immutable release with the expected tag and files.
+
+A retry can fill missing files in a matching GitHub Actions draft or reuse
+an identical immutable release. Investigate conflicting files or tags before
+retrying. Correct a shipped artifact in a new patch release. The tag rule
+covers older versions too, but immutability only applies to new releases.
+
 If a release was never published and its version is already on `main`, open
 Actions → Release candidate → Run workflow, select `main`, and enable
 `Publish or recover the current version (main only)`. This is an explicit

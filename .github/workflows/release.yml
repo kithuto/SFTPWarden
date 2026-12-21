@@ -651,6 +651,7 @@ jobs:
   complete-release:
     env:
       CANDIDATE_COMMIT: ${{ needs.version.outputs.candidate_commit }}
+      VERSION: ${{ needs.version.outputs.version }}
     needs: [version, publication-preflight, publish-images, published-smoke, sign-oci]
     if: >-
       ${{ !cancelled() && needs.version.result == 'success' &&
@@ -663,6 +664,8 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: candidate-packages
@@ -678,23 +681,23 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Advance latest only after every versioned artifact and smoke gate
+      - name: Check existing releases and recover a matching draft
+        id: prepare
         env:
-          VERSION: ${{ needs.version.outputs.version }}
           GITHUB_TOKEN: ${{ github.token }}
           CONFIGS: ${{ toJSON(needs.publish-images.outputs) }}
           SIGNED_TARGETS: ${{ needs.sign-oci.outputs.targets }}
-          SIGNED_RUNTIME: ${{ needs.sign-oci.outputs.runtime }}
-          SIGNED_WATCHER: ${{ needs.sign-oci.outputs.watcher }}
         run: |
           python tools/release_artifacts.py verify dist --commit "$CANDIDATE_COMMIT"
-          python tools/github_candidate.py dist --repository "$GITHUB_REPOSITORY" --version "$VERSION" --commit "$GITHUB_SHA" --bundle proof/provenance.sigstore.json
+          python tools/github_candidate.py dist --repository "$GITHUB_REPOSITORY" --version "$VERSION" --commit "$GITHUB_SHA" --bundle proof/provenance.sigstore.json --prepare
           python tools/sign_release.py check
-          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
-          python tools/promote_index.py "$repository" "$VERSION" --latest "$SIGNED_RUNTIME"
-          python tools/promote_index.py "$repository-watcher" "$VERSION" --latest "$SIGNED_WATCHER"
-      - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+      - name: Stage assets without locking an incomplete release
+        id: draft
+        if: steps.prepare.outputs.published == 'false'
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
+          draft: true
+          fail_on_unmatched_files: true
           tag_name: v${{ needs.version.outputs.version }}
           target_commitish: ${{ github.sha }}
           overwrite_files: false
@@ -705,11 +708,24 @@ jobs:
             dist/artifact-manifest.json
             proof/provenance.sigstore.json
           generate_release_notes: true
-      - name: Verify the completed release tag and exact asset digests
+      - name: Publish only the verified draft
+        if: steps.prepare.outputs.published == 'false'
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          DRAFT_ID: ${{ steps.draft.outputs.id }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python tools/github_candidate.py dist --repository "$GITHUB_REPOSITORY" --version "$VERSION" --commit "$GITHUB_SHA" --bundle proof/provenance.sigstore.json --publish-draft "$DRAFT_ID"
+      - name: Confirm release immutability, tag and asset digests
+        env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python tools/github_candidate.py dist --repository "$GITHUB_REPOSITORY" --version "$VERSION" --commit "$GITHUB_SHA" --bundle proof/provenance.sigstore.json --complete
+      - name: Advance latest to the signed indexes after GitHub locks the release
+        env:
+          SIGNED_RUNTIME: ${{ needs.sign-oci.outputs.runtime }}
+          SIGNED_WATCHER: ${{ needs.sign-oci.outputs.watcher }}
+        run: |
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
+          python tools/promote_index.py "$repository" "$VERSION" --latest "$SIGNED_RUNTIME"
+          python tools/promote_index.py "$repository-watcher" "$VERSION" --latest "$SIGNED_WATCHER"
 
   publication-gate:
     name: Publication aggregate

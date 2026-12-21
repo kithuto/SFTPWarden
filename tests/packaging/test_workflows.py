@@ -395,12 +395,32 @@ def test_signatures_are_bound_to_main_and_required_before_latest() -> None:
         f"{role}_{arch}" for role in ("runtime", "watcher") for arch in ("amd64", "arm64")
     }
     assert "tools/sign_release.py sign" in str(sign["steps"])
+    commands = "\n".join(step.get("run", "") for step in complete["steps"])
+    assert commands.index("sign_release.py check") < commands.index("--latest")
+    assert commands.index("--bundle") < commands.index("--latest")
     advancement = next(s["run"] for s in complete["steps"] if "--latest" in s.get("run", ""))
-    assert advancement.index("sign_release.py check") < advancement.index("--latest")
-    assert advancement.index("--bundle") < advancement.index("--latest")
     assert (
         '--latest "$SIGNED_RUNTIME"' in advancement and '--latest "$SIGNED_WATCHER"' in advancement
     )
+
+
+def test_release_is_checked_as_a_draft_and_locked_before_latest() -> None:
+    steps = workflow_data("release.yml")["jobs"]["complete-release"]["steps"]
+    upload = next(step for step in steps if "action-gh-release@" in step.get("uses", ""))
+    assert upload["with"]["draft"] is True
+    assert upload["with"]["fail_on_unmatched_files"] is True
+    assert upload["with"]["overwrite_files"] is False
+    assert upload["if"] == "steps.prepare.outputs.published == 'false'"
+    publish = next(step for step in steps if "--publish-draft" in step.get("run", ""))
+    assert publish["if"] == upload["if"]
+    assert publish["env"]["DRAFT_ID"] == "${{ steps.draft.outputs.id }}"
+    assert '--publish-draft "$DRAFT_ID"' in publish["run"]
+    prepare = next(step for step in steps if "--prepare" in step.get("run", ""))
+    verify = next(step for step in steps if "--complete" in step.get("run", ""))
+    latest = next(step for step in steps if "--latest" in step.get("run", ""))
+    assert steps.index(prepare) < steps.index(upload) < steps.index(publish)
+    assert steps.index(publish) < steps.index(verify) < steps.index(latest)
+    assert "if" not in verify
 
 
 def test_publication_chain_handles_skipped_ancestors_without_ignoring_failed_gates() -> None:
