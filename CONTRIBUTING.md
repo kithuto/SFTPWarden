@@ -119,7 +119,10 @@ selects the work from the complete Git diff:
   images or starting Docker/Kubernetes environments. This covers `docs/`, the
   root documentation files. For a PR, the complete diff against its target must
   be documentation-only, not just its latest commit.
-- Changes confined to the release and fuzzing workflows, their helpers, the lock generator,
+- Changes confined to workflow YAML files run actionlint, workflow policy
+  tests and CodeQL for Actions. They skip platform tests, builds, fuzzing and
+  external release validation. The aggregate check still gates the merge.
+- Workflow changes combined with release or fuzzing helpers, the lock generator,
   their policy tests or Dependabot configuration run focused lint and tests.
   The contributor guide may accompany these changes.
   The exact list is `RELEASE_CI_FILES` in
@@ -146,7 +149,7 @@ selects the work from the complete Git diff:
 The release workflow selects CodeQL scans from the complete diff on pushes
 and pull requests to `dev` and `main`. Python files and `pyproject.toml` select
 Python. Workflow YAML and local action definitions select GitHub Actions.
-Changes to `release.yml` itself, manual runs and unavailable diffs select both.
+Manual runs and unavailable diffs select both languages.
 Markdown-only changes skip CodeQL. There is no separate scheduled scan.
 
 Each selected language runs once per workflow without building the project.
