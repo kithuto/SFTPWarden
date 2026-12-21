@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
+import tomllib
 from pathlib import Path
 
 import yaml
@@ -293,7 +297,61 @@ def test_reused_artifacts_keep_original_provenance_and_are_rescanned_once() -> N
     assert all("--no-cache-filter base " in s["run"] for s in builds)
     assert "docker load" in str(scans["steps"])
     assert "trivy-action@" not in workflow_text("docker.yml")
-    assert set(workflow_data("scorecard.yml")["on"]) == {"schedule", "workflow_dispatch"}
+
+
+def test_scorecard_only_scans_main_releases_and_scheduled_or_manual_runs() -> None:
+    workflow = workflow_data("scorecard.yml")
+    assert set(workflow["on"]) == {"push", "schedule", "workflow_dispatch"}
+    assert workflow["on"]["push"] == {"branches": ["main"], "paths": ["pyproject.toml"]}
+    assert workflow["permissions"] == {"contents": "read"}
+    version = workflow["jobs"]["version"]
+    assert version["if"] == "github.event_name == 'push'"
+    assert version["outputs"]["increased"] == "${{ steps.compare.outputs.increased }}"
+    assert version["steps"][0]["with"]["fetch-depth"] == 0
+    assert version["steps"][1]["id"] == "compare"
+    assert version["steps"][1]["env"]["BEFORE"] == "${{ github.event.before }}"
+    job = workflow["jobs"]["scorecard"]
+    assert job["needs"] == "version"
+    assert job["if"] == (
+        "github.ref == 'refs/heads/main' && !cancelled() && "
+        "(github.event_name != 'push' || needs.version.outputs.increased == 'true')"
+    )
+    checkout, scan, upload = job["steps"]
+    assert checkout["with"]["persist-credentials"] is False
+    assert scan["uses"].startswith("ossf/scorecard-action@")
+    assert scan["with"]["publish_results"] is True
+    assert upload["uses"].startswith("github/codeql-action/upload-sarif@")
+    assert upload["with"]["sarif_file"] == scan["with"]["results_file"]
+
+
+def test_scorecard_compares_numeric_project_versions(tmp_path: Path) -> None:
+    step = workflow_data("scorecard.yml")["jobs"]["version"]["steps"][1]
+    assert step["shell"] == "python3 -I {0}"
+    project = Path("pyproject.toml").read_text()
+    current = tomllib.loads(project)["project"]["version"]
+    major, minor, patch = map(int, current.split("."))
+    manifest = tmp_path / "pyproject.toml"
+    manifest.write_text(project)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "pyproject.toml"], cwd=tmp_path, check=True)
+    before = subprocess.check_output(["git", "write-tree"], cwd=tmp_path, text=True).strip()
+    output = tmp_path / "output"
+    for version, expected in (
+        (current, "false"),
+        (f"{major}.{minor}.{patch + 1}", "true"),
+        (f"{major}.{minor + 1}.0", "true"),
+        (f"{major + 1}.0.0", "true"),
+        (f"{major - 1}.{minor}.{patch}", "false"),
+    ):
+        manifest.write_text(f'[project]\nname = "test"\nversion = "{version}"\n')
+        output.write_text("")
+        subprocess.run(
+            [sys.executable, "-I", "-c", step["run"]],
+            cwd=tmp_path,
+            env={"PATH": os.environ["PATH"], "BEFORE": before, "GITHUB_OUTPUT": str(output)},
+            check=True,
+        )
+        assert output.read_text().strip() == f"increased={expected}"
 
 
 def test_candidate_images_are_built_once_and_tested_on_native_platforms() -> None:

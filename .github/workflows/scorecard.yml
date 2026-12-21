@@ -1,6 +1,9 @@
 name: OpenSSF Scorecard
 
 on:
+  push:
+    branches: [main]
+    paths: [pyproject.toml]
   schedule:
     - cron: "23 4 * * 1"
   workflow_dispatch:
@@ -9,7 +12,43 @@ permissions:
   contents: read
 
 jobs:
+  # Keep shell steps out of the privileged Scorecard job.
+  version:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      increased: ${{ steps.compare.outputs.increased }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: compare
+        env:
+          BEFORE: ${{ github.event.before }}
+        shell: python3 -I {0}
+        run: |
+          import os
+          import subprocess
+          import tomllib
+          from pathlib import Path
+
+          def version(text):
+              major, minor, patch = tomllib.loads(text)["project"]["version"].split(".")
+              return int(major), int(minor), int(patch)
+
+          previous = subprocess.check_output(
+              ["git", "show", os.environ["BEFORE"] + ":pyproject.toml"], text=True
+          )
+          increased = version(Path("pyproject.toml").read_text()) > version(previous)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"increased={str(increased).lower()}", file=output)
+
   scorecard:
+    needs: version
+    if: >-
+      github.ref == 'refs/heads/main' && !cancelled() &&
+      (github.event_name != 'push' || needs.version.outputs.increased == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: read
