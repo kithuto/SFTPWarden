@@ -328,6 +328,13 @@ def test_external_groups_reuse_verified_images_and_do_not_serialize_clusters() -
     assert set(jobs["external"]["needs"]) == {"packages", "images"}
     assert "run_release_gates.py contracts" in str(jobs["contracts"])
     external = workflow_data("external.yml")["jobs"]["external"]
+    setup_python = next(
+        step
+        for step in external["steps"]
+        if step.get("uses", "").startswith("actions/setup-python@")
+    )
+    tool_cache = setup_python["env"]["AGENT_TOOLSDIRECTORY"]
+    assert "matrix.group == 'deployment'" in tool_cache and "runner.temp" in tool_cache
     assert set(external["strategy"]["matrix"]["arch"]) == {"amd64", "arm64"}
     assert set(external["strategy"]["matrix"]["group"]) == {
         "policy",

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -14,8 +15,11 @@ from uuid import uuid4
 
 import pytest
 
+from sftpwarden.security.passwords import hash_password
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
-TEST_HASH = "$6$rounds=500000$saltstring$hashvalue"
+# Alpine's chpasswd validates the full SHA-512 crypt record on batch recreation.
+TEST_HASH = hash_password(secrets.token_urlsafe(32))
 PUBLIC_KEY_1 = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFMsDFmvcbuEKKQ2nRx6M4jxyJuS9KoOesN7GyrXw+d+"
 PUBLIC_KEY_2 = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGv5cJFgm0ffn6oHXkIseBv94l3DX7v+2vbF0+qWC+M6"
 PUBLIC_KEY_3 = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO4yPXotP3j1CbR8K0q0gMB5l+dDIw21jyWrsXIwLFO2"

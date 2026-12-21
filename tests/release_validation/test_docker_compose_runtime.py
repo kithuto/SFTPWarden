@@ -367,23 +367,28 @@ def test_docker_compose_deploy_refresh_health_and_sftp_round_trip(
     assert sftp_upload_succeeds()
     assert sftp_upload_succeeds("charlie", charlie_key)
     if provider_kind == "yaml" and bind_host == "127.0.0.1":
-        # Source deploys invoke a build. Pin an actual registry artifact to prove
-        # the next config-only deploy also recreates an unchanged image.
-        fixed_image = fixed_image or publish_fixed_test_image(
-            cleanup_stack, unique_name, container_name
-        )
-        desired = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-        desired["docker"]["image"] = fixed_image
-        config_path.write_text(yaml.safe_dump(desired), encoding="utf-8")
+        # Recreate all three accounts with password authentication still enabled.
+        # A source build first needs to switch to a fixed registry image.
+        if fixed_image is None:
+            fixed_image = publish_fixed_test_image(cleanup_stack, unique_name, container_name)
+            assert_ok(cli.run("config", "docker.image", fixed_image, "--context", "compose"))
         assert_ok(cli.run("deploy", "--context", "compose", "--yes", timeout=900))
-        container_id = run_external(["docker", "inspect", "-f", "{{.Id}}", container_name]).stdout
+        recreated = run_external(["docker", "inspect", "-f", "{{.Id}}", container_name]).stdout
+        assert recreated != container_id
+        restarts = run_external(["docker", "inspect", "-f", "{{.RestartCount}}", container_name])
+        assert restarts.stdout.strip() == "0"
+        run_external(["docker", "exec", container_name, "id", "bob"], timeout=60)
         # Daemon config changes alone do not alter the image or Compose service.
         image_before = run_external(
             ["docker", "inspect", "-f", "{{.Image}}", container_name]
         ).stdout
+        assert image_before.strip() == docker_image_id(fixed_image)
+        if candidate:
+            assert image_before.strip() == docker_image_id(candidate)
         daemon_before = run_external(
             ["docker", "exec", container_name, "cat", "/etc/ssh/sshd_config"]
         ).stdout
+        assert "PasswordAuthentication yes" in daemon_before
         assert_ok(cli.run("config", "auth.allow_password", "false", "--context", "compose"))
         pending = cli.run("refresh", "--context", "compose", "--json", timeout=60)
         assert_ok(pending)
@@ -411,8 +416,7 @@ def test_docker_compose_deploy_refresh_health_and_sftp_round_trip(
         )
         assert_ok(cli.run("deploy", "--context", "compose", "--yes", timeout=900))
         assert (
-            run_external(["docker", "inspect", "-f", "{{.Id}}", container_name]).stdout
-            != container_id
+            run_external(["docker", "inspect", "-f", "{{.Id}}", container_name]).stdout != recreated
         )
         assert (
             run_external(["docker", "inspect", "-f", "{{.Image}}", container_name]).stdout
@@ -421,3 +425,4 @@ def test_docker_compose_deploy_refresh_health_and_sftp_round_trip(
         effective = run_external(["docker", "exec", container_name, "sshd", "-T"]).stdout
         assert "passwordauthentication no" in effective
         assert sftp_upload_succeeds()
+        assert sftp_upload_succeeds("charlie", charlie_key)
