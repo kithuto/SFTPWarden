@@ -430,26 +430,6 @@ def test_external_groups_reuse_verified_images_and_do_not_serialize_clusters() -
     assert 'run_release_gates.py "$GROUP"' in commands
 
 
-def test_security_promotion_uses_trusted_code_after_successful_dev_validation() -> None:
-    workflow = workflow_data("security-promotion.yml")
-    assert workflow["on"] == {
-        "workflow_run": {
-            "workflows": [workflow_data("release.yml")["name"]],
-            "branches": ["dev"],
-            "types": ["completed"],
-        }
-    }
-    job = workflow["jobs"]["promote"]
-    assert "workflow_run.conclusion == 'success'" in job["if"]
-    assert "workflow_run.head_repository.full_name == github.repository" in job["if"]
-    checkout, check, promotion = job["steps"]
-    assert checkout["with"]["ref"] == "${{ github.sha }}"
-    assert checkout["with"]["persist-credentials"] is False
-    assert "secrets." not in str([checkout, check])
-    assert promotion["if"] == "steps.patch.outputs.eligible == 'true'"
-    assert promotion["env"]["GH_TOKEN"] == "${{ secrets.SECURITY_PROMOTION_TOKEN }}"
-
-
 def test_external_actions_are_immutable_and_failure_gates_are_not_waived() -> None:
     for path in Path(".github/workflows").glob("*.yml"):
         workflow = workflow_data(path.name)

@@ -344,28 +344,13 @@ in CI. For a local rebuild, use `docker build --no-cache-filter base` with
 the appropriate Dockerfile. Promotion reuses the tested images unchanged.
 Existing servers need an explicit deployment after the management upgrade.
 
-### Automatic security promotion
+### Releasing a security patch
 
-Use the exact commit subject printed by the helper, for example
-`security: release 1.4.1`. When squashing a PR into `dev`, keep that subject.
-GitHub's trailing PR number is allowed. Other commits follow normal promotion.
-
-The security patch must be a single commit on top of a tree matching `main`.
-After **Release candidate** passes on a push to `dev`, **Promote security patch**
-opens a `dev` → `main` PR. It waits for the PR workflow to succeed and verifies
-both branch tips, the original successful run and the proposed merge tree before
-requesting a merge commit for the validated revision. A blocked review, existing
-manual PR or changed branch needs maintainer attention. The push to `main`
-starts the usual gated publication to PyPI, GHCR and GitHub Releases. Check
-**Publication aggregate** before announcing the patch.
-
-For initial setup, merge the workflow into the default branch through a reviewed
-PR. Configure the Actions secret `SECURITY_PROMOTION_TOKEN` with a fine-grained
-token scoped to this repository, with Actions read, Contents read/write and
-Pull requests read/write. Use a bot without protection bypass privileges.
-Enable merge commits and require **Release aggregate** on `main`. The built-in
-`GITHUB_TOKEN` cannot trigger the downstream push workflow. Never put the token
-in a commit, PR body or workflow input.
+Review the patch in `dev`. When ready, open a pull request from `dev` to
+`main`, wait for **Release aggregate** to pass and merge it manually.
+The version change on `main` starts the usual gated publication to PyPI,
+GHCR and GitHub Releases. Check **Publication aggregate** before announcing
+the patch.
 
 ## Documentation Guidelines
 
