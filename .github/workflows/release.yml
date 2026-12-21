@@ -540,26 +540,3 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
         run: python tools/ci_candidate.py publication-gate
-
-  sync-dev:
-    name: Fast-forward dev after publication
-    needs: publication-gate
-    if: >-
-      !cancelled() && needs.publication-gate.result == 'success' &&
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    environment: dev-sync
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Advance dev only if it has no unpublished commits
-        env:
-          GH_TOKEN: ${{ secrets.DEV_SYNC_TOKEN }}
-        run: python3 tools/sync_dev.py

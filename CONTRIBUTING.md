@@ -264,26 +264,6 @@ in CI. For a local rebuild, use `docker build --no-cache-filter base` with
 the appropriate Dockerfile. Promotion reuses the tested images unchanged.
 Existing servers need an explicit deployment after the management upgrade.
 
-### Keeping dev aligned after publication
-
-Use **Create a merge commit** for `dev` → `main` releases. After **Publication
-aggregate** succeeds, an owner-triggered publication fast-forwards `dev` to the
-published commit. Both the original actor and anyone rerunning the workflow
-must be the repository owner. A PR, a validation-only run or a failed release
-cannot trigger this job.
-
-The job leaves `dev` unchanged if it has independent commits, already matches
-the release or `main` has moved. GitHub checks the fast-forward again at write
-time. A conflicting push fails the update without rewriting history. Squash
-merges can leave the branches divergent even when the files match.
-
-On this personal repository, restrict the `dev-sync` Actions environment to
-the `main` branch. Store `DEV_SYNC_TOKEN` there as an owner-issued fine-grained
-token limited to this repository with **Contents** read and write access.
-The job verifies the token's account. A missing secret produces a warning and
-leaves the branches untouched. If a sync fails, check the branch tips and
-credential before rerunning the failed job. Do not force-push to resolve it.
-
 ### Automatic security promotion
 
 Use the exact commit subject printed by the helper, for example

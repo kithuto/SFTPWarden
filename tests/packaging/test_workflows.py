@@ -350,26 +350,6 @@ def test_external_groups_reuse_verified_images_and_do_not_serialize_clusters() -
     assert 'run_release_gates.py "$GROUP"' in commands
 
 
-def test_dev_sync_requires_a_successful_owner_publication_on_main() -> None:
-    job = workflow_data("release.yml")["jobs"]["sync-dev"]
-    assert job["needs"] == "publication-gate"
-    for guard in (
-        "!cancelled()",
-        "needs.publication-gate.result == 'success'",
-        "github.ref == 'refs/heads/main'",
-        "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
-        "github.actor == github.repository_owner",
-        "github.triggering_actor == github.repository_owner",
-    ):
-        assert guard in job["if"]
-    assert job["environment"] == "dev-sync"
-    assert job["permissions"] == {"contents": "read"}
-    checkout, sync = job["steps"]
-    assert checkout["with"] == {"ref": "${{ github.sha }}", "persist-credentials": False}
-    assert sync["env"] == {"GH_TOKEN": "${{ secrets.DEV_SYNC_TOKEN }}"}
-    assert sync["run"] == "python3 tools/sync_dev.py"
-
-
 def test_security_promotion_uses_trusted_code_after_successful_dev_validation() -> None:
     workflow = workflow_data("security-promotion.yml")
     assert workflow["on"] == {
