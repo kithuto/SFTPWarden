@@ -44,11 +44,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - id: version
         name: Route changes and identify a verified candidate
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python tools/ci_candidate.py plan
+      - name: Check Python dependency locks across supported versions
+        if: steps.version.outputs.check_locks == 'true'
+        timeout-minutes: 5
+        run: |
+          python -m venv "$RUNNER_TEMP/lock-check"
+          export PATH="$RUNNER_TEMP/lock-check/bin:$PATH"
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/lock.txt
+          python tools/lock_requirements.py --check
 
   ordinary:
     needs: version
