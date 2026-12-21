@@ -157,10 +157,12 @@ def test_kubernetes_candidate_cleanup_is_registered_before_creation(monkeypatch,
 
     monkeypatch.setattr(kube, "write_resource", create)
     monkeypatch.setattr(kube, "get_resource", lambda *a: {**state, "status": {"phase": status}})
-    monkeypatch.setattr(kube, "request", lambda c, args: calls.append(args) or b"1.4.0\n")
+    monkeypatch.setattr(
+        kube, "request", lambda c, args: calls.append(args) or f"{get_version()}\n".encode()
+    )
     config = SFTPWardenConfig.model_validate({"project": {"name": "test"}})
     if status == "Succeeded":
-        assert update_artifacts.kubernetes_candidate(config, "candidate") == "1.4.0"
+        assert update_artifacts.kubernetes_candidate(config, "candidate") == get_version()
     else:
         with pytest.raises(SFTPWardenError):
             update_artifacts.kubernetes_candidate(config, "candidate")
@@ -171,7 +173,7 @@ def test_kubernetes_candidate_cleanup_is_registered_before_creation(monkeypatch,
 
 def test_preparation_failure_keeps_watcher_running_and_preserves_plan(tmp_path, monkeypatch):
     path = tmp_path / "operation.json"
-    plan = {"cli": {"target": "1.4.0"}, "installation": {"manager": "pip"}}
+    plan = {"cli": {"target": get_version()}, "installation": {"manager": "pip"}}
     path.write_text(json.dumps({"plan": plan}))
     monkeypatch.setattr(watcher, "pause_watcher", lambda: pytest.fail("stopped before preparation"))
     monkeypatch.setattr(
@@ -231,9 +233,9 @@ def test_manager_identity_and_provider_requirement(monkeypatch, tmp_path):
     with pytest.raises(SFTPWardenError, match="does not own"):
         installation.manager_directory(["manager", "dir"], tmp_path / "other")
     requirement = installation.release_requirement(
-        "1.4.0", ["PyMySQL", "psycopg-binary", "pymongo"]
+        get_version(), ["PyMySQL", "psycopg-binary", "pymongo"]
     )
-    assert requirement == "sftpwarden[mysql,postgres,mongodb]==1.4.0"
+    assert requirement == f"sftpwarden[mysql,postgres,mongodb]=={get_version()}"
 
 
 def test_deployment_settings_changed_after_confirmation_are_rejected(

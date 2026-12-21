@@ -16,6 +16,7 @@ from sftpwarden.cli_commands import upgrade as commands
 from sftpwarden.config import load_config, write_config
 from sftpwarden.services import deployment_upgrade as deploy
 from sftpwarden.services import installation, release_fetch, releases, upgrade, upgrade_worker
+from sftpwarden.services.update_compatibility import bundled_compatibility
 from sftpwarden.system.commands import CommandResult
 from sftpwarden.utils._version import get_version
 from sftpwarden.utils.errors import SFTPWardenError
@@ -98,17 +99,17 @@ def test_discovery_cache_and_fresh_check(monkeypatch):
 
     def fetch(command, **kwargs):
         calls.append((command, kwargs))
-        return SimpleNamespace(returncode=0, stdout='{"version":"1.4.0"}')
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"version": get_version()}))
 
     monkeypatch.setattr(releases.subprocess, "run", fetch)
-    assert releases.discover_release()["version"] == "1.4.0"
-    assert releases.discover_release()["version"] == "1.4.0"
+    assert releases.discover_release()["version"] == get_version()
+    assert releases.discover_release()["version"] == get_version()
     assert len(calls) == 1
     assert calls[0][1]["timeout"] <= 1.7
     assert releases.discover_release(fresh=True)["status"] == "available"
     assert len(calls) == 2
     assert releases.discover_release(target="1.3.0")["status"] == "unavailable"
-    assert releases.discover_release()["version"] == "1.4.0"
+    assert releases.discover_release()["version"] == get_version()
 
 
 @pytest.mark.parametrize("failure", ["timeout", "malformed", "exit", "unavailable"])
@@ -135,7 +136,9 @@ def test_corrupt_expired_and_wrong_python_cache_are_rechecked(monkeypatch):
     monkeypatch.setattr(
         releases.subprocess,
         "run",
-        lambda *a, **kw: SimpleNamespace(returncode=0, stdout='{"version":"1.4.0"}'),
+        lambda *a, **kw: SimpleNamespace(
+            returncode=0, stdout=json.dumps({"version": get_version()})
+        ),
     )
     path = releases.cache_path()
     path.parent.mkdir(parents=True)
@@ -145,7 +148,7 @@ def test_corrupt_expired_and_wrong_python_cache_are_rechecked(monkeypatch):
         json.dumps({"checked_at": 0, "status": "available", "python": []}),
     ):
         path.write_text(content)
-        assert releases.discover_release()["version"] == "1.4.0"
+        assert releases.discover_release()["version"] == get_version()
 
 
 def test_fetch_rejects_redirects_and_unapproved_urls():
@@ -164,7 +167,7 @@ def test_fetch_worker_hides_errors(monkeypatch, capsys):
     )
     assert release_fetch.main() == 1
     assert "secret" not in capsys.readouterr().out
-    packages, public = metadata_for(["1.4.0"])
+    packages, public = metadata_for([get_version()])
     monkeypatch.setattr(
         release_fetch,
         "fetch",
@@ -173,17 +176,11 @@ def test_fetch_worker_hides_errors(monkeypatch, capsys):
             if url == releases.PYPI_PROJECT
             else public
             if url == releases.GITHUB_RELEASES
-            else {
-                "format": 1,
-                "release": "1.4.0",
-                "minimum_upgrade_runtime": "1.3.0",
-                "watcher_minimum_runtime": "1.4.0",
-                "watcher_requires_provider_directory": True,
-            }
+            else bundled_compatibility()
         ),
     )
     assert release_fetch.main() == 0
-    assert json.loads(capsys.readouterr().out)["version"] == "1.4.0"
+    assert json.loads(capsys.readouterr().out)["version"] == get_version()
 
 
 @pytest.mark.parametrize(
@@ -191,7 +188,7 @@ def test_fetch_worker_hides_errors(monkeypatch, capsys):
     [
         ("ghcr.io/kithuto/sftpwarden:1.3.0", True),
         ("ghcr.io/kithuto/sftpwarden@sha256:abc", True),
-        ("ghcr.io/kithuto/sftpwarden-custom:1.4.0", False),
+        (f"ghcr.io/kithuto/sftpwarden-custom:{get_version()}", False),
         ("registry.invalid:443/kithuto/sftpwarden:1.3.0", False),
     ],
 )
@@ -224,7 +221,7 @@ def test_upgrade_check_does_not_inspect_or_change_installations(monkeypatch):
 )
 def test_upgrade_confirmation_and_deferred_servers(monkeypatch, args, status):
     plan = {
-        "cli": {"previous": "1.3.0", "target": "1.4.0"},
+        "cli": {"previous": "1.3.0", "target": get_version()},
         "watcher": {"status": "update_required"},
     }
     monkeypatch.setattr(commands, "upgrade_plan", lambda *_args, **_kwargs: plan)
@@ -269,14 +266,14 @@ def test_management_resume_updates_watcher_without_deploy(monkeypatch):
 
 def test_installer_rejects_source_checkout_before_mutation():
     with pytest.raises(SFTPWardenError, match="source"):
-        installation.installation_plan("1.4.0")
+        installation.installation_plan(get_version())
 
 
 def test_installer_worker_never_exposes_package_index_errors(tmp_path, monkeypatch):
     path = tmp_path / "receipt.json"
     path.write_text(
         json.dumps(
-            {"plan": {"cli": {"target": "1.4.0"}, "installation": {"command": ["fake-pip"]}}}
+            {"plan": {"cli": {"target": get_version()}, "installation": {"command": ["fake-pip"]}}}
         )
     )
     monkeypatch.setattr(
@@ -400,7 +397,7 @@ def test_watcher_failed_activation_does_not_complete(tmp_path, monkeypatch):
 )
 def test_incompatibility_requires_explicit_all_context_consent(monkeypatch, args, answer, allowed):
     plan = {
-        "cli": {"previous": "1.3.0", "target": "1.4.0"},
+        "cli": {"previous": "1.3.0", "target": get_version()},
         "watcher": {"status": "update_required"},
         "deployments": {
             "requires_deploy_all": True,

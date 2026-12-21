@@ -33,6 +33,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        # pipx rejects existing environments whose interpreter traverses the
+        # hosted runner's world-writable /opt. Keep its trust checks enabled.
+        env:
+          AGENT_TOOLSDIRECTORY: ${{ matrix.group == 'deployment' && format('{0}/python-tools', runner.temp) || '' }}
         with:
           python-version: "3.14"
       - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1

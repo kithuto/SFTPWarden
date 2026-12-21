@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from sftpwarden import __version__ as VERSION
 from sftpwarden.config import ProviderType, default_project_config, load_config, write_config
 from sftpwarden.contexts import remote_context
 from sftpwarden.providers import provider_from_config
@@ -131,7 +132,7 @@ def test_remote_preparation_migrates_then_releases_edits_only_on_completion(tmp_
         relative_config=path.name,
         compose_file="selected compose.yml",
         host_root="/srv/remote",
-        image="example.invalid/sftpwarden:1.4.0",
+        image=f"example.invalid/sftpwarden:{VERSION}",
         owner="1000:1000",
     )
     assert not (tmp_path / "provider").exists()
@@ -171,7 +172,7 @@ def test_bootstrap_forwards_only_referenced_env_without_reading_database(tmp_pat
         relative_config="sftpwarden.yaml",
         compose_file="compose.yml",
         host_root="/srv/project",
-        image="candidate:1.4.0",
+        image=f"candidate:{VERSION}",
         owner="1000:1000",
     )
     text = (tmp_path / PREPARATION_FILE).read_text()
@@ -192,7 +193,7 @@ def test_remote_preparation_rejects_artifact_conflicts_before_any_changes(tmp_pa
             relative_config=path.name,
             compose_file=filename,
             host_root="/srv/project",
-            image="candidate:1.4.0",
+            image=f"candidate:{VERSION}",
             owner="1000:1000",
         )
     assert path.read_bytes() == before
@@ -207,7 +208,7 @@ def test_remote_preparation_keeps_leading_dash_filenames_as_option_values(tmp_pa
         relative_config=path.name,
         compose_file="-runtime.yml",
         host_root="/srv/project",
-        image="candidate:1.4.0",
+        image=f"candidate:{VERSION}",
         owner="1000:1000",
     )
     helper = yaml.safe_load((tmp_path / PREPARATION_FILE).read_text())

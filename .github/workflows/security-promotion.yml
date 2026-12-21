@@ -1,0 +1,38 @@
+name: Promote security patch
+
+on:
+  workflow_run:
+    workflows: [Release candidate]
+    branches: [dev]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-promotion-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'pull_request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Only execute code from the trusted default branch. Never check out the PR.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the release intent and the validated source tree
+        id: patch
+        run: python3 tools/promote_security.py check
+      - name: Open or merge the verified security PR
+        if: steps.patch.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SECURITY_PROMOTION_TOKEN }}
+        run: python3 tools/promote_security.py promote

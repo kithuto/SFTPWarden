@@ -10,6 +10,8 @@ from uuid import uuid4
 
 import pytest
 
+from sftpwarden import __version__ as VERSION
+
 from .conftest import (
     REPO_ROOT,
     docker_image_id,
@@ -80,7 +82,7 @@ def test_real_image_index_and_chart_publication_is_repeatable_and_refuses_confli
     sources = []
     for arch in ("amd64", "arm64"):
         source = f"{name}:{arch}"
-        target = f"{repository}:1.4.0-{arch}"
+        target = f"{repository}:{VERSION}-{arch}"
         cleanup_stack.add(lambda source=source: preserve_or_remove_image(source, None))
         cleanup_stack.add(lambda target=target: preserve_or_remove_image(target, None))
         if candidate and arch == candidate_arch:
@@ -95,13 +97,13 @@ def test_real_image_index_and_chart_publication_is_repeatable_and_refuses_confli
         assert images.remote_manifest(target) is None
         images.promote(source, target)
         images.promote(source, target)
-    indexes.publish(repository, "1.4.0")
-    indexes.publish(repository, "1.4.0", latest=True)
-    expected = indexes.identities(images.remote_manifest(f"{repository}:1.4.0"))
+    indexes.publish(repository, VERSION)
+    indexes.publish(repository, VERSION, latest=True)
+    expected = indexes.identities(images.remote_manifest(f"{repository}:{VERSION}"))
     assert set(expected) == {"amd64", "arm64"}
     assert indexes.identities(images.remote_manifest(f"{repository}:latest")) == expected
     with pytest.raises(RuntimeError, match="different bytes"):
-        images.promote(sources[1], f"{repository}:1.4.0-amd64")
+        images.promote(sources[1], f"{repository}:{VERSION}-amd64")
     run_external(
         [
             "docker",
@@ -109,21 +111,21 @@ def test_real_image_index_and_chart_publication_is_repeatable_and_refuses_confli
             "imagetools",
             "create",
             "--tag",
-            f"{repository}:1.4.0",
-            f"{repository}:1.4.0-arm64",
+            f"{repository}:{VERSION}",
+            f"{repository}:{VERSION}-arm64",
         ]
     )
     with pytest.raises(RuntimeError, match="different images"):
-        indexes.publish(repository, "1.4.0", latest=True)
+        indexes.publish(repository, VERSION, latest=True)
     assert indexes.identities(images.remote_manifest(f"{repository}:latest")) == expected
     run_external(
         ["helm", "package", str(REPO_ROOT / "charts/sftpwarden"), "--destination", str(tmp_path)]
     )
     chart = next(tmp_path.glob("sftpwarden-*.tgz"))
-    version = chart.name.removeprefix("sftpwarden-").removesuffix(".tgz")
+    assert chart.name == f"sftpwarden-{VERSION}.tgz"
     chart_repository = f"oci://{host}/charts"
-    charts.promote(chart, chart_repository, version)
-    charts.promote(chart, chart_repository, version)
+    charts.promote(chart, chart_repository, VERSION)
+    charts.promote(chart, chart_repository, VERSION)
     chart.write_bytes(chart.read_bytes() + b"different")
     with pytest.raises(RuntimeError, match="different bytes"):
-        charts.promote(chart, chart_repository, version)
+        charts.promote(chart, chart_repository, VERSION)

@@ -12,7 +12,7 @@ sftpwarden deploy --context prod --dry-run
 sftpwarden deploy --context prod
 ```
 
-The command first appeared in 1.4.0. To reach 1.4.0 from an older CLI, update it
+The command first appeared in 1.4.0. If your CLI predates that release, update it
 with its original installer first; see [the upgrade runbook](../recovery.md#upgrade-from-130).
 
 ## Options

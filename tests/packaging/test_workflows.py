@@ -188,6 +188,7 @@ def test_reused_artifacts_keep_original_provenance_and_are_rescanned_once() -> N
     assert {m["arch"] for m in scans["strategy"]["matrix"]["include"]} == {"amd64", "arm64"}
     builds = [s for s in scans["steps"] if "docker build" in s.get("run", "")]
     assert len(builds) == 2 and all(s["if"] == "inputs.candidate-commit == ''" for s in builds)
+    assert all("--no-cache-filter base " in s["run"] for s in builds)
     assert "docker load" in str(scans["steps"])
     assert "trivy-action@" not in workflow_text("docker.yml")
     assert set(workflow_data("scorecard.yml")["on"]) == {"schedule", "workflow_dispatch"}
@@ -205,7 +206,8 @@ def test_candidate_images_are_built_once_and_tested_on_native_platforms() -> Non
     assert workflow["permissions"] == {"contents": "read"}
     text = workflow_text("docker.yml")
     assert text.count("docker build --target") == 2
-    assert "runtime-wheel" in text and "watcher-wheel" in text
+    for image in ("runtime", "watcher"):
+        assert f"docker build --target {image}-wheel --no-cache-filter base " in text
     assert "SFTPWARDEN_TEST_INSTALLED_ARTIFACT" in text
     assert "python -I tools/run_release_gates.py load" in text
     assert "not release_kubernetes" not in text
@@ -326,6 +328,13 @@ def test_external_groups_reuse_verified_images_and_do_not_serialize_clusters() -
     assert set(jobs["external"]["needs"]) == {"packages", "images"}
     assert "run_release_gates.py contracts" in str(jobs["contracts"])
     external = workflow_data("external.yml")["jobs"]["external"]
+    setup_python = next(
+        step
+        for step in external["steps"]
+        if step.get("uses", "").startswith("actions/setup-python@")
+    )
+    tool_cache = setup_python["env"]["AGENT_TOOLSDIRECTORY"]
+    assert "matrix.group == 'deployment'" in tool_cache and "runner.temp" in tool_cache
     assert set(external["strategy"]["matrix"]["arch"]) == {"amd64", "arm64"}
     assert set(external["strategy"]["matrix"]["group"]) == {
         "policy",
@@ -339,6 +348,26 @@ def test_external_groups_reuse_verified_images_and_do_not_serialize_clusters() -
     assert "release_artifacts.py verify candidate-images" in commands
     assert "docker load" in commands
     assert 'run_release_gates.py "$GROUP"' in commands
+
+
+def test_security_promotion_uses_trusted_code_after_successful_dev_validation() -> None:
+    workflow = workflow_data("security-promotion.yml")
+    assert workflow["on"] == {
+        "workflow_run": {
+            "workflows": [workflow_data("release.yml")["name"]],
+            "branches": ["dev"],
+            "types": ["completed"],
+        }
+    }
+    job = workflow["jobs"]["promote"]
+    assert "workflow_run.conclusion == 'success'" in job["if"]
+    assert "workflow_run.head_repository.full_name == github.repository" in job["if"]
+    checkout, check, promotion = job["steps"]
+    assert checkout["with"]["ref"] == "${{ github.sha }}"
+    assert checkout["with"]["persist-credentials"] is False
+    assert "secrets." not in str([checkout, check])
+    assert promotion["if"] == "steps.patch.outputs.eligible == 'true'"
+    assert promotion["env"]["GH_TOKEN"] == "${{ secrets.SECURITY_PROMOTION_TOKEN }}"
 
 
 def test_external_actions_are_immutable_and_failure_gates_are_not_waived() -> None:
