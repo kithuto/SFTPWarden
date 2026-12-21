@@ -63,7 +63,7 @@ def test_documentation_paths_need_only_the_docs_route(routing, paths):
         (["requirements/fuzz.txt"], True),
         (["tools/fuzz_metadata.py"], True),
         (["tools/fuzz_providers.py"], True),
-        ([".github/workflows/fuzz.yml"], True),
+        ([".github/workflows/fuzz.yml"], False),
     ],
 )
 def test_fuzzing_is_scoped_to_dev_and_relevant_changes(routing, paths, expected):
@@ -84,7 +84,7 @@ def test_fuzzing_is_scoped_to_dev_and_relevant_changes(routing, paths, expected)
         ([".github/workflows/ci.yml", ".github/workflows/fuzz.yaml"], ["actions"]),
         ([".github/actions/example/action.yml"], ["actions"]),
         (["action.yaml"], ["actions"]),
-        ([".github/workflows/release.yml"], ["python", "actions"]),
+        ([".github/workflows/release.yml"], ["actions"]),
         (["tools/check.py", ".github/workflows/docs.yml"], ["python", "actions"]),
     ],
 )
@@ -282,6 +282,7 @@ def test_pending_validation_times_out_without_pretending_success(routing, candid
         ),
         ("reuse", {"reuse", "security", "version"}),
         ("docs", {"documentation", "version"}),
+        ("workflows", {"release-checks", "version"}),
         ("release-ci", {"release-checks", "version"}),
         ("tooling", {"ordinary", "version"}),
     ],
@@ -332,6 +333,10 @@ def test_downloaded_receipt_matches_the_selected_run(routing, tmp_path):
         ("push", "refs/heads/dev", None, None, None, ["tools/fuzz_metadata.py"], "release-ci"),
         ("push", "refs/heads/dev", None, None, None, ["tools/fuzz_providers.py"], "release-ci"),
         ("push", "refs/heads/dev", None, None, None, [".github/dependabot.yml"], "release-ci"),
+        ("push", "refs/heads/main", None, None, None, [".github/workflows/docs.yml"], "workflows"),
+        ("push", "refs/heads/dev", None, None, None, [".github/workflows/new.yaml"], "workflows"),
+        ("push", "refs/heads/dev", None, None, None, [".github/workflows/build.py"], "full"),
+        ("push", "refs/heads/dev", None, None, None, [".github/workflows/sub/a.yml"], "full"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/runtime.txt"], "full"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/watcher.txt"], "full"),
         ("push", "refs/heads/dev", None, None, None, ["tools/ci_candidate.py"], "release-ci"),
@@ -486,6 +491,26 @@ def test_release_ci_route_cannot_mask_other_changes(routing, monkeypatch, other)
     monkeypatch.setattr(routing, "git", lambda *_: "b" * 40)
     result = routing.plan({}, "pull_request", "refs/pull/1/merge", "d" * 40, 99, "test/repo")
     assert result["mode"] == "full"
+
+
+@pytest.mark.parametrize("target", ["dev", "main"])
+def test_workflow_changes_run_only_workflow_checks(routing, monkeypatch, target):
+    paths = [
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        ".github/workflows/fuzz.yaml",
+    ]
+    monkeypatch.setattr(routing, "changes", lambda *_: paths)
+    monkeypatch.setattr(routing, "git", lambda *_: "b" * 40)
+    event = {"pull_request": {"base": {"ref": target}, "head": {"ref": "dev"}}}
+    result = routing.plan(event, "pull_request", "refs/pull/1/merge", "d" * 40, 99, "test/repo")
+    assert result["mode"] == "workflows"
+    assert json.loads(result["codeql"]) == ["actions"]
+    assert result["fuzz"] == result["publish"] == "false"
+    paths.append("tools/ci_candidate.py")
+    mixed = routing.plan(event, "pull_request", "refs/pull/1/merge", "d" * 40, 99, "test/repo")
+    assert mixed["mode"] == "release-ci"
+    assert json.loads(mixed["codeql"]) == ["python", "actions"]
 
 
 def test_api_errors_cannot_be_treated_as_valid_evidence(routing, monkeypatch):

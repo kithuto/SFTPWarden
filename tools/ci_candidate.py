@@ -25,7 +25,6 @@ DOC_FILES = frozenset(
 )
 FUZZ_FILES = frozenset(
     {
-        ".github/workflows/fuzz.yml",
         "tools/fuzz_metadata.py",
         "tools/fuzz_providers.py",
         "requirements/fuzz.txt",
@@ -37,7 +36,6 @@ RELEASE_CI_FILES = frozenset(
         *FUZZ_FILES,
         "tools/lock_requirements.py",
         ".github/dependabot.yml",
-        ".github/workflows/release.yml",
         "CONTRIBUTING.md",
         "tools/ci_candidate.py",
         "tools/github_candidate.py",
@@ -97,9 +95,14 @@ def docs_only(paths: list[str]) -> bool:
     return all(path in DOC_FILES or path.startswith("docs/") for path in paths)
 
 
+def is_workflow(path: str) -> bool:
+    """Match only workflow files directly under GitHub's workflow directory."""
+    return re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml", path) is not None
+
+
 def codeql_languages(paths: list[str] | None) -> list[str]:
-    """Scan both languages when the analysis definition or the diff is unknown."""
-    if paths is None or ".github/workflows/release.yml" in paths:
+    """Select the changed languages and scan both when the diff is unknown."""
+    if paths is None:
         return ["python", "actions"]
     languages = []
     if any(path.endswith((".py", ".pyw")) or path == "pyproject.toml" for path in paths):
@@ -253,7 +256,11 @@ def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repos
         if docs_only(paths):
             result["mode"] = "docs"
             return result
-        if RELEASE_CI_FILES.issuperset(paths):
+        other = [path for path in paths if not is_workflow(path)]
+        if not other:
+            result["mode"] = "workflows"
+            return result
+        if RELEASE_CI_FILES.issuperset(other):
             result["mode"] = "release-ci"
             return result
         if set(paths) <= {
@@ -286,6 +293,7 @@ def require_results(mode: str, results: dict) -> None:
         "full": FULL_JOBS | {"security", "version"},
         "reuse": {"reuse", "security", "version"},
         "docs": {"documentation", "version"},
+        "workflows": {"release-checks", "version"},
         "release-ci": {"release-checks", "version"},
         "tooling": {"ordinary", "version"},
     }.get(mode)

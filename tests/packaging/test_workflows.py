@@ -221,9 +221,24 @@ def test_docs_and_promotion_routes_do_not_repeat_the_full_candidate_graph() -> N
     assert all("version" in jobs[name]["needs"] for name in ("ordinary", "packages"))
     assert jobs["documentation"]["if"] == "needs.version.outputs.mode == 'docs'"
     checks = jobs["release-checks"]
-    assert checks["if"] == "needs.version.outputs.mode == 'release-ci'"
+    assert checks["if"] == (
+        "needs.version.outputs.mode == 'release-ci' || needs.version.outputs.mode == 'workflows'"
+    )
     assert checks["needs"] == ["version"]
-    commands = "\n".join(step.get("run", "") for step in checks["steps"])
+    lint = next(step for step in checks["steps"] if "ACTIONLINT_SHA256" in step.get("env", {}))
+    assert re.fullmatch(r"[a-f0-9]{64}", lint["env"]["ACTIONLINT_SHA256"])
+    assert lint["run"].index("sha256sum --check") < lint["run"].index("tar -xzf")
+    focused = next(
+        step
+        for step in checks["steps"]
+        if step.get("if") == "needs.version.outputs.mode == 'workflows'"
+    )
+    assert "test_workflows.py" in focused["run"] and "test_promotion_guards" not in focused["run"]
+    commands = next(
+        step["run"]
+        for step in checks["steps"]
+        if step.get("if") == "needs.version.outputs.mode == 'release-ci'"
+    )
     assert "python -m pytest" in commands
     for suite in ("test_ci_candidate.py", "test_promotion_guards.py", "test_workflows.py"):
         assert suite in commands
@@ -510,11 +525,12 @@ def test_external_groups_reuse_verified_images_and_do_not_serialize_clusters() -
 
 
 def test_external_actions_are_immutable_and_failure_gates_are_not_waived() -> None:
-    for path in Path(".github/workflows").glob("*.yml"):
+    for path in Path(".github/workflows").iterdir():
+        if path.suffix not in {".yml", ".yaml"}:
+            continue
         workflow = workflow_data(path.name)
         for job in workflow["jobs"].values():
-            assert not job.get("continue-on-error", False)
-            for step in job.get("steps", []):
+            for step in [job, *job.get("steps", [])]:
                 assert not step.get("continue-on-error", False)
                 action = step.get("uses", "")
                 if action and not action.startswith("./"):

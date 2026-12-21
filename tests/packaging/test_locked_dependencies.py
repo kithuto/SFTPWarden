@@ -17,7 +17,9 @@ from sftpwarden import __version__ as VERSION
 
 
 def test_workflow_downloads_require_hashes_and_local_installs_are_offline():
-    for path in Path(".github/workflows").glob("*.yml"):
+    for path in Path(".github/workflows").iterdir():
+        if path.suffix not in {".yml", ".yaml"}:
+            continue
         for job in yaml.safe_load(path.read_text())["jobs"].values():
             for step in job.get("steps", []):
                 for line in step.get("run", "").replace("\\\n", " ").splitlines():
