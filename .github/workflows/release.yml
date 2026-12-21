@@ -105,7 +105,7 @@ jobs:
   release-checks:
     name: Release workflow checks
     needs: [version]
-    if: needs.version.outputs.mode == 'release-ci'
+    if: needs.version.outputs.mode == 'release-ci' || needs.version.outputs.mode == 'workflows'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -115,9 +115,27 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - name: Validate release routing, workflow contracts and publication guards
+      - name: Validate GitHub Actions syntax and expressions
+        if: contains(fromJSON(needs.version.outputs.codeql), 'actions')
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
         run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          echo "$ACTIONLINT_SHA256  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -shellcheck='' -pyflakes=''
+      - run: |
           python -m pip install --require-hashes --only-binary=:all: -r requirements/checks.txt
+      - name: Check workflow contracts and dependency installation policy
+        if: needs.version.outputs.mode == 'workflows'
+        run: |
+          python -m pytest --confcutdir=tests/packaging tests/packaging/test_workflows.py \
+            tests/packaging/test_locked_dependencies.py -k 'test_workflows or workflow_downloads or tox_uses'
+      - name: Validate release routing, workflow contracts and publication guards
+        if: needs.version.outputs.mode == 'release-ci'
+        run: |
           suites=(
             tests/packaging/test_ci_candidate.py
             tests/packaging/test_locked_dependencies.py
