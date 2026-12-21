@@ -14,6 +14,12 @@
   Run an SFTP server in a container and manage its users from the command line.
 </p>
 
+<p align="center">
+  <a href="https://www.bestpractices.dev/projects/18485">
+    <img src="https://www.bestpractices.dev/projects/18485/badge" alt="OpenSSF Best Practices">
+  </a>
+</p>
+
 SFTPWarden helps you set up a server for transferring files over SSH, control who
 can connect and keep user files and server identity across container
 replacements. OpenSSH handles the file transfers; SFTPWarden manages the users,
