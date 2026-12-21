@@ -86,6 +86,22 @@ def docs_only(paths: list[str]) -> bool:
     return all(path in DOC_FILES or path.startswith("docs/") for path in paths)
 
 
+def codeql_languages(paths: list[str] | None) -> list[str]:
+    """Scan both languages when the analysis definition or the diff is unknown."""
+    if paths is None or ".github/workflows/release.yml" in paths:
+        return ["python", "actions"]
+    languages = []
+    if any(path.endswith((".py", ".pyw")) or path == "pyproject.toml" for path in paths):
+        languages.append("python")
+    if any(
+        (path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml")))
+        or path.rsplit("/", 1)[-1] in {"action.yml", "action.yaml"}
+        for path in paths
+    ):
+        languages.append("actions")
+    return languages
+
+
 def needs_fuzzing(branch: str, paths: list[str] | None) -> bool:
     """Run on dev for source, dependency or harness changes and unknown diffs."""
     if branch != "dev":
@@ -211,6 +227,7 @@ def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repos
     publish = publication_requested(event, event_name, ref, changed)
     result = {
         "mode": "full",
+        "codeql": json.dumps(codeql_languages(paths)),
         "fuzz": str(needs_fuzzing(branch, paths)).lower(),
         "version": version,
         "changed": str(changed).lower(),
@@ -261,7 +278,10 @@ def require_results(mode: str, results: dict) -> None:
     }.get(mode)
     if required is None:
         raise ValueError("Unknown CI route.")
-    if results.get("version", {}).get("outputs", {}).get("fuzz") == "true":
+    outputs = results.get("version", {}).get("outputs", {})
+    if outputs.get("codeql") != "[]":
+        required = required | {"codeql"}
+    if outputs.get("fuzz") == "true":
         required = required | {"fuzz"}
     failures = [
         name for name in sorted(required) if results.get(name, {}).get("result") != "success"

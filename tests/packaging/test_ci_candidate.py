@@ -70,9 +70,45 @@ def test_fuzzing_is_scoped_to_dev_and_relevant_changes(routing, paths, expected)
     assert not routing.needs_fuzzing("main", paths)
 
 
+@pytest.mark.parametrize(
+    "paths,expected",
+    [
+        (None, ["python", "actions"]),
+        ([], []),
+        (["README.md", "docs/cli.md", "SECURITY.md", ".github/dependabot.yml"], []),
+        (["docker/watcher/Dockerfile", "requirements/ci.txt"], []),
+        (["sftpwarden/cli.py", "tools/example.py", "tests/test_cli.py"], ["python"]),
+        (["docs/conf.py"], ["python"]),
+        (["pyproject.toml"], ["python"]),
+        ([".github/workflows/ci.yml", ".github/workflows/fuzz.yaml"], ["actions"]),
+        ([".github/actions/example/action.yml"], ["actions"]),
+        (["action.yaml"], ["actions"]),
+        ([".github/workflows/release.yml"], ["python", "actions"]),
+        (["tools/check.py", ".github/workflows/docs.yml"], ["python", "actions"]),
+    ],
+)
+def test_codeql_selects_changed_languages_once(routing, paths, expected):
+    assert routing.codeql_languages(paths) == expected
+
+
+@pytest.mark.parametrize("selection", [["python"], ["actions"], ["python", "actions"]])
+def test_required_codeql_must_complete_even_when_reusing_artifacts(routing, selection):
+    results = {
+        "version": {"result": "success", "outputs": {"codeql": json.dumps(selection)}},
+        "reuse": {"result": "success"},
+        "security": {"result": "success"},
+    }
+    with pytest.raises(RuntimeError, match="codeql"):
+        routing.require_results("reuse", results)
+    for outcome in ("failure", "cancelled", "skipped"):
+        with pytest.raises(RuntimeError, match="codeql"):
+            routing.require_results("reuse", {**results, "codeql": {"result": outcome}})
+    routing.require_results("reuse", {**results, "codeql": {"result": "success"}})
+
+
 def test_required_fuzzing_cannot_be_skipped_or_fail(routing):
     results = {
-        "version": {"result": "success", "outputs": {"fuzz": "true"}},
+        "version": {"result": "success", "outputs": {"fuzz": "true", "codeql": "[]"}},
         "release-checks": {"result": "success"},
     }
     with pytest.raises(RuntimeError, match="fuzz"):
@@ -251,6 +287,7 @@ def test_pending_validation_times_out_without_pretending_success(routing, candid
 )
 def test_aggregate_requires_every_job_for_the_selected_route(routing, mode, required):
     results = {name: {"result": "success"} for name in required}
+    results["version"]["outputs"] = {"codeql": "[]"}
     routing.require_results(mode, results)
     for name in required:
         for outcome in ("failure", "skipped", "cancelled"):
@@ -405,6 +442,7 @@ def test_event_routing_and_original_candidate_identity(
         }
     result = routing.plan(event, event_name, ref, "d" * 40, 99, "test/repo")
     assert result["mode"] == expected
+    assert json.loads(result["codeql"]) == routing.codeql_languages(paths)
     if paths == ["sftpwarden/cli.py"] or paths == ["tools/fuzz_metadata.py"]:
         is_dev = base_branch == "dev" or ref == "refs/heads/dev"
         assert result["fuzz"] == str(is_dev).lower()
@@ -493,6 +531,7 @@ def test_workflow_entry_points_with_real_git_and_environment(tmp_path):
     assert values == {
         "mode": "docs",
         "fuzz": "false",
+        "codeql": "[]",
         "version": VERSION,
         "changed": "false",
         "publish": "false",
@@ -502,7 +541,13 @@ def test_workflow_entry_points_with_real_git_and_environment(tmp_path):
     }
     env.update(
         CI_MODE="docs",
-        RESULTS=json.dumps({n: {"result": "success"} for n in ("version", "documentation")}),
+        RESULTS=json.dumps(
+            {
+                "version": {"result": "success", "outputs": values},
+                "documentation": {"result": "success"},
+                "codeql": {"result": "skipped"},
+            }
+        ),
     )
     assert run("gate").returncode == 0
     assert not (tmp_path / "candidate-validation.json").exists()
@@ -511,7 +556,7 @@ def test_workflow_entry_points_with_real_git_and_environment(tmp_path):
     assert not (tmp_path / "candidate-validation.json").exists()
     env["RESULTS"] = json.dumps(
         {
-            n: {"result": "success"}
+            n: {"result": "success", "outputs": values if n == "version" else {}}
             for n in (
                 "version",
                 "ordinary",

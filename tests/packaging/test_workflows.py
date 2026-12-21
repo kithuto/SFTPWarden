@@ -81,6 +81,27 @@ def test_fuzzing_uses_release_routing_and_an_isolated_manual_run() -> None:
     assert "-runs=50000" in commands and "-max_total_time=30" in commands
 
 
+def test_codeql_uses_the_release_diff_without_running_project_code() -> None:
+    jobs = workflow_data("release.yml")["jobs"]
+    assert jobs["version"]["outputs"]["codeql"] == "${{ steps.version.outputs.codeql }}"
+    job = jobs["codeql"]
+    assert job["needs"] == "version"
+    assert job["if"] == "needs.version.outputs.codeql != '[]'"
+    assert job["strategy"]["fail-fast"] is False
+    assert job["strategy"]["matrix"]["language"] == "${{ fromJSON(needs.version.outputs.codeql) }}"
+    assert job["permissions"] == {"contents": "read", "security-events": "write"}
+    checkout, init, analyze = job["steps"]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"]["persist-credentials"] is False
+    assert init["uses"].startswith("github/codeql-action/init@")
+    assert init["with"]["languages"] == "${{ matrix.language }}"
+    assert init["with"]["build-mode"] == "none"
+    assert analyze["uses"].startswith("github/codeql-action/analyze@")
+    assert init["uses"].split("@")[1] == analyze["uses"].split("@")[1]
+    assert analyze["with"]["category"] == "/language:${{ matrix.language }}"
+    assert analyze["with"]["wait-for-processing"] is True
+
+
 def test_ci_runs_all_supported_python_versions_on_each_native_host() -> None:
     job = workflow_data("ci.yml")["jobs"]["test"]
     matrix = job["strategy"]["matrix"]
@@ -298,6 +319,7 @@ def test_publication_depends_on_complete_candidate_graph_and_never_rebuilds() ->
         "version",
         "ordinary",
         "fuzz",
+        "codeql",
         "packages",
         "images",
         "contracts",

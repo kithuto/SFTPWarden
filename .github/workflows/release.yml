@@ -35,6 +35,7 @@ jobs:
       publish: ${{ steps.version.outputs.publish }}
       version: ${{ steps.version.outputs.version }}
       mode: ${{ steps.version.outputs.mode }}
+      codeql: ${{ steps.version.outputs.codeql }}
       fuzz: ${{ steps.version.outputs.fuzz }}
       tree: ${{ steps.version.outputs.tree }}
       candidate_commit: ${{ steps.version.outputs.candidate_commit }}
@@ -53,6 +54,32 @@ jobs:
     needs: version
     if: needs.version.outputs.mode == 'full' || needs.version.outputs.mode == 'tooling'
     uses: ./.github/workflows/ci.yml
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    needs: version
+    if: needs.version.outputs.codeql != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(needs.version.outputs.codeql) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
+          wait-for-processing: true
 
   fuzz:
     needs: version
@@ -326,7 +353,7 @@ jobs:
 
   gate:
     name: Release aggregate
-    needs: [version, ordinary, fuzz, packages, images, contracts, external, cluster, documentation, release-checks, reuse, security]
+    needs: [version, ordinary, codeql, fuzz, packages, images, contracts, external, cluster, documentation, release-checks, reuse, security]
     if: always()
     runs-on: ubuntu-latest
     steps:

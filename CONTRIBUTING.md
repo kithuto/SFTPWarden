@@ -141,6 +141,19 @@ selects the work from the complete Git diff:
   Checksums and provenance are verified again; Python dependencies and both
   architectures' container images receive fresh security scans.
 
+### CodeQL analysis
+
+The release workflow selects CodeQL scans from the complete diff on pushes
+and pull requests to `dev` and `main`. Python files and `pyproject.toml` select
+Python. Workflow YAML and local action definitions select GitHub Actions.
+Changes to `release.yml` itself, manual runs and unavailable diffs select both.
+Markdown-only changes skip CodeQL. There is no separate scheduled scan.
+
+Each selected language runs once per workflow without building the project.
+`Release aggregate` requires the selected analyses to complete and upload their
+results, including when reusing a candidate. Review findings in GitHub Code
+Scanning. A successful upload does not mean the scan found no alerts.
+
 ### Fuzzing provider metadata
 
 Pushes and pull requests targeting `dev` run Atheris when application code,
