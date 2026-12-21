@@ -78,20 +78,53 @@ def installer_artifacts(tmp_path_factory):
         execute(
             [str(python), "-m", "build", "--wheel", "--outdir", str(wheels)], env=env, cwd=source
         )
+        # Resolve dependencies once. Every installer must see the same two local
+        # versions, even if a public release or a runner cache contains either one.
+        (candidate,) = wheels.glob(f"sftpwarden-{future}-*.whl")
+        execute(
+            [
+                str(python),
+                "-m",
+                "pip",
+                "download",
+                "--only-binary=:all:",
+                "--dest",
+                str(wheels),
+                f"{candidate}[mysql]",
+                "pip",
+            ],
+            env=env,
+            cwd=root,
+        )
         env["PATH"] = str(managers / scripts) + os.pathsep + env["PATH"]
-        env["PIP_FIND_LINKS"] = wheels.as_uri()
-        env["UV_FIND_LINKS"] = wheels.as_uri()
+        env.update(
+            PIP_NO_INDEX="1",
+            PIP_FIND_LINKS=wheels.as_uri(),
+            UV_NO_INDEX="1",
+            UV_FIND_LINKS=wheels.as_uri(),
+        )
         yield root, env, wheels, current, future, compatibility
     finally:
         shutil.rmtree(root, ignore_errors=False)
 
 
-@pytest.mark.parametrize("manager", ["pip", "pipx", "uv"])
+@pytest.mark.parametrize("manager", ["pip", "pipx", "pipx-uv", "uv"])
 def test_real_cli_upgrade_preserves_owner_and_provider_extra(installer_artifacts, manager):
     root, base_env, wheels, current, future, compatibility = installer_artifacts
     work = root / manager
     work.mkdir()
-    env = {**base_env, "SFTPWARDEN_HOME": str(work / "home")}
+    home = work / "user"
+    home.mkdir(mode=0o700)
+    env = {
+        **base_env,
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "XDG_CACHE_HOME": str(home / ".cache"),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_DATA_HOME": str(home / ".local" / "share"),
+        "XDG_STATE_HOME": str(home / ".local" / "state"),
+        "SFTPWARDEN_HOME": str(work / "home"),
+    }
     scripts = "Scripts" if os.name == "nt" else "bin"
     binary = "python.exe" if os.name == "nt" else "python"
     requirement = f"sftpwarden[mysql]=={current}"
@@ -101,8 +134,9 @@ def test_real_cli_upgrade_preserves_owner_and_provider_extra(installer_artifacts
         execute(
             [str(prefix / scripts / binary), "-m", "pip", "install", requirement], env=env, cwd=work
         )
-    elif manager == "pipx":
+    elif manager in {"pipx", "pipx-uv"}:
         env.update(
+            PIPX_DEFAULT_BACKEND="uv" if manager == "pipx-uv" else "pip",
             PIPX_HOME=str(work / "pipx"),
             PIPX_BIN_DIR=str(work / "bin"),
             PIPX_MAN_DIR=str(work / "man"),
