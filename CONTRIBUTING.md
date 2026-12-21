@@ -119,9 +119,10 @@ selects the work from the complete Git diff:
   images or starting Docker/Kubernetes environments. This covers `docs/`, the
   root documentation files. For a PR, the complete diff against its target must
   be documentation-only, not just its latest commit.
-- Changes confined to the release workflow, its routing and PyPI helpers, and
-  their policy tests run focused lint and tests. The contributor guide may
-  accompany these changes. The exact list is `RELEASE_CI_FILES` in
+- Changes confined to the release workflow, its routing and PyPI helpers,
+  their policy tests or Dependabot configuration run focused lint and tests.
+  The contributor guide may accompany these changes.
+  The exact list is `RELEASE_CI_FILES` in
   `tools/ci_candidate.py`. This route cannot publish or provide a reusable
   release candidate. Unknown paths and changes to application code, dependencies,
   images or charts still require full validation or an identical verified candidate.
@@ -159,6 +160,11 @@ Never include local planning files, temporary credentials, backup archives or
 unredacted diagnostics in commits.
 
 ### Updating Python dependencies
+
+Dependabot is configured to check Python dependencies, GitHub Actions and
+the two Dockerfiles weekly and target `dev`. Review the generated hashes and
+changes to shared packages together. The CLI generates Compose files locally.
+There are no tracked Compose manifests to update.
 
 Keep the public compatibility ranges in `pyproject.toml`. The generated files
 under `requirements/` pin the direct and transitive dependencies used by CI

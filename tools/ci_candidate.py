@@ -26,6 +26,7 @@ DOC_FILES = frozenset(
 # Only files covered by release-checks may use this route alongside the contributor guide.
 RELEASE_CI_FILES = frozenset(
     {
+        ".github/dependabot.yml",
         ".github/workflows/release.yml",
         "CONTRIBUTING.md",
         "tools/ci_candidate.py",

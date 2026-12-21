@@ -28,6 +28,27 @@ def workflow_data(name: str) -> dict:
     return document
 
 
+def test_dependabot_targets_dev_and_tracks_existing_manifests() -> None:
+    config = yaml.safe_load(Path(".github/dependabot.yml").read_text())
+    updates = config["updates"]
+    for update in updates:
+        assert update["schedule"]["interval"] == "weekly"
+        assert update["target-branch"] == "dev"
+    python = [update for update in updates if update["package-ecosystem"] == "pip"]
+    assert len(python) == 1 and python[0]["directory"] == "/"
+    assert Path("pyproject.toml").is_file() and Path("requirements/runtime.txt").is_file()
+    assert any(update["package-ecosystem"] == "github-actions" for update in updates)
+    docker = next(update for update in updates if update["package-ecosystem"] == "docker")
+    assert {"/docker/runtime", "/docker/watcher"} <= set(docker["directories"])
+    for directory in docker["directories"]:
+        assert (Path(directory.lstrip("/")) / "Dockerfile").is_file()
+    for update in updates:
+        if update["package-ecosystem"] == "docker-compose":
+            for directory in update["directories"]:
+                root = Path(directory.lstrip("/"))
+                assert any(root.glob("*compose*.y*ml"))
+
+
 def test_ci_validates_integration_and_promotion_changes() -> None:
     workflow = workflow_data("ci.yml")
     assert set(workflow["on"]) == {"workflow_call"}

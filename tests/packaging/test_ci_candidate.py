@@ -254,6 +254,7 @@ def test_downloaded_receipt_matches_the_selected_run(routing, tmp_path):
         ("push", "refs/heads/dev", None, None, None, ["requirements/quality.txt"], "tooling"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/security.txt"], "tooling"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/checks.txt"], "release-ci"),
+        ("push", "refs/heads/dev", None, None, None, [".github/dependabot.yml"], "release-ci"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/runtime.txt"], "full"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/watcher.txt"], "full"),
         ("push", "refs/heads/dev", None, None, None, ["tools/ci_candidate.py"], "release-ci"),
