@@ -3,9 +3,19 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import subprocess
 
 from promote_image import remote_manifest, run
+
+
+def manifest_at(reference: str) -> tuple[str, dict]:
+    """Hash the exact registry bytes, preserving JSON whitespace and line endings."""
+    raw = subprocess.check_output(
+        ["docker", "buildx", "imagetools", "inspect", "--raw", reference], timeout=60
+    )
+    return "sha256:" + hashlib.sha256(raw).hexdigest(), json.loads(raw)
 
 
 def identities(document: dict | None) -> dict[str, str]:
@@ -22,7 +32,9 @@ def identities(document: dict | None) -> dict[str, str]:
     return result
 
 
-def publish(repository: str, version: str, *, latest: bool = False) -> None:
+def publish(
+    repository: str, version: str, *, latest: bool = False, signed_digest: str | None = None
+) -> None:
     """Require both tested native architectures and refuse conflicting version manifests."""
     references = [f"{repository}:{version}-{arch}" for arch in ("amd64", "arm64")]
     digests = [
@@ -65,6 +77,8 @@ def publish(repository: str, version: str, *, latest: bool = False) -> None:
     if current is not None and identities(current) != expected:
         raise RuntimeError("Versioned architecture index already exists with different images.")
     if current is None:
+        if latest:
+            raise RuntimeError("The version index disappeared before latest promotion.")
         run(
             [
                 "docker",
@@ -80,11 +94,22 @@ def publish(repository: str, version: str, *, latest: bool = False) -> None:
     if identities(published) != expected:
         raise RuntimeError("Published version index did not verify.")
     if latest:
+        digest, index = manifest_at(versioned)
+        if identities(index) != expected or (signed_digest is not None and signed_digest != digest):
+            raise RuntimeError("The version index differs from the signed index.")
         run(
-            ["docker", "buildx", "imagetools", "create", "--tag", repository + ":latest", versioned]
+            [
+                "docker",
+                "buildx",
+                "imagetools",
+                "create",
+                "--tag",
+                repository + ":latest",
+                f"{repository}@{digest}",
+            ]
         )
-        observed = remote_manifest(repository + ":latest")
-        if identities(observed) != expected:
+        observed_digest, observed = manifest_at(repository + ":latest")
+        if observed_digest != digest or identities(observed) != expected:
             raise RuntimeError(
                 "Latest index did not verify; release completion requires inspection."
             )
@@ -95,9 +120,11 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("repository")
     parser.add_argument("version")
-    parser.add_argument("--latest", action="store_true")
+    parser.add_argument("--latest", metavar="SIGNED_DIGEST")
     args = parser.parse_args()
-    publish(args.repository, args.version, latest=args.latest)
+    publish(
+        args.repository, args.version, latest=args.latest is not None, signed_digest=args.latest
+    )
 
 
 if __name__ == "__main__":

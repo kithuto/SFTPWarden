@@ -9,6 +9,7 @@ on:
       - "CHANGELOG.md"
       - "CONTRIBUTING.md"
       - "SECURITY.md"
+      - "requirements/docs.txt"
       - "CODE_OF_CONDUCT.md"
       - "docs/**"
       - ".github/workflows/docs.yml"
@@ -38,8 +39,8 @@ jobs:
 
       - name: Install docs dependencies
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[docs]"
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/watcher.txt -r requirements/backend.txt -r requirements/docs.txt
+          python -m pip install --no-index --no-deps --no-build-isolation -e .
 
       - name: Build Sphinx site
         run: sphinx-build -W --keep-going -b html docs docs/_build/html

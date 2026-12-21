@@ -38,7 +38,6 @@ updates:
 
   - package-ecosystem: "docker"
     directories:
-      - "/"
       - "/docker/runtime"
       - "/docker/watcher"
     target-branch: "dev"
@@ -52,28 +51,5 @@ updates:
       prefix: "deps"
     groups:
       docker-images:
-        patterns:
-          - "*"
-
-  - package-ecosystem: "docker-compose"
-    directories:
-      - "/examples/csv"
-      - "/examples/mariadb"
-      - "/examples/mysql"
-      - "/examples/mongodb"
-      - "/examples/postgres"
-      - "/examples/sqlite"
-      - "/examples/yaml"
-    target-branch: "dev"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:45"
-      timezone: "Asia/Dubai"
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: "deps"
-    groups:
-      compose-images:
         patterns:
           - "*"

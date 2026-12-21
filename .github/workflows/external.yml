@@ -57,7 +57,9 @@ jobs:
           python tools/release_artifacts.py verify candidate-images --commit "$GITHUB_SHA"
           docker load --input "candidate-images/runtime-$ARCH.tar.gz"
           docker load --input "candidate-images/watcher-$ARCH.tar.gz"
-          python -m pip install --constraint docker/release-constraints.txt "$(find dist -maxdepth 1 -name '*.whl')[mysql,postgres,mongodb]" pytest
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/runtime.txt -r requirements/test.txt
+          python -m pip install --no-index --no-deps dist/*.whl
+          python -m pip check
       - name: Run the assigned real-environment group
         env:
           ARCH: ${{ matrix.arch }}

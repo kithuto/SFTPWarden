@@ -28,6 +28,27 @@ def workflow_data(name: str) -> dict:
     return document
 
 
+def test_dependabot_targets_dev_and_tracks_existing_manifests() -> None:
+    config = yaml.safe_load(Path(".github/dependabot.yml").read_text())
+    updates = config["updates"]
+    for update in updates:
+        assert update["schedule"]["interval"] == "weekly"
+        assert update["target-branch"] == "dev"
+    python = [update for update in updates if update["package-ecosystem"] == "pip"]
+    assert len(python) == 1 and python[0]["directory"] == "/"
+    assert Path("pyproject.toml").is_file() and Path("requirements/runtime.txt").is_file()
+    assert any(update["package-ecosystem"] == "github-actions" for update in updates)
+    docker = next(update for update in updates if update["package-ecosystem"] == "docker")
+    assert {"/docker/runtime", "/docker/watcher"} <= set(docker["directories"])
+    for directory in docker["directories"]:
+        assert (Path(directory.lstrip("/")) / "Dockerfile").is_file()
+    for update in updates:
+        if update["package-ecosystem"] == "docker-compose":
+            for directory in update["directories"]:
+                root = Path(directory.lstrip("/"))
+                assert any(root.glob("*compose*.y*ml"))
+
+
 def test_ci_validates_integration_and_promotion_changes() -> None:
     workflow = workflow_data("ci.yml")
     assert set(workflow["on"]) == {"workflow_call"}
@@ -40,6 +61,48 @@ def test_ci_validates_integration_and_promotion_changes() -> None:
     assert set(release["on"]["push"]["branches"]) == {"dev", "main"}
     assert release["jobs"]["ordinary"]["uses"] == "./.github/workflows/ci.yml"
     assert release["concurrency"]["cancel-in-progress"] == "${{ github.ref != 'refs/heads/main' }}"
+
+
+def test_fuzzing_uses_release_routing_and_an_isolated_manual_run() -> None:
+    jobs = workflow_data("release.yml")["jobs"]
+    assert jobs["version"]["outputs"]["fuzz"] == "${{ steps.version.outputs.fuzz }}"
+    assert jobs["fuzz"]["needs"] == "version"
+    assert jobs["fuzz"]["if"] == "needs.version.outputs.fuzz == 'true'"
+    assert jobs["fuzz"]["uses"] == "./.github/workflows/fuzz.yml"
+    workflow = workflow_data("fuzz.yml")
+    assert set(workflow["on"]) == {"workflow_call", "workflow_dispatch"}
+    assert workflow["permissions"] == {"contents": "read"}
+    job = workflow["jobs"]["providers"]
+    assert job["if"] == "github.ref == 'refs/heads/dev' || github.base_ref == 'dev'"
+    assert job["timeout-minutes"] <= 5
+    commands = "\n".join(step.get("run", "") for step in job["steps"])
+    assert "-r requirements/fuzz.txt" in commands
+    assert "-r requirements/watcher.txt" in commands
+    for module, runs, seconds in (("fuzz_metadata", 50000, 30), ("fuzz_providers", 6000, 15)):
+        command = f"python -m tools.{module} -runs={runs} -max_len=512 -max_total_time={seconds}"
+        assert commands.splitlines().count(command) == 1
+        assert f"tools/{module}.py" in str(jobs["release-checks"]["steps"])
+
+
+def test_codeql_uses_the_release_diff_without_running_project_code() -> None:
+    jobs = workflow_data("release.yml")["jobs"]
+    assert jobs["version"]["outputs"]["codeql"] == "${{ steps.version.outputs.codeql }}"
+    job = jobs["codeql"]
+    assert job["needs"] == "version"
+    assert job["if"] == "needs.version.outputs.codeql != '[]'"
+    assert job["strategy"]["fail-fast"] is False
+    assert job["strategy"]["matrix"]["language"] == "${{ fromJSON(needs.version.outputs.codeql) }}"
+    assert job["permissions"] == {"contents": "read", "security-events": "write"}
+    checkout, init, analyze = job["steps"]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"]["persist-credentials"] is False
+    assert init["uses"].startswith("github/codeql-action/init@")
+    assert init["with"]["languages"] == "${{ matrix.language }}"
+    assert init["with"]["build-mode"] == "none"
+    assert analyze["uses"].startswith("github/codeql-action/analyze@")
+    assert init["uses"].split("@")[1] == analyze["uses"].split("@")[1]
+    assert analyze["with"]["category"] == "/language:${{ matrix.language }}"
+    assert analyze["with"]["wait-for-processing"] is True
 
 
 def test_ci_runs_all_supported_python_versions_on_each_native_host() -> None:
@@ -137,9 +200,11 @@ def test_security_scans_contributors_without_write_credentials() -> None:
 
 def test_docs_and_promotion_routes_do_not_repeat_the_full_candidate_graph() -> None:
     jobs = workflow_data("release.yml")["jobs"]
-    for name in ("ordinary", "packages"):
-        assert jobs[name]["if"] == "needs.version.outputs.mode == 'full'"
-        assert "version" in jobs[name]["needs"]
+    assert jobs["ordinary"]["if"] == (
+        "needs.version.outputs.mode == 'full' || needs.version.outputs.mode == 'tooling'"
+    )
+    assert jobs["packages"]["if"] == "needs.version.outputs.mode == 'full'"
+    assert all("version" in jobs[name]["needs"] for name in ("ordinary", "packages"))
     assert jobs["documentation"]["if"] == "needs.version.outputs.mode == 'docs'"
     checks = jobs["release-checks"]
     assert checks["if"] == "needs.version.outputs.mode == 'release-ci'"
@@ -249,11 +314,15 @@ def test_publication_depends_on_complete_candidate_graph_and_never_rebuilds() ->
         step for step in jobs["packages"]["steps"] if "candidate sdist" in step.get("name", "")
     )
     assert sdist["env"]["SFTPWARDEN_TEST_INSTALLED_ARTIFACT"] == "1"
-    assert "dist/sftpwarden-$VERSION.tar.gz[mysql,postgres,mongodb]" in sdist["run"]
+    assert "dist/sftpwarden-$VERSION.tar.gz" in sdist["run"]
+    assert "pip wheel --no-index --no-deps --no-build-isolation" in sdist["run"]
+    assert 'pip install --no-index --no-deps "$candidate_env"/*.whl' in sdist["run"]
     assert "-I -m pytest tests/release_validation/test_local_user_workflows.py" in sdist["run"]
     assert set(jobs["gate"]["needs"]) == {
         "version",
         "ordinary",
+        "fuzz",
+        "codeql",
         "packages",
         "images",
         "contracts",
@@ -287,10 +356,71 @@ def test_publication_depends_on_complete_candidate_graph_and_never_rebuilds() ->
     assert 'pypi_candidate.py dist --version "$VERSION" --smoke-install --wait-seconds 300' in smoke
     assert 'pip install --no-cache-dir "sftpwarden==$VERSION"' not in smoke
     assert "python -I -m sftpwarden --version" in smoke
+    assert "--require-hashes --only-binary=:all: -r requirements/watcher.txt" in smoke
     assert "published-smoke" in jobs["complete-release"]["needs"]
     assert "--latest" not in str(jobs["publish-indexes"])
     assert "--latest" in str(jobs["complete-release"])
     assert jobs["publish-python"]["permissions"] == {"contents": "read", "id-token": "write"}
+
+
+def test_signatures_are_bound_to_main_and_required_before_latest() -> None:
+    jobs = workflow_data("release.yml")["jobs"]
+    preflight, sign, complete = (
+        jobs[n] for n in ("publication-preflight", "sign-oci", "complete-release")
+    )
+    assert preflight["permissions"] == {
+        "id-token": "write",
+        "contents": "read",
+        "attestations": "write",
+    }
+    assert sign["permissions"] == {"id-token": "write", "contents": "read", "packages": "write"}
+    for job in (preflight, sign):
+        assert "github.ref == 'refs/heads/main'" in job["if"]
+        assert (
+            "github.event_name == 'push' || github.event_name == 'workflow_dispatch'" in job["if"]
+        )
+        assert job["steps"][0]["with"]["persist-credentials"] is False
+    attestation = next(step for step in preflight["steps"] if step.get("id") == "attest")
+    assert re.fullmatch(r"actions/attest@[0-9a-f]{40}", attestation["uses"])
+    assets = next(s["with"]["files"] for s in complete["steps"] if "files" in s.get("with", {}))
+    assert set(assets.splitlines()) == set(attestation["with"]["subject-path"].splitlines()) | {
+        "proof/provenance.sigstore.json"
+    }
+    assert "recovered" in attestation["if"]
+    assert "--recover" in str(preflight["steps"])
+    assert "published-smoke" in sign["needs"]
+    assert "sign-oci" in complete["needs"]
+    assert re.search(r"sigstore/cosign-installer@[0-9a-f]{40}", str(sign["steps"]))
+    assert set(jobs["publish-images"]["outputs"]) == {
+        f"{role}_{arch}" for role in ("runtime", "watcher") for arch in ("amd64", "arm64")
+    }
+    assert "tools/sign_release.py sign" in str(sign["steps"])
+    commands = "\n".join(step.get("run", "") for step in complete["steps"])
+    assert commands.index("sign_release.py check") < commands.index("--latest")
+    assert commands.index("--bundle") < commands.index("--latest")
+    advancement = next(s["run"] for s in complete["steps"] if "--latest" in s.get("run", ""))
+    assert (
+        '--latest "$SIGNED_RUNTIME"' in advancement and '--latest "$SIGNED_WATCHER"' in advancement
+    )
+
+
+def test_release_is_checked_as_a_draft_and_locked_before_latest() -> None:
+    steps = workflow_data("release.yml")["jobs"]["complete-release"]["steps"]
+    upload = next(step for step in steps if "action-gh-release@" in step.get("uses", ""))
+    assert upload["with"]["draft"] is True
+    assert upload["with"]["fail_on_unmatched_files"] is True
+    assert upload["with"]["overwrite_files"] is False
+    assert upload["if"] == "steps.prepare.outputs.published == 'false'"
+    publish = next(step for step in steps if "--publish-draft" in step.get("run", ""))
+    assert publish["if"] == upload["if"]
+    assert publish["env"]["DRAFT_ID"] == "${{ steps.draft.outputs.id }}"
+    assert '--publish-draft "$DRAFT_ID"' in publish["run"]
+    prepare = next(step for step in steps if "--prepare" in step.get("run", ""))
+    verify = next(step for step in steps if "--complete" in step.get("run", ""))
+    latest = next(step for step in steps if "--latest" in step.get("run", ""))
+    assert steps.index(prepare) < steps.index(upload) < steps.index(publish)
+    assert steps.index(publish) < steps.index(verify) < steps.index(latest)
+    assert "if" not in verify
 
 
 def test_publication_chain_handles_skipped_ancestors_without_ignoring_failed_gates() -> None:
@@ -303,6 +433,7 @@ def test_publication_chain_handles_skipped_ancestors_without_ignoring_failed_gat
         "publish-chart",
         "publish-indexes",
         "published-smoke",
+        "sign-oci",
         "complete-release",
     ):
         condition = jobs[name].get("if", "")
@@ -328,6 +459,7 @@ def test_publication_has_an_explicit_recovery_request_and_completion_gate() -> N
         "publish-chart",
         "publish-indexes",
         "published-smoke",
+        "sign-oci",
         "complete-release",
     }
     assert gate["if"] == "always() && needs.version.outputs.publish == 'true'"
@@ -361,26 +493,6 @@ def test_external_groups_reuse_verified_images_and_do_not_serialize_clusters() -
     assert "release_artifacts.py verify candidate-images" in commands
     assert "docker load" in commands
     assert 'run_release_gates.py "$GROUP"' in commands
-
-
-def test_security_promotion_uses_trusted_code_after_successful_dev_validation() -> None:
-    workflow = workflow_data("security-promotion.yml")
-    assert workflow["on"] == {
-        "workflow_run": {
-            "workflows": [workflow_data("release.yml")["name"]],
-            "branches": ["dev"],
-            "types": ["completed"],
-        }
-    }
-    job = workflow["jobs"]["promote"]
-    assert "workflow_run.conclusion == 'success'" in job["if"]
-    assert "workflow_run.head_repository.full_name == github.repository" in job["if"]
-    checkout, check, promotion = job["steps"]
-    assert checkout["with"]["ref"] == "${{ github.sha }}"
-    assert checkout["with"]["persist-credentials"] is False
-    assert "secrets." not in str([checkout, check])
-    assert promotion["if"] == "steps.patch.outputs.eligible == 'true'"
-    assert promotion["env"]["GH_TOKEN"] == "${{ secrets.SECURITY_PROMOTION_TOKEN }}"
 
 
 def test_external_actions_are_immutable_and_failure_gates_are_not_waived() -> None:

@@ -40,6 +40,18 @@ The runtime disables:
 
 SFTP users are matched by group and forced into `internal-sftp`.
 
+The runtime requires RSA keys of at least 2048 bits and removes HMAC-SHA1
+and UMAC-64 from OpenSSH's default MAC list, including their encrypt-then-MAC
+variants. Clients can use an authenticated cipher such as AES-GCM or
+ChaCha20-Poly1305, or negotiate a supported MAC such as HMAC-SHA2-256.
+
+Before deploying this change, check existing RSA public keys with
+`ssh-keygen -lf path/to/key.pub`. Replace smaller keys with Ed25519 or RSA
+keys of at least 2048 bits and test the new credentials before removing the
+old ones. Check any imported host keys too. The runtime keeps existing host
+identities and does not rotate them automatically. Upgrade clients that rely
+on the removed MACs before switching the server image.
+
 The container entrypoint also clamps the inherited `nofile` limit before OpenSSH
 starts. Some container platforms expose very large open-file limits; keeping the
 runtime limit bounded avoids `internal-sftp` chroot sessions spending excessive

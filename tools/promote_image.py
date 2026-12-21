@@ -62,8 +62,8 @@ def local_config_digest(source: str) -> str:
                 return "sha256:" + hashlib.file_digest(config, "sha256").hexdigest()
 
 
-def promote(source: str, destination: str) -> None:
-    """Publish only a missing architecture tag, then compare its config identity."""
+def promote(source: str, destination: str) -> str:
+    """Return the candidate config digest only after verifying the registry image."""
     identity = local_config_digest(source)
     previous = remote_manifest(destination)
     if previous is not None:
@@ -71,12 +71,13 @@ def promote(source: str, destination: str) -> None:
             raise RuntimeError(
                 "Versioned image already exists with different bytes; refusing overwrite."
             )
-        return
+        return identity
     run(["docker", "tag", source, destination])
     run(["docker", "push", destination])
     published = remote_manifest(destination)
     if published is None or published.get("config", {}).get("digest") != identity:
         raise RuntimeError("Published image identity did not verify; stop promotion.")
+    return identity
 
 
 def main() -> None:
@@ -85,7 +86,7 @@ def main() -> None:
     parser.add_argument("source")
     parser.add_argument("destination")
     args = parser.parse_args()
-    promote(args.source, args.destination)
+    print(promote(args.source, args.destination))
 
 
 if __name__ == "__main__":

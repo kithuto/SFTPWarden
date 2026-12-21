@@ -75,7 +75,7 @@ def main() -> None:
     if not args.write:
         print("Preview only. Add --write to prepare the patch.")
     else:
-        print(f"Automatic promotion commit subject: security: release {target}")
+        print("Review and commit the patch. Open a pull request from dev to main when ready.")
 
 
 if __name__ == "__main__":

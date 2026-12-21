@@ -286,8 +286,7 @@ def render_sshd_config_text(config: SFTPWardenConfig) -> str:
     str
         ``sshd_config`` text.
     """
-    password_auth = yes_no(config.auth.allow_password)
-    public_key_auth = yes_no(config.auth.allow_public_key)
+    auth = config.auth
     from sftpwarden.runtime.host_keys import KEY_TYPES
 
     available = [name for name in KEY_TYPES if (Path(config.server.host_keys_dir) / name).is_file()]
@@ -295,12 +294,14 @@ def render_sshd_config_text(config: SFTPWardenConfig) -> str:
     host_keys = "\n".join(f"HostKey {config.server.host_keys_dir}/{name}" for name in selected)
     return f"""Port 22
 Protocol 2
+RequiredRSASize 2048
+MACs -hmac-sha1*,umac-64*
 {host_keys}
 PidFile /run/sshd.pid
 PermitRootLogin no
 PermitEmptyPasswords no
-PasswordAuthentication {password_auth}
-PubkeyAuthentication {public_key_auth}
+PasswordAuthentication {yes_no(auth.allow_password)}
+PubkeyAuthentication {yes_no(auth.allow_public_key)}
 AuthorizedKeysFile /etc/sftpwarden/authorized_keys/%u
 KbdInteractiveAuthentication no
 ChallengeResponseAuthentication no
@@ -317,8 +318,8 @@ Subsystem sftp internal-sftp
 Match Group {config.server.group}
   ChrootDirectory {config.server.data_dir}/%u
   ForceCommand internal-sftp
-  PasswordAuthentication {password_auth}
-  PubkeyAuthentication {public_key_auth}
+  PasswordAuthentication {yes_no(auth.allow_password)}
+  PubkeyAuthentication {yes_no(auth.allow_public_key)}
   PermitTunnel no
   AllowAgentForwarding no
   AllowTcpForwarding no

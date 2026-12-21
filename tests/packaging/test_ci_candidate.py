@@ -49,6 +49,78 @@ def test_documentation_paths_need_only_the_docs_route(routing, paths):
 
 
 @pytest.mark.parametrize(
+    "paths,expected",
+    [
+        (None, True),
+        ([], False),
+        (["README.md", "docs/cli.md", "requirements/docs.txt"], False),
+        (["LICENSE", "SECURITY.md", ".github/dependabot.yml"], False),
+        (["tests/cli/test_commands.py", "requirements/ci.txt"], False),
+        (["docs/providers.md", "sftpwarden/providers/documents.py"], True),
+        (["pyproject.toml"], True),
+        (["requirements/runtime.txt"], True),
+        (["requirements/watcher.txt"], True),
+        (["requirements/fuzz.txt"], True),
+        (["tools/fuzz_metadata.py"], True),
+        (["tools/fuzz_providers.py"], True),
+        ([".github/workflows/fuzz.yml"], True),
+    ],
+)
+def test_fuzzing_is_scoped_to_dev_and_relevant_changes(routing, paths, expected):
+    assert routing.needs_fuzzing("dev", paths) is expected
+    assert not routing.needs_fuzzing("main", paths)
+
+
+@pytest.mark.parametrize(
+    "paths,expected",
+    [
+        (None, ["python", "actions"]),
+        ([], []),
+        (["README.md", "docs/cli.md", "SECURITY.md", ".github/dependabot.yml"], []),
+        (["docker/watcher/Dockerfile", "requirements/ci.txt"], []),
+        (["sftpwarden/cli.py", "tools/example.py", "tests/test_cli.py"], ["python"]),
+        (["docs/conf.py"], ["python"]),
+        (["pyproject.toml"], ["python"]),
+        ([".github/workflows/ci.yml", ".github/workflows/fuzz.yaml"], ["actions"]),
+        ([".github/actions/example/action.yml"], ["actions"]),
+        (["action.yaml"], ["actions"]),
+        ([".github/workflows/release.yml"], ["python", "actions"]),
+        (["tools/check.py", ".github/workflows/docs.yml"], ["python", "actions"]),
+    ],
+)
+def test_codeql_selects_changed_languages_once(routing, paths, expected):
+    assert routing.codeql_languages(paths) == expected
+
+
+@pytest.mark.parametrize("selection", [["python"], ["actions"], ["python", "actions"]])
+def test_required_codeql_must_complete_even_when_reusing_artifacts(routing, selection):
+    results = {
+        "version": {"result": "success", "outputs": {"codeql": json.dumps(selection)}},
+        "reuse": {"result": "success"},
+        "security": {"result": "success"},
+    }
+    with pytest.raises(RuntimeError, match="codeql"):
+        routing.require_results("reuse", results)
+    for outcome in ("failure", "cancelled", "skipped"):
+        with pytest.raises(RuntimeError, match="codeql"):
+            routing.require_results("reuse", {**results, "codeql": {"result": outcome}})
+    routing.require_results("reuse", {**results, "codeql": {"result": "success"}})
+
+
+def test_required_fuzzing_cannot_be_skipped_or_fail(routing):
+    results = {
+        "version": {"result": "success", "outputs": {"fuzz": "true", "codeql": "[]"}},
+        "release-checks": {"result": "success"},
+    }
+    with pytest.raises(RuntimeError, match="fuzz"):
+        routing.require_results("release-ci", results)
+    for outcome in ("failure", "cancelled", "skipped"):
+        with pytest.raises(RuntimeError, match="fuzz"):
+            routing.require_results("release-ci", {**results, "fuzz": {"result": outcome}})
+    routing.require_results("release-ci", {**results, "fuzz": {"result": "success"}})
+
+
+@pytest.mark.parametrize(
     "path",
     [
         "pyproject.toml",
@@ -211,10 +283,12 @@ def test_pending_validation_times_out_without_pretending_success(routing, candid
         ("reuse", {"reuse", "security", "version"}),
         ("docs", {"documentation", "version"}),
         ("release-ci", {"release-checks", "version"}),
+        ("tooling", {"ordinary", "version"}),
     ],
 )
 def test_aggregate_requires_every_job_for_the_selected_route(routing, mode, required):
     results = {name: {"result": "success"} for name in required}
+    results["version"]["outputs"] = {"codeql": "[]"}
     routing.require_results(mode, results)
     for name in required:
         for outcome in ("failure", "skipped", "cancelled"):
@@ -248,7 +322,19 @@ def test_downloaded_receipt_matches_the_selected_run(routing, tmp_path):
         ("push", "refs/heads/dev", None, None, None, ["sftpwarden/cli.py"], "full"),
         ("push", "refs/heads/main", None, None, None, ["sftpwarden/cli.py"], "reuse"),
         ("push", "refs/heads/dev", None, None, None, ["README.md"], "docs"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/docs.txt"], "docs"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/ci.txt"], "tooling"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/quality.txt"], "tooling"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/security.txt"], "tooling"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/checks.txt"], "release-ci"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/fuzz.txt"], "release-ci"),
+        ("push", "refs/heads/dev", None, None, None, ["tools/fuzz_metadata.py"], "release-ci"),
+        ("push", "refs/heads/dev", None, None, None, ["tools/fuzz_providers.py"], "release-ci"),
+        ("push", "refs/heads/dev", None, None, None, [".github/dependabot.yml"], "release-ci"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/runtime.txt"], "full"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/watcher.txt"], "full"),
         ("push", "refs/heads/dev", None, None, None, ["tools/ci_candidate.py"], "release-ci"),
+        ("push", "refs/heads/dev", None, None, None, ["tools/sign_release.py"], "release-ci"),
         ("push", "refs/heads/main", None, None, None, ["tools/pypi_candidate.py"], "release-ci"),
         (
             "pull_request",
@@ -359,6 +445,10 @@ def test_event_routing_and_original_candidate_identity(
         }
     result = routing.plan(event, event_name, ref, "d" * 40, 99, "test/repo")
     assert result["mode"] == expected
+    assert json.loads(result["codeql"]) == routing.codeql_languages(paths)
+    if paths in (["sftpwarden/cli.py"], ["tools/fuzz_metadata.py"], ["tools/fuzz_providers.py"]):
+        is_dev = base_branch == "dev" or ref == "refs/heads/dev"
+        assert result["fuzz"] == str(is_dev).lower()
     assert bool(looked_up) == (expected == "reuse")
     assert result["candidate_commit"] == ("a" * 40 if expected == "reuse" else "d" * 40)
     assert result["source_run_id"] == ("40" if expected == "reuse" else "99")
@@ -443,6 +533,8 @@ def test_workflow_entry_points_with_real_git_and_environment(tmp_path):
     values = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert values == {
         "mode": "docs",
+        "fuzz": "false",
+        "codeql": "[]",
         "version": VERSION,
         "changed": "false",
         "publish": "false",
@@ -452,7 +544,13 @@ def test_workflow_entry_points_with_real_git_and_environment(tmp_path):
     }
     env.update(
         CI_MODE="docs",
-        RESULTS=json.dumps({n: {"result": "success"} for n in ("version", "documentation")}),
+        RESULTS=json.dumps(
+            {
+                "version": {"result": "success", "outputs": values},
+                "documentation": {"result": "success"},
+                "codeql": {"result": "skipped"},
+            }
+        ),
     )
     assert run("gate").returncode == 0
     assert not (tmp_path / "candidate-validation.json").exists()
@@ -461,7 +559,7 @@ def test_workflow_entry_points_with_real_git_and_environment(tmp_path):
     assert not (tmp_path / "candidate-validation.json").exists()
     env["RESULTS"] = json.dumps(
         {
-            n: {"result": "success"}
+            n: {"result": "success", "outputs": values if n == "version" else {}}
             for n in (
                 "version",
                 "ordinary",
@@ -495,6 +593,7 @@ def test_workflow_entry_points_with_real_git_and_environment(tmp_path):
                 "publish-chart",
                 "publish-indexes",
                 "published-smoke",
+                "sign-oci",
                 "complete-release",
             )
         }
@@ -513,6 +612,7 @@ def test_workflow_entry_points_with_real_git_and_environment(tmp_path):
         "publish-chart",
         "publish-indexes",
         "published-smoke",
+        "sign-oci",
         "complete-release",
     ],
 )

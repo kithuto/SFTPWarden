@@ -20,16 +20,34 @@ DOC_FILES = frozenset(
         "SECURITY.md",
         "CODE_OF_CONDUCT.md",
         "AGENTS.md",
+        "requirements/docs.txt",
     }
 )
-# Only files covered by release-checks may use this route alongside the contributor guide.
+FUZZ_FILES = frozenset(
+    {
+        ".github/workflows/fuzz.yml",
+        "tools/fuzz_metadata.py",
+        "tools/fuzz_providers.py",
+        "requirements/fuzz.txt",
+    }
+)
+# Only files covered by focused checks may use this route alongside the contributor guide.
 RELEASE_CI_FILES = frozenset(
     {
+        *FUZZ_FILES,
+        "tools/lock_requirements.py",
+        ".github/dependabot.yml",
         ".github/workflows/release.yml",
         "CONTRIBUTING.md",
         "tools/ci_candidate.py",
+        "tools/github_candidate.py",
+        "tools/promote_image.py",
+        "tools/promote_index.py",
+        "tools/sign_release.py",
         "tools/pypi_candidate.py",
         "tests/packaging/test_ci_candidate.py",
+        "tests/packaging/test_locked_dependencies.py",
+        "requirements/checks.txt",
         "tests/packaging/test_promotion_guards.py",
         "tests/packaging/test_workflows.py",
     }
@@ -53,6 +71,7 @@ PUBLICATION_JOBS = frozenset(
         "publish-chart",
         "publish-indexes",
         "published-smoke",
+        "sign-oci",
         "complete-release",
     }
 )
@@ -75,6 +94,34 @@ def git(*args: str) -> str:
 def docs_only(paths: list[str]) -> bool:
     """Unknown paths require full validation; renames must include both names."""
     return all(path in DOC_FILES or path.startswith("docs/") for path in paths)
+
+
+def codeql_languages(paths: list[str] | None) -> list[str]:
+    """Scan both languages when the analysis definition or the diff is unknown."""
+    if paths is None or ".github/workflows/release.yml" in paths:
+        return ["python", "actions"]
+    languages = []
+    if any(path.endswith((".py", ".pyw")) or path == "pyproject.toml" for path in paths):
+        languages.append("python")
+    if any(
+        (path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml")))
+        or path.rsplit("/", 1)[-1] in {"action.yml", "action.yaml"}
+        for path in paths
+    ):
+        languages.append("actions")
+    return languages
+
+
+def needs_fuzzing(branch: str, paths: list[str] | None) -> bool:
+    """Run on dev for source, dependency or harness changes and unknown diffs."""
+    if branch != "dev":
+        return False
+    return paths is None or any(
+        path.startswith("sftpwarden/")
+        or path in FUZZ_FILES
+        or path in {"pyproject.toml", "requirements/runtime.txt", "requirements/watcher.txt"}
+        for path in paths
+    )
 
 
 def changes(base: str, head: str) -> list[str] | None:
@@ -177,6 +224,7 @@ def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repos
     pr = event.get("pull_request", {})
     base = pr.get("base", {}).get("sha", "") if pr else event.get("before", "")
     paths = changes(base, commit)
+    branch = pr["base"]["ref"] if pr else ref.removeprefix("refs/heads/")
     version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
     previous = None
     if event_name == "push" and paths is not None:
@@ -189,6 +237,8 @@ def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repos
     publish = publication_requested(event, event_name, ref, changed)
     result = {
         "mode": "full",
+        "codeql": json.dumps(codeql_languages(paths)),
+        "fuzz": str(needs_fuzzing(branch, paths)).lower(),
         "version": version,
         "changed": str(changed).lower(),
         "publish": str(publish).lower(),
@@ -202,6 +252,13 @@ def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repos
             return result
         if RELEASE_CI_FILES.issuperset(paths):
             result["mode"] = "release-ci"
+            return result
+        if set(paths) <= {
+            "requirements/ci.txt",
+            "requirements/quality.txt",
+            "requirements/security.txt",
+        }:
+            result["mode"] = "tooling"
             return result
     promotion_pr = (
         event_name == "pull_request"
@@ -227,9 +284,15 @@ def require_results(mode: str, results: dict) -> None:
         "reuse": {"reuse", "security", "version"},
         "docs": {"documentation", "version"},
         "release-ci": {"release-checks", "version"},
+        "tooling": {"ordinary", "version"},
     }.get(mode)
     if required is None:
         raise ValueError("Unknown CI route.")
+    outputs = results.get("version", {}).get("outputs", {})
+    if outputs.get("codeql") != "[]":
+        required = required | {"codeql"}
+    if outputs.get("fuzz") == "true":
+        required = required | {"fuzz"}
     failures = [
         name for name in sorted(required) if results.get(name, {}).get("result") != "success"
     ]

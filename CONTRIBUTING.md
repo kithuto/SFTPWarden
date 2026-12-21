@@ -119,12 +119,17 @@ selects the work from the complete Git diff:
   images or starting Docker/Kubernetes environments. This covers `docs/`, the
   root documentation files. For a PR, the complete diff against its target must
   be documentation-only, not just its latest commit.
-- Changes confined to the release workflow, its routing and PyPI helpers, and
-  their policy tests run focused lint and tests. The contributor guide may
-  accompany these changes. The exact list is `RELEASE_CI_FILES` in
+- Changes confined to the release and fuzzing workflows, their helpers, the lock generator,
+  their policy tests or Dependabot configuration run focused lint and tests.
+  The contributor guide may accompany these changes.
+  The exact list is `RELEASE_CI_FILES` in
   `tools/ci_candidate.py`. This route cannot publish or provide a reusable
   release candidate. Unknown paths and changes to application code, dependencies,
   images or charts still require full validation or an identical verified candidate.
+- Updates confined to the CI, quality and security tool locks run the ordinary
+  jobs without building release artifacts. The docs and release-checks locks
+  use the corresponding focused routes. Runtime and build lock changes still
+  require a full candidate.
 - Code changes build candidate packages, chart and native images, record their
   hashes and validate those artifacts. The matrix covers Linux, macOS and Windows
   with Python 3.11–3.14, plus the applicable external release gates.
@@ -135,6 +140,49 @@ selects the work from the complete Git diff:
   run must retain its full-validation receipt and all candidate artifacts.
   Checksums and provenance are verified again; Python dependencies and both
   architectures' container images receive fresh security scans.
+
+### CodeQL analysis
+
+The release workflow selects CodeQL scans from the complete diff on pushes
+and pull requests to `dev` and `main`. Python files and `pyproject.toml` select
+Python. Workflow YAML and local action definitions select GitHub Actions.
+Changes to `release.yml` itself, manual runs and unavailable diffs select both.
+Markdown-only changes skip CodeQL. There is no separate scheduled scan.
+
+Each selected language runs once per workflow without building the project.
+`Release aggregate` requires the selected analyses to complete and upload their
+results, including when reusing a candidate. Review findings in GitHub Code
+Scanning. A successful upload does not mean the scan found no alerts.
+
+### Fuzzing provider metadata and transfers
+
+Pushes and pull requests targeting `dev` run Atheris when application code,
+`pyproject.toml`, runtime or watcher dependencies, or the fuzzing setup changes.
+An unavailable diff also triggers the check. A required run must pass before
+validation can succeed. There is no scheduled run or repeat on `main`.
+
+Both checks run in one job using synthetic data in memory.
+
+- Metadata checks JSON round trips, duplicate field rejection and finite
+  numbers for up to 50,000 inputs or 30 seconds.
+- Transfers export and import users through the JSON, YAML and CSV codecs
+  for every registered schema. Each run starts with empty and multi-user
+  examples for every format and schema, then tries up to 6,000 inputs or
+  15 seconds. The complete model must survive, including user order, IDs,
+  upload directories, comments and disabled flags.
+
+To run both checks in an isolated Linux x86-64 Python 3.14 environment, use
+
+```bash
+python -m pip install --require-hashes --only-binary=:all: -r requirements/fuzz.txt -r requirements/watcher.txt
+python -m tools.fuzz_metadata -runs=50000 -max_len=512 -max_total_time=30
+python -m tools.fuzz_providers -runs=6000 -max_len=512 -max_total_time=15
+```
+
+Once the workflow is on the default branch, select **Actions → Fuzzing → Run
+workflow** and choose `dev` to run this check in isolation.
+
+### Candidate reuse
 
 If an identical dev candidate is still running, promotion waits up to 35 minutes
 instead of repeating its tests. A failed/cancelled candidate blocks promotion;
@@ -153,6 +201,38 @@ gated `main` release path; contributor PRs target `dev`. Reused artifacts retain
 their original source commit and bytes; the release tag targets the main commit.
 Never include local planning files, temporary credentials, backup archives or
 unredacted diagnostics in commits.
+
+### Updating Python dependencies
+
+Dependabot is configured to check Python dependencies, GitHub Actions and
+the two Dockerfiles weekly and target `dev`. Review the generated hashes and
+changes to shared packages together. The CLI generates Compose files locally.
+There are no tracked Compose manifests to update.
+
+Keep the public compatibility ranges in `pyproject.toml`. The generated files
+under `requirements/` pin the direct and transitive dependencies used by CI
+and Docker. With Python 3.14 and uv 0.14.0 on your path, run these commands
+from the repository root.
+
+```bash
+python tools/lock_requirements.py --check
+python tools/lock_requirements.py --upgrade-package pyyaml
+python tools/lock_requirements.py --check
+```
+
+Use `python tools/lock_requirements.py` after changing the inputs. The generator
+prefers existing versions and constrains shared packages across profiles.
+Review version changes, new packages and changed hashes before committing.
+Investigate unexpected changes to an existing artifact. Never regenerate locks
+as part of a build to work around a hash mismatch.
+
+The watcher uses only the core dependencies. The runtime also includes database
+providers. Alpine builds PyMongo from its verified source archive in a separate
+stage with locked build tools. All other third-party packages use wheels.
+CI downloads hash-verified wheels before running tox with index access disabled.
+The release workflow verifies the candidate manifest and installs the local
+wheel without resolving dependencies again. The published smoke test still
+downloads the exact release from PyPI and verifies it against the candidate.
 
 The security workflow scans the tested image archives without rebuilding them
 and retains findings of every severity in JSON and SARIF reports. A separate check blocks HIGH/CRITICAL
@@ -178,6 +258,17 @@ workflow run to reuse its verified candidate artifacts. A new run may have to
 rebuild if the trusted dev artifacts are unavailable, and may correctly refuse
 to replace already published bytes.
 
+Keep GitHub release immutability enabled and block updates and deletions of
+`refs/tags/v*` without bypasses. The release workflow needs permission to
+create new tags. It checks the draft's target commit, the signed attestation
+and all five asset digests before publishing. Docker `latest` advances only
+after GitHub reports an immutable release with the expected tag and files.
+
+A retry can fill missing files in a matching GitHub Actions draft or reuse
+an identical immutable release. Investigate conflicting files or tags before
+retrying. Correct a shipped artifact in a new patch release. The tag rule
+covers older versions too, but immutability only applies to new releases.
+
 If a release was never published and its version is already on `main`, open
 Actions → Release candidate → Run workflow, select `main`, and enable
 `Publish or recover the current version (main only)`. This is an explicit
@@ -191,6 +282,55 @@ published release, prefer rerunning its failed jobs in the original run.
 `Publication aggregate`, which rejects failed, cancelled, missing or skipped
 publication stages. Intentionally skipped build/test routes must not prevent
 approved artifacts from reaching PyPI, GHCR and the GitHub release.
+
+### Verify a signed release
+
+Releases with a `provenance.sigstore.json` asset include a GitHub build
+attestation for the wheel, source distribution, packaged Helm chart and
+`artifact-manifest.json`. Earlier releases through 1.4.1 predate this policy.
+The attestation identifies the publishing commit on `main`. The manifest
+records the original candidate commit, which can differ after a merge.
+PyPI retains its own Trusted Publishing attestations.
+
+Use GitHub CLI and Cosign 3. Set `VERSION` to the release number without
+the leading `v` and `COMMIT` to the full release commit you trust. Run in
+an empty directory. Stop if any verification fails.
+
+```bash
+set -eu
+: "${VERSION:?Set VERSION}" "${COMMIT:?Set COMMIT}"
+repo=kithuto/SFTPWarden
+workflow="$repo/.github/workflows/release.yml"
+gh release download "v$VERSION" --repo "$repo"
+for file in *.whl *.tar.gz *.tgz artifact-manifest.json; do
+  gh attestation verify "$file" --repo "$repo" --bundle provenance.sigstore.json \
+    --signer-workflow "$workflow" --source-ref refs/heads/main \
+    --source-digest "$COMMIT" --deny-self-hosted-runners
+done
+```
+
+For GHCR, verify the immutable digest before pulling it. The example uses
+Docker Buildx to resolve the multi-platform runtime index. Repeat for
+`ghcr.io/kithuto/sftpwarden-watcher` or `ghcr.io/kithuto/charts/sftpwarden`.
+The runtime and watcher also have individually signed `-amd64` and `-arm64`
+tags. For Helm, you can install the verified local chart archive directly.
+
+```bash
+image=ghcr.io/kithuto/sftpwarden
+digest=$(docker buildx imagetools inspect "$image:$VERSION" --format '{{.Manifest.Digest}}')
+cosign verify "$image@$digest" \
+  --certificate-identity "https://github.com/$workflow@refs/heads/main" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-github-workflow-sha "$COMMIT"
+docker pull "$image@$digest"
+```
+
+Signing runs only for requested publications on `main` using short-lived
+GitHub OIDC identities. No persistent signing key is needed. The workflow
+checks the versioned manifests against the promoted candidates and verifies
+the signatures before moving `latest` or creating the GitHub release. If
+signing fails, some versioned packages may already be available. Follow the
+recovery steps above and retain the original bundle if it was published.
 
 Build docs:
 
@@ -273,28 +413,13 @@ in CI. For a local rebuild, use `docker build --no-cache-filter base` with
 the appropriate Dockerfile. Promotion reuses the tested images unchanged.
 Existing servers need an explicit deployment after the management upgrade.
 
-### Automatic security promotion
+### Releasing a security patch
 
-Use the exact commit subject printed by the helper, for example
-`security: release 1.4.1`. When squashing a PR into `dev`, keep that subject.
-GitHub's trailing PR number is allowed. Other commits follow normal promotion.
-
-The security patch must be a single commit on top of a tree matching `main`.
-After **Release candidate** passes on a push to `dev`, **Promote security patch**
-opens a `dev` → `main` PR. It waits for the PR workflow to succeed and verifies
-both branch tips, the original successful run and the proposed merge tree before
-requesting a merge commit for the validated revision. A blocked review, existing
-manual PR or changed branch needs maintainer attention. The push to `main`
-starts the usual gated publication to PyPI, GHCR and GitHub Releases. Check
-**Publication aggregate** before announcing the patch.
-
-For initial setup, merge the workflow into the default branch through a reviewed
-PR. Configure the Actions secret `SECURITY_PROMOTION_TOKEN` with a fine-grained
-token scoped to this repository, with Actions read, Contents read/write and
-Pull requests read/write. Use a bot without protection bypass privileges.
-Enable merge commits and require **Release aggregate** on `main`. The built-in
-`GITHUB_TOKEN` cannot trigger the downstream push workflow. Never put the token
-in a commit, PR body or workflow input.
+Review the patch in `dev`. When ready, open a pull request from `dev` to
+`main`, wait for **Release aggregate** to pass and merge it manually.
+The version change on `main` starts the usual gated publication to PyPI,
+GHCR and GitHub Releases. Check **Publication aggregate** before announcing
+the patch.
 
 ## Documentation Guidelines
 

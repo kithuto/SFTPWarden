@@ -6,11 +6,13 @@ from pathlib import Path
 def test_source_and_wheel_images_upgrade_alpine_in_the_shared_base() -> None:
     for image in ("runtime", "watcher"):
         dockerfile = Path(f"docker/{image}/Dockerfile").read_text(encoding="utf-8")
-        base, variants = dockerfile.split(f"FROM base AS {image}-source", 1)
+        base, variants = dockerfile.split("FROM base AS dependencies", 1)
         commands = " ".join(base.replace("\\\n", " ").split())
         assert "RUN apk upgrade --no-cache && apk add --no-cache" in commands
         assert "'zlib>=1.4-r0'" in base
-        assert f"FROM base AS {image}-wheel" in variants
+        assert "FROM base AS installed-dependencies" in variants
+        for variant in ("source", "wheel"):
+            assert f"FROM installed-dependencies AS {image}-{variant}" in variants
 
 
 def test_dockerfile_keeps_runtime_lightweight() -> None:

@@ -1,0 +1,144 @@
+"""Verify the supply chain boundary without contacting a package registry."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import subprocess
+import sys
+import tomllib
+import zipfile
+from pathlib import Path
+
+import pytest
+import yaml
+
+from sftpwarden import __version__ as VERSION
+
+
+def test_workflow_downloads_require_hashes_and_local_installs_are_offline():
+    for path in Path(".github/workflows").glob("*.yml"):
+        for job in yaml.safe_load(path.read_text())["jobs"].values():
+            for step in job.get("steps", []):
+                for line in step.get("run", "").replace("\\\n", " ").splitlines():
+                    if re.search(r"\bpip (install|download)\b", line):
+                        locked = "--require-hashes" in line and "--only-binary=:all:" in line
+                        local = "--no-index" in line and "--no-deps" in line
+                        assert locked or local, (path, line)
+                        if local:
+                            assert ".whl" in line or "--no-build-isolation" in line
+
+
+@pytest.mark.parametrize("image", ["runtime", "watcher"])
+def test_image_dependency_boundary(image):
+    text = Path(f"docker/{image}/Dockerfile").read_text().replace("\\\n", " ")
+    assert f"requirements/{image}.txt" in text
+    assert "--require-hashes" in text
+    for line in text.splitlines():
+        if "pip install" in line:
+            assert "--require-hashes" in line or "--no-index --no-deps" in line
+    assert "pip check" in text
+    if image == "runtime":
+        assert "--no-binary=pymongo" in text and "--no-build-isolation" in text
+        assert "requirements/mongo-build.txt" in text
+
+
+def test_lock_entries_pin_every_artifact():
+    locks = Path("requirements")
+    profiles = {path.stem for path in locks.glob("*.txt")}
+    assert profiles >= {
+        "backend",
+        "build",
+        "checks",
+        "ci",
+        "docs",
+        "fuzz",
+        "mongo-build",
+        "quality",
+        "runtime",
+        "security",
+        "test",
+        "watcher",
+    }
+    for path in locks.glob("*.txt"):
+        entries = path.read_text().replace("\\\n", " ").splitlines()
+        assert entries
+        for line in entries:
+            assert re.fullmatch(
+                r"[\w.-]+==[\w.+-]+(?: ; [^\\]+?)?(?:\s+--hash=sha256:[0-9a-f]{64})+",
+                line,
+            ), (path, line[:80])
+    watcher = (locks / "watcher.txt").read_text()
+    runtime = (locks / "runtime.txt").read_text()
+    project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
+    for requirement in project["dependencies"]:
+        name = re.split(r"[\[<>=!~; ]", requirement, maxsplit=1)[0].lower()
+        assert f"{name}==" in watcher and f"{name}==" in runtime
+    for package in ("pymongo", "psycopg-binary", "pymysql"):
+        assert f"{package}==" in runtime
+        assert f"{package}==" not in watcher
+
+
+def test_tox_uses_only_the_verified_wheels_in_ci():
+    jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text())["jobs"]
+    for job in jobs.values():
+        steps = job["steps"]
+        download = next(step["run"] for step in steps if "pip download" in step.get("run", ""))
+        execute = next(step for step in steps if step.get("run", "").startswith("tox -e"))
+        assert "--require-hashes" in download and "requirements/backend.txt" in download
+        assert execute["env"]["PIP_NO_INDEX"] == "1"
+        assert execute["env"]["PIP_FIND_LINKS"] in download
+
+
+def test_pip_rejects_tampering_and_unlocked_transitive_dependencies(tmp_path):
+    def wheel(name, requires=""):
+        path = tmp_path / f"{name}-{VERSION}-py3-none-any.whl"
+        info = f"{name}-{VERSION}.dist-info"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr(
+                f"{info}/METADATA",
+                f"Metadata-Version: 2.1\nName: {name}\nVersion: {VERSION}\n{requires}\n",
+            )
+            archive.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\nTag: py3-none-any\n")
+            archive.writestr(f"{info}/RECORD", "")
+        return f"{name}=={VERSION} --hash=sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}\n"
+
+    top = wheel("exampletop", f"Requires-Dist: examplechild=={VERSION}")
+    child = wheel("examplechild")
+    lock = tmp_path / "requirements.txt"
+
+    def resolve():
+        return subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "--isolated",
+                "install",
+                "--dry-run",
+                "--ignore-installed",
+                "--no-index",
+                "--find-links",
+                str(tmp_path),
+                "--require-hashes",
+                "--only-binary=:all:",
+                "-r",
+                str(lock),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+    lock.write_text(top + child)
+    success = resolve()
+    assert success.returncode == 0, success.stderr
+    lock.write_text(top)
+    missing = resolve()
+    assert missing.returncode and "hash" in missing.stderr.lower()
+    lock.write_text(top + child)
+    with next(tmp_path.glob("examplechild-*.whl")).open("ab") as stream:
+        stream.write(b"changed")
+    tampered = resolve()
+    assert tampered.returncode and "hash" in tampered.stderr.lower()

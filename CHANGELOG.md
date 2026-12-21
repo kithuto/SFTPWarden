@@ -66,6 +66,19 @@ or namespaces alone do not establish complete client isolation. An end-user file
 complex per-path policies and auditing changes outside the runtime are outside
 these scheduled deliveries.
 
+## [1.4.2] - 2026-12-21
+
+### Security
+
+- Require RSA keys of at least 2048 bits in the SFTP runtime and exclude
+  HMAC-SHA1 and UMAC-64 MACs. Before deploying the new image, rotate undersized
+  keys and check client compatibility as described in the
+  [SSH upgrade guidance](docs/security.md#ssh-restrictions).
+- Verify Python dependency hashes in Docker builds and CI.
+- Sign the runtime and watcher images and the Helm chart. Verify the signed
+  release files before publishing an immutable GitHub release. See the
+  [verification instructions](CONTRIBUTING.md#verify-a-signed-release).
+
 ## [1.4.1] - 2026-12-21
 
 ### Security
