@@ -37,7 +37,7 @@ environment for development. Start with Docker Compose and a YAML file of users.
 Remote servers, database-backed users and Kubernetes are available when your
 environment needs them.
 
-This documentation covers **SFTPWarden 1.4.1**. If you are upgrading an existing
+This documentation covers **SFTPWarden 1.4.2**. If you are upgrading an existing
 installation, read the [recovery and upgrade guide](docs/recovery.md) first.
 
 ## Table of Contents
