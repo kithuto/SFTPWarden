@@ -172,6 +172,10 @@ It rejects truncated or extra fields, type/blob mismatches, malformed lengths an
 multiple key lines. Optional comments and a trailing file newline are accepted.
 ECDSA points must use the uncompressed encoding accepted by OpenSSH.
 
+The SFTPWarden runtime requires at least 2048 bits for RSA authentication.
+Older keys can still be listed and removed from the provider during rotation.
+See [SSH restrictions](security.md#ssh-restrictions) before deploying an upgrade.
+
 These checks validate the encoding; they do not establish possession of the
 private key or guarantee acceptance by a server's algorithm policy. Verify access
 with a real connection before removing an existing working credential. The

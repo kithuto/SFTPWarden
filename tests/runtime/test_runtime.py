@@ -302,6 +302,24 @@ def test_missing_user_actions_can_be_disabled() -> None:
     assert actions == []
 
 
+@pytest.mark.parametrize("source", ["image", "runtime"])
+def test_sshd_enforces_global_key_and_mac_policy(source: str) -> None:
+    if source == "image":
+        template = Path(__file__).resolve().parents[2] / "docker/runtime/sshd_config.template"
+        text = template.read_text(encoding="utf-8")
+    else:
+        config = SFTPWardenConfig(project=ProjectConfig(name="test"))
+        text = runtime_module.render_sshd_config_text(config)
+
+    global_lines = text.split("\nMatch ", 1)[0].splitlines()
+    assert [line for line in global_lines if line.startswith("RequiredRSASize ")] == [
+        "RequiredRSASize 2048"
+    ]
+    assert [line for line in global_lines if line.startswith("MACs ")] == [
+        "MACs -hmac-sha1*,umac-64*"
+    ]
+
+
 @pytest.mark.parametrize(
     ("allow_password", "allow_public_key", "expected_password", "expected_key"),
     [(False, True, "no", "yes"), (True, False, "yes", "no"), (True, True, "yes", "yes")],

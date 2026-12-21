@@ -294,6 +294,8 @@ def render_sshd_config_text(config: SFTPWardenConfig) -> str:
     host_keys = "\n".join(f"HostKey {config.server.host_keys_dir}/{name}" for name in selected)
     return f"""Port 22
 Protocol 2
+RequiredRSASize 2048
+MACs -hmac-sha1*,umac-64*
 {host_keys}
 PidFile /run/sshd.pid
 PermitRootLogin no

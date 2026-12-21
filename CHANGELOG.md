@@ -12,6 +12,13 @@ independently of its number; a major release need not break existing deployments
 
 ## [Unreleased]
 
+### Security
+
+- Require RSA keys of at least 2048 bits in the SFTP runtime and exclude
+  HMAC-SHA1 and UMAC-64 MACs. Before deploying the new image, rotate undersized
+  keys and check client compatibility as described in the
+  [SSH upgrade guidance](docs/security.md#ssh-restrictions).
+
 ### Planned
 
 This future feature roadmap starts with optional shared folders and legacy FTP

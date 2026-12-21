@@ -1,5 +1,7 @@
 Port 22
 Protocol 2
+RequiredRSASize 2048
+MACs -hmac-sha1*,umac-64*
 HostKey /etc/sftpwarden/host_keys/ssh_host_ed25519_key
 HostKey /etc/sftpwarden/host_keys/ssh_host_rsa_key
 
