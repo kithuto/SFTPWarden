@@ -66,6 +66,16 @@ or namespaces alone do not establish complete client isolation. An end-user file
 complex per-path policies and auditing changes outside the runtime are outside
 these scheduled deliveries.
 
+## [1.4.3] - 2026-12-21
+
+### Changed
+
+- Update 19 pinned Python dependencies across the container images, build
+  tools and documentation. Keep a Sphinx-compatible version of docutils on
+  Python 3.11 and 3.12.
+- Check dependency locks for all supported Python versions before building
+  release candidates when requirements change.
+
 ## [1.4.2] - 2026-12-21
 
 ### Security
