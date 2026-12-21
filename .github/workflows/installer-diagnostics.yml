@@ -1,0 +1,46 @@
+name: Isolate installer preparation
+on:
+  push:
+    branches: [dev]
+    paths: [.github/workflows/installer-diagnostics.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.14"
+      - name: Identify the failing subprocess in the private test wheels
+        run: |
+          python -m pip install -q --constraint docker/release-constraints.txt ".[mysql,postgres,mongodb]" pytest
+          export SFTPWARDEN_TEST_INSTALLED_ARTIFACT=1
+          export DIAG_FILE="$RUNNER_TEMP/phase.log"
+          touch "$DIAG_FILE"
+          trap 'cat "$DIAG_FILE"' EXIT
+          python - <<'PY'
+          from pathlib import Path
+          file = Path("sftpwarden/services/installation.py")
+          source = file.read_text()
+          helper = '''
+          def phase(label, result):
+              import re
+              words = """failed error rejected not found match missing unsupported no such file version constraint location path spaces file directory permission denied options argument unexpected invalid option command resolve metadata no matching distribution requirements package pip pipx runpip uv change write access cannot install target flag protected outside temporary virtual environment user modifiable trusted untrusted not allowed root unsafe another account shared externally managed could not find hash pinned incorrect failed exit status localhost absolute malformed line traceback assertionerror filenotfounderror valueerror syntaxerror typeerror keyerror oserror module import denied readonly permissionerror invalidrequirement editable available unknown flags backend binary index installable prefix disabled unable read filesystem links dist-info invalidurl candidate launch python symlink ignored conflict no solution installation no module named sftpwarden pymysql driver wheel cache managed by working current dependency dependencies tool overwritten failed running subprocess error blocked subcommand must be used together location skipped does not exist unsafe options given already active replace""".split()
+              lines = result.stderr.decode(errors="replace").lower().splitlines()[-12:]
+              with open(os.environ["DIAG_FILE"],"a") as out:
+                  print(label, result.returncode, file=out)
+                  for line in lines:
+                      print("terms", [w for w in re.findall("[a-z]+",line) if w in words],file=out)
+          '''
+          source = source.replace("def prepare_installation(",helper+"\ndef prepare_installation(")
+          source = source.replace("    if completed.returncode:",'    phase("prepare",completed)\n    if completed.returncode:')
+          source = source.replace("    if verified.returncode:",'    phase("verify",verified)\n    if verified.returncode:')
+          source = source.replace("        if original.url:",'        phase("direct-url" if original.url else "indexed",subprocess.run([installation["command"][0],"--version"],capture_output=True))\n        if original.url:')
+          file.write_text(source)
+          PY
+          python -I -m pytest --run-release-validation -vv --tb=short tests/release_validation/test_management_updates.py -k pipx
