@@ -31,7 +31,7 @@ environment for development. Start with Docker Compose and a YAML file of users.
 Remote servers, database-backed users and Kubernetes are available when your
 environment needs them.
 
-This documentation covers **SFTPWarden 1.4.0**. If you are upgrading an existing
+This documentation covers **SFTPWarden 1.4.1**. If you are upgrading an existing
 installation, read the [recovery and upgrade guide](docs/recovery.md) first.
 
 ## Table of Contents
@@ -259,13 +259,16 @@ The documentation uses Sphinx. Build instructions are in
 These are planned capabilities. See the [changelog](CHANGELOG.md) for release
 history and the longer future roadmap.
 
-### v1.5 - Audit and Transfer Visibility
+### v1.5 - Shared Folders and Optional Legacy FTP
 
-Audit events, transfer visibility and richer runtime status.
+Private chroot by default, optional shared folders and controlled conversion of
+existing folders. Optional legacy FTP stays disabled by default, with per-user
+or explicit global activation, password prompts when needed, and the same files,
+permissions and isolation. SFTP remains the recommended protocol.
 
-### v1.6 - Security and Client Trust
+### v1.6 - Audit and Transfer Visibility
 
-Security check profiles, secret-file support and assisted host-key management.
+Audit events, SFTP/FTP transfer visibility and richer runtime status.
 
 ## Contributing
 

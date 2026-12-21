@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from sftpwarden import __version__ as VERSION
 from sftpwarden.cli_commands import update_notice
 from sftpwarden.services import release_fetch, releases, upgrade
 from sftpwarden.utils.errors import SFTPWardenError
@@ -139,17 +140,19 @@ def test_artifact_preflight_checks_candidate_before_migration(
 
     def run(command, **kwargs):
         calls.append(command)
+        app_version = "1.3.0" if mode == "bad_chart" else plan.target
         return SimpleNamespace(
             returncode=int(mode == "failure"),
-            stdout="version: 1.4.0\nappVersion: " + ("1.3.0" if mode == "bad_chart" else "1.4.0"),
+            stdout=f"version: {plan.target}\nappVersion: {app_version}",
         )
 
     monkeypatch.setattr(update_artifacts, "run", run)
-    monkeypatch.setattr(update_artifacts, "kubernetes_candidate", lambda *a: "1.4.0")
+    monkeypatch.setattr(update_artifacts, "kubernetes_candidate", lambda *a: plan.target)
+    probe = {"invalid": "invalid", "downgrade": "1.3.0"}.get(mode, plan.target)
     monkeypatch.setattr(
         update_artifacts,
         "probe_version",
-        lambda *a: "invalid" if mode == "invalid" else "1.3.0" if mode == "downgrade" else "1.4.0",
+        lambda *a: probe,
     )
     if mode in {"failure", "bad_chart", "invalid", "downgrade"}:
         with pytest.raises(SFTPWardenError):
@@ -223,14 +226,14 @@ def test_docker_watcher_prepares_before_recreation_and_preserves_custom_images(m
 def test_cli_handoff_cannot_claim_success_without_worker_verification(
     monkeypatch, platform, failed
 ):
-    from sftpwarden.utils._version import get_version
-
+    series, patch = VERSION.rsplit(".", 1)
+    target = f"{series}.{int(patch) + 1}"
     monkeypatch.setattr(upgrade, "os", SimpleNamespace(name=platform, getpid=lambda: 111))
     commands = []
 
     def run(command, **kwargs):
         commands.append(command)
-        result = {"cli": {"applied": "1.4.1"}, "watcher": {}, "deployments": {}}
+        result = {"cli": {"applied": target}, "watcher": {}, "deployments": {}}
         upgrade.receipt_path().write_text(
             json.dumps(
                 {
@@ -247,7 +250,7 @@ def test_cli_handoff_cannot_claim_success_without_worker_verification(
         "Popen",
         lambda command, **kw: commands.append(command) or SimpleNamespace(pid=222),
     )
-    plan = {"cli": {"previous": get_version(), "target": "1.4.1", "changed": True}}
+    plan = {"cli": {"previous": VERSION, "target": target, "changed": True}}
     if failed and platform == "posix":
         with pytest.raises(SFTPWardenError, match="incomplete"):
             upgrade.apply_management_update(plan, json_output=True)
@@ -258,7 +261,7 @@ def test_cli_handoff_cannot_claim_success_without_worker_verification(
             assert "--parent" in commands[0][-1]
             assert json.loads(upgrade.receipt_path().read_text())["worker_pid"] == 222
         else:
-            assert result["cli"]["applied"] == "1.4.1"
+            assert result["cli"]["applied"] == target
 
 
 @pytest.mark.parametrize("status", [0, 258, None])
@@ -339,11 +342,11 @@ def test_human_results_distinguish_component_status_and_deferred_servers(
         watcher_result["activated"] = False
     command.print_result(
         {
-            "cli": {"applied": "1.4.0"},
+            "cli": {"applied": VERSION},
             "watcher": watcher_result,
             "deployments": {
                 "status": "deferred" if deferred else "complete",
-                "results": [{"context": "prod", "applied": "1.4.0", "status": "complete"}],
+                "results": [{"context": "prod", "applied": VERSION, "status": "complete"}],
             },
         }
     )

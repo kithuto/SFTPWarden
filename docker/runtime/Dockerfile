@@ -1,4 +1,4 @@
-ARG PYTHON_BASE=python:3.14.10-alpine3.24@sha256:a18b20ad69e74df6cf6d2e1b1a260d7a1ecf5380fd83b310f83ba88c461cf894
+ARG PYTHON_BASE=python:3.14.11-alpine3.24@sha256:648478d95d4e8bc6962522ad90027fbef3ffce2cfe17f964138dfab8f2c5b6c7
 FROM ${PYTHON_BASE} AS base
 
 LABEL org.opencontainers.image.title="SFTPWarden" \
@@ -9,7 +9,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     SFTPWARDEN_CONFIG=/etc/sftpwarden/sftpwarden.yaml
 
-RUN apk add --no-cache openssh-server shadow tini 'zlib>=1.4-r0' \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache openssh-server shadow tini 'zlib>=1.4-r0' \
     && mkdir -p /etc/sftpwarden/host_keys /etc/sftpwarden/authorized_keys /var/lib/sftpwarden /data /run/sshd
 COPY docker/release-constraints.txt /release-constraints.txt
 

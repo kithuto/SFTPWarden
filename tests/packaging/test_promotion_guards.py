@@ -13,6 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from sftpwarden import __version__ as VERSION
+
 
 @pytest.fixture
 def promotion_tools(monkeypatch):
@@ -39,8 +41,8 @@ def promotion_tools(monkeypatch):
         "forbidden",
         "DNS host not found",
         "connection refused",
-        "ERROR: registry.invalid/another:1.4.0: not found",
-        "ERROR: registry.invalid/test:1.4.0: not found\nunauthorized",
+        f"ERROR: registry.invalid/another:{VERSION}: not found",
+        f"ERROR: registry.invalid/test:{VERSION}: not found\nunauthorized",
     ],
 )
 def test_registry_failure_is_not_absence(promotion_tools, monkeypatch, diagnostic):
@@ -49,13 +51,13 @@ def test_registry_failure_is_not_absence(promotion_tools, monkeypatch, diagnosti
         module.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess([], 1, "", diagnostic)
     )
     with pytest.raises(RuntimeError, match="absence was not established"):
-        module.remote_manifest("registry.invalid/test:1.4.0")
+        module.remote_manifest(f"registry.invalid/test:{VERSION}")
 
 
 @pytest.mark.parametrize("kind", ["image", "chart"])
 @pytest.mark.parametrize("missing", [True, False])
 def test_real_registry_not_found_diagnostics(promotion_tools, monkeypatch, tmp_path, kind, missing):
-    reference = "ghcr.io/kithuto/sftpwarden:1.4.0"
+    reference = f"ghcr.io/kithuto/sftpwarden:{VERSION}"
     diagnostic = (
         f"ERROR: {reference}: not found\n"
         if kind == "image"
@@ -71,7 +73,7 @@ def test_real_registry_not_found_diagnostics(promotion_tools, monkeypatch, tmp_p
         if kind == "image":
             return promotion_tools.promote_image.remote_manifest(reference)
         return promotion_tools.promote_chart.pull(
-            "oci://ghcr.io/kithuto/sftpwarden", "1.4.0", tmp_path
+            "oci://ghcr.io/kithuto/sftpwarden", VERSION, tmp_path
         )
 
     if missing:
@@ -170,7 +172,7 @@ def test_index_checks_child_platform_before_publishing(promotion_tools, monkeypa
 
     monkeypatch.setattr(module, "run", run)
     with pytest.raises(RuntimeError, match="native platform"):
-        module.publish("registry.invalid/test", "1.4.0")
+        module.publish("registry.invalid/test", VERSION)
     assert not any("create" in command for command in commands)
 
 
@@ -178,22 +180,22 @@ def test_pypi_partial_publication_only_stages_missing_exact_bytes(
     promotion_tools, monkeypatch, tmp_path
 ):
     module = promotion_tools.pypi_candidate
-    wheel = tmp_path / "sftpwarden-1.4.0-py3-none-any.whl"
-    source = tmp_path / "sftpwarden-1.4.0.tar.gz"
+    wheel = tmp_path / f"sftpwarden-{VERSION}-py3-none-any.whl"
+    source = tmp_path / f"sftpwarden-{VERSION}.tar.gz"
     wheel.write_bytes(b"wheel")
     source.write_bytes(b"sdist")
     published = {wheel.name: hashlib.sha256(wheel.read_bytes()).hexdigest()}
     monkeypatch.setattr(module, "published_files", lambda version: published)
     stage = tmp_path / "missing"
-    assert module.check(tmp_path, "1.4.0", output=stage) == 1
+    assert module.check(tmp_path, VERSION, output=stage) == 1
     assert [p.name for p in stage.iterdir()] == [source.name]
     with pytest.raises(module.PublicationPending):
-        module.check(tmp_path, "1.4.0")
+        module.check(tmp_path, VERSION)
     published[source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
-    assert module.check(tmp_path, "1.4.0") == 0
+    assert module.check(tmp_path, VERSION) == 0
     published[wheel.name] = "changed"
     with pytest.raises(ValueError, match="differs"):
-        module.check(tmp_path, "1.4.0", output=tmp_path / "never-created")
+        module.check(tmp_path, VERSION, output=tmp_path / "never-created")
     assert not (tmp_path / "never-created").exists()
 
 
@@ -207,9 +209,9 @@ def test_chart_conflict_never_pushes(promotion_tools, monkeypatch, tmp_path):
         module.subprocess, "run", lambda *a, **k: pytest.fail("pushed conflicting chart")
     )
     with pytest.raises(RuntimeError, match="different bytes"):
-        module.promote(candidate, "oci://registry.invalid/charts", "1.4.0")
+        module.promote(candidate, "oci://registry.invalid/charts", VERSION)
     published.write_bytes(candidate.read_bytes())
-    module.promote(candidate, "oci://registry.invalid/charts", "1.4.0")
+    module.promote(candidate, "oci://registry.invalid/charts", VERSION)
 
 
 def test_github_tag_conflict_refuses_release_reuse(promotion_tools, monkeypatch, tmp_path):
@@ -218,7 +220,7 @@ def test_github_tag_conflict_refuses_release_reuse(promotion_tools, monkeypatch,
         module, "request", lambda path: {"object": {"type": "commit", "sha": "b" * 40}}
     )
     with pytest.raises(RuntimeError, match="different commit"):
-        module.check(tmp_path, "owner/repository", "1.4.0", "a" * 40)
+        module.check(tmp_path, "owner/repository", VERSION, "a" * 40)
 
 
 @pytest.mark.parametrize("digest", [None, "sha256:different"])
@@ -235,4 +237,4 @@ def test_github_asset_missing_or_conflicting_digest_stops_promotion(
 
     monkeypatch.setattr(module, "request", request)
     with pytest.raises(RuntimeError, match="assets differ"):
-        module.check(tmp_path, "owner/repository", "1.4.0", "a" * 40)
+        module.check(tmp_path, "owner/repository", VERSION, "a" * 40)
