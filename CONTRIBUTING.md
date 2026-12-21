@@ -119,7 +119,7 @@ selects the work from the complete Git diff:
   images or starting Docker/Kubernetes environments. This covers `docs/`, the
   root documentation files. For a PR, the complete diff against its target must
   be documentation-only, not just its latest commit.
-- Changes confined to the release workflow, its routing and PyPI helpers,
+- Changes confined to the release and fuzzing workflows, their helpers, the lock generator,
   their policy tests or Dependabot configuration run focused lint and tests.
   The contributor guide may accompany these changes.
   The exact list is `RELEASE_CI_FILES` in
@@ -140,6 +140,27 @@ selects the work from the complete Git diff:
   run must retain its full-validation receipt and all candidate artifacts.
   Checksums and provenance are verified again; Python dependencies and both
   architectures' container images receive fresh security scans.
+
+### Fuzzing provider metadata
+
+Pushes and pull requests targeting `dev` run Atheris when application code,
+`pyproject.toml`, runtime or watcher dependencies, or the fuzzing setup changes.
+An unavailable diff also triggers the check. A required run must pass before
+validation can succeed. There is no scheduled run or repeat on `main`.
+
+The check generates synthetic JSON metadata and verifies round trips, duplicate
+field rejection and finite numbers. It stops after 50,000 inputs or 30 seconds.
+To run it locally in an isolated Linux x86-64 Python 3.14 environment, use
+
+```bash
+python -m pip install --require-hashes --only-binary=:all: -r requirements/fuzz.txt
+python -m tools.fuzz_metadata -runs=50000 -max_len=512 -max_total_time=30
+```
+
+Once the workflow is on the default branch, select **Actions → Fuzzing → Run
+workflow** and choose `dev` to run this check in isolation.
+
+### Candidate reuse
 
 If an identical dev candidate is still running, promotion waits up to 35 minutes
 instead of repeating its tests. A failed/cancelled candidate blocks promotion;

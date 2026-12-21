@@ -52,6 +52,7 @@ def test_lock_entries_pin_every_artifact():
         "checks",
         "ci",
         "docs",
+        "fuzz",
         "mongo-build",
         "quality",
         "runtime",

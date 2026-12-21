@@ -23,9 +23,14 @@ DOC_FILES = frozenset(
         "requirements/docs.txt",
     }
 )
-# Only files covered by release-checks may use this route alongside the contributor guide.
+FUZZ_FILES = frozenset(
+    {".github/workflows/fuzz.yml", "tools/fuzz_metadata.py", "requirements/fuzz.txt"}
+)
+# Only files covered by focused checks may use this route alongside the contributor guide.
 RELEASE_CI_FILES = frozenset(
     {
+        *FUZZ_FILES,
+        "tools/lock_requirements.py",
         ".github/dependabot.yml",
         ".github/workflows/release.yml",
         "CONTRIBUTING.md",
@@ -79,6 +84,18 @@ def git(*args: str) -> str:
 def docs_only(paths: list[str]) -> bool:
     """Unknown paths require full validation; renames must include both names."""
     return all(path in DOC_FILES or path.startswith("docs/") for path in paths)
+
+
+def needs_fuzzing(branch: str, paths: list[str] | None) -> bool:
+    """Run on dev for source, dependency or harness changes and unknown diffs."""
+    if branch != "dev":
+        return False
+    return paths is None or any(
+        path.startswith("sftpwarden/")
+        or path in FUZZ_FILES
+        or path in {"pyproject.toml", "requirements/runtime.txt", "requirements/watcher.txt"}
+        for path in paths
+    )
 
 
 def changes(base: str, head: str) -> list[str] | None:
@@ -181,6 +198,7 @@ def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repos
     pr = event.get("pull_request", {})
     base = pr.get("base", {}).get("sha", "") if pr else event.get("before", "")
     paths = changes(base, commit)
+    branch = pr["base"]["ref"] if pr else ref.removeprefix("refs/heads/")
     version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
     previous = None
     if event_name == "push" and paths is not None:
@@ -193,6 +211,7 @@ def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repos
     publish = publication_requested(event, event_name, ref, changed)
     result = {
         "mode": "full",
+        "fuzz": str(needs_fuzzing(branch, paths)).lower(),
         "version": version,
         "changed": str(changed).lower(),
         "publish": str(publish).lower(),
@@ -242,6 +261,8 @@ def require_results(mode: str, results: dict) -> None:
     }.get(mode)
     if required is None:
         raise ValueError("Unknown CI route.")
+    if results.get("version", {}).get("outputs", {}).get("fuzz") == "true":
+        required = required | {"fuzz"}
     failures = [
         name for name in sorted(required) if results.get(name, {}).get("result") != "success"
     ]

@@ -63,6 +63,24 @@ def test_ci_validates_integration_and_promotion_changes() -> None:
     assert release["concurrency"]["cancel-in-progress"] == "${{ github.ref != 'refs/heads/main' }}"
 
 
+def test_fuzzing_uses_release_routing_and_an_isolated_manual_run() -> None:
+    jobs = workflow_data("release.yml")["jobs"]
+    assert jobs["version"]["outputs"]["fuzz"] == "${{ steps.version.outputs.fuzz }}"
+    assert jobs["fuzz"]["needs"] == "version"
+    assert jobs["fuzz"]["if"] == "needs.version.outputs.fuzz == 'true'"
+    assert jobs["fuzz"]["uses"] == "./.github/workflows/fuzz.yml"
+    workflow = workflow_data("fuzz.yml")
+    assert set(workflow["on"]) == {"workflow_call", "workflow_dispatch"}
+    assert workflow["permissions"] == {"contents": "read"}
+    job = workflow["jobs"]["metadata"]
+    assert job["if"] == "github.ref == 'refs/heads/dev' || github.base_ref == 'dev'"
+    assert job["timeout-minutes"] <= 5
+    commands = "\n".join(step.get("run", "") for step in job["steps"])
+    assert "-r requirements/fuzz.txt" in commands
+    assert "python -m tools.fuzz_metadata" in commands
+    assert "-runs=50000" in commands and "-max_total_time=30" in commands
+
+
 def test_ci_runs_all_supported_python_versions_on_each_native_host() -> None:
     job = workflow_data("ci.yml")["jobs"]["test"]
     matrix = job["strategy"]["matrix"]
@@ -279,6 +297,7 @@ def test_publication_depends_on_complete_candidate_graph_and_never_rebuilds() ->
     assert set(jobs["gate"]["needs"]) == {
         "version",
         "ordinary",
+        "fuzz",
         "packages",
         "images",
         "contracts",

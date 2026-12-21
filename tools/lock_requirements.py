@@ -33,6 +33,7 @@ def profiles() -> dict[str, list[str]]:
         "docs": extras["docs"],
         "security": ["pip-audit"],
         "build": [*backend, "build", "twine"],
+        "fuzz": ["atheris>=3.1.0"],
     }
 
 

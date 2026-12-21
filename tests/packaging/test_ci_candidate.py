@@ -49,6 +49,41 @@ def test_documentation_paths_need_only_the_docs_route(routing, paths):
 
 
 @pytest.mark.parametrize(
+    "paths,expected",
+    [
+        (None, True),
+        ([], False),
+        (["README.md", "docs/cli.md", "requirements/docs.txt"], False),
+        (["LICENSE", "SECURITY.md", ".github/dependabot.yml"], False),
+        (["tests/cli/test_commands.py", "requirements/ci.txt"], False),
+        (["docs/providers.md", "sftpwarden/providers/documents.py"], True),
+        (["pyproject.toml"], True),
+        (["requirements/runtime.txt"], True),
+        (["requirements/watcher.txt"], True),
+        (["requirements/fuzz.txt"], True),
+        (["tools/fuzz_metadata.py"], True),
+        ([".github/workflows/fuzz.yml"], True),
+    ],
+)
+def test_fuzzing_is_scoped_to_dev_and_relevant_changes(routing, paths, expected):
+    assert routing.needs_fuzzing("dev", paths) is expected
+    assert not routing.needs_fuzzing("main", paths)
+
+
+def test_required_fuzzing_cannot_be_skipped_or_fail(routing):
+    results = {
+        "version": {"result": "success", "outputs": {"fuzz": "true"}},
+        "release-checks": {"result": "success"},
+    }
+    with pytest.raises(RuntimeError, match="fuzz"):
+        routing.require_results("release-ci", results)
+    for outcome in ("failure", "cancelled", "skipped"):
+        with pytest.raises(RuntimeError, match="fuzz"):
+            routing.require_results("release-ci", {**results, "fuzz": {"result": outcome}})
+    routing.require_results("release-ci", {**results, "fuzz": {"result": "success"}})
+
+
+@pytest.mark.parametrize(
     "path",
     [
         "pyproject.toml",
@@ -254,6 +289,8 @@ def test_downloaded_receipt_matches_the_selected_run(routing, tmp_path):
         ("push", "refs/heads/dev", None, None, None, ["requirements/quality.txt"], "tooling"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/security.txt"], "tooling"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/checks.txt"], "release-ci"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/fuzz.txt"], "release-ci"),
+        ("push", "refs/heads/dev", None, None, None, ["tools/fuzz_metadata.py"], "release-ci"),
         ("push", "refs/heads/dev", None, None, None, [".github/dependabot.yml"], "release-ci"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/runtime.txt"], "full"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/watcher.txt"], "full"),
@@ -368,6 +405,9 @@ def test_event_routing_and_original_candidate_identity(
         }
     result = routing.plan(event, event_name, ref, "d" * 40, 99, "test/repo")
     assert result["mode"] == expected
+    if paths == ["sftpwarden/cli.py"] or paths == ["tools/fuzz_metadata.py"]:
+        is_dev = base_branch == "dev" or ref == "refs/heads/dev"
+        assert result["fuzz"] == str(is_dev).lower()
     assert bool(looked_up) == (expected == "reuse")
     assert result["candidate_commit"] == ("a" * 40 if expected == "reuse" else "d" * 40)
     assert result["source_run_id"] == ("40" if expected == "reuse" else "99")
@@ -452,6 +492,7 @@ def test_workflow_entry_points_with_real_git_and_environment(tmp_path):
     values = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert values == {
         "mode": "docs",
+        "fuzz": "false",
         "version": VERSION,
         "changed": "false",
         "publish": "false",

@@ -35,6 +35,7 @@ jobs:
       publish: ${{ steps.version.outputs.publish }}
       version: ${{ steps.version.outputs.version }}
       mode: ${{ steps.version.outputs.mode }}
+      fuzz: ${{ steps.version.outputs.fuzz }}
       tree: ${{ steps.version.outputs.tree }}
       candidate_commit: ${{ steps.version.outputs.candidate_commit }}
       source_run_id: ${{ steps.version.outputs.source_run_id }}
@@ -52,6 +53,11 @@ jobs:
     needs: version
     if: needs.version.outputs.mode == 'full' || needs.version.outputs.mode == 'tooling'
     uses: ./.github/workflows/ci.yml
+
+  fuzz:
+    needs: version
+    if: needs.version.outputs.fuzz == 'true'
+    uses: ./.github/workflows/fuzz.yml
 
   documentation:
     name: Documentation only
@@ -91,8 +97,9 @@ jobs:
             tests/packaging/test_promotion_guards.py
             tests/packaging/test_workflows.py
           )
-          ruff check tools/ci_candidate.py tools/pypi_candidate.py "${suites[@]}"
-          ruff format --check tools/ci_candidate.py tools/pypi_candidate.py "${suites[@]}"
+          helpers=(tools/ci_candidate.py tools/pypi_candidate.py tools/lock_requirements.py tools/fuzz_metadata.py)
+          ruff check "${helpers[@]}" "${suites[@]}"
+          ruff format --check "${helpers[@]}" "${suites[@]}"
           python -m pytest --confcutdir=tests/packaging "${suites[@]}"
 
   reuse:
@@ -319,7 +326,7 @@ jobs:
 
   gate:
     name: Release aggregate
-    needs: [version, ordinary, packages, images, contracts, external, cluster, documentation, release-checks, reuse, security]
+    needs: [version, ordinary, fuzz, packages, images, contracts, external, cluster, documentation, release-checks, reuse, security]
     if: always()
     runs-on: ubuntu-latest
     steps:
