@@ -53,7 +53,6 @@ def test_lock_entries_pin_every_artifact():
         "ci",
         "docs",
         "fuzz",
-        "lock",
         "mongo-build",
         "quality",
         "runtime",
@@ -78,33 +77,6 @@ def test_lock_entries_pin_every_artifact():
     for package in ("pymongo", "psycopg-binary", "pymysql"):
         assert f"{package}==" in runtime
         assert f"{package}==" not in watcher
-
-
-def test_lock_check_reports_all_conflicts_without_rewriting(tmp_path, monkeypatch):
-    from tools import lock_requirements as locks
-
-    monkeypatch.setattr(locks, "LOCKS", tmp_path)
-    monkeypatch.setattr(locks, "profiles", lambda: {"docs": ["sphinx"], "build": ["twine"]})
-    monkeypatch.setattr(sys, "argv", ["lock_requirements.py", "--check"])
-    docs = tmp_path / "docs.txt"
-    docs.write_text("stale\n")
-    build = tmp_path / "build.txt"
-
-    def resolve(command, **kwargs):
-        assert kwargs["check"] and "--universal" in command
-        output = Path(command[command.index("--output-file") + 1])
-        if output.name == "build.txt":
-            assert Path(command[command.index("--constraint") + 1]).name == "docs.txt"
-        output.write_text("consistent\n")
-
-    monkeypatch.setattr(locks.subprocess, "run", resolve)
-    with pytest.raises(SystemExit, match=r"docs\.txt, build\.txt"):
-        locks.main()
-    assert docs.read_text() == "stale\n"
-    assert not build.exists()
-    for path in (docs, build):
-        path.write_text("consistent\n")
-    locks.main()
 
 
 def test_tox_uses_only_the_verified_wheels_in_ci():

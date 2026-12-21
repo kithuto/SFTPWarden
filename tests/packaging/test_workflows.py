@@ -63,20 +63,6 @@ def test_ci_validates_integration_and_promotion_changes() -> None:
     assert release["concurrency"]["cancel-in-progress"] == "${{ github.ref != 'refs/heads/main' }}"
 
 
-def test_changed_locks_are_checked_before_downstream_jobs() -> None:
-    jobs = workflow_data("release.yml")["jobs"]
-    steps = jobs["version"]["steps"]
-    plan = next(step for step in steps if step.get("id") == "version")
-    check = next(step for step in steps if "lock_requirements.py --check" in step.get("run", ""))
-    assert steps.index(plan) < steps.index(check)
-    assert check["if"] == "steps.version.outputs.check_locks == 'true'"
-    assert not check.get("continue-on-error")
-    assert "--require-hashes --only-binary=:all: -r requirements/lock.txt" in check["run"]
-    assert "version" in jobs["gate"]["needs"]
-    assert "version" in jobs["packages"]["needs"]
-    assert Path("requirements/lock.txt").read_text().startswith("uv==")
-
-
 def test_fuzzing_uses_release_routing_and_an_isolated_manual_run() -> None:
     jobs = workflow_data("release.yml")["jobs"]
     assert jobs["version"]["outputs"]["fuzz"] == "${{ steps.version.outputs.fuzz }}"

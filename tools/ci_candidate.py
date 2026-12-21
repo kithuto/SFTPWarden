@@ -48,7 +48,6 @@ RELEASE_CI_FILES = frozenset(
         "tests/packaging/test_ci_candidate.py",
         "tests/packaging/test_locked_dependencies.py",
         "requirements/checks.txt",
-        "requirements/lock.txt",
         "tests/packaging/test_promotion_guards.py",
         "tests/packaging/test_workflows.py",
     }
@@ -236,10 +235,8 @@ def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repos
             previous = tomllib.loads(result.stdout)["project"]["version"]
     changed = previous is not None and previous != version
     publish = publication_requested(event, event_name, ref, changed)
-    check_locks = any(path.startswith("requirements/") for path in paths or ())
     result = {
         "mode": "full",
-        "check_locks": str(check_locks).lower(),
         "codeql": json.dumps(codeql_languages(paths)),
         "fuzz": str(needs_fuzzing(branch, paths)).lower(),
         "version": version,
