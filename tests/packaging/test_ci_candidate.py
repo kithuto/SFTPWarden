@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from sftpwarden import __version__ as VERSION
+
 
 @pytest.fixture
 def routing():
@@ -300,7 +302,7 @@ def test_event_routing_and_original_candidate_identity(
     expected,
 ):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "1.4.0"\n')
+    (tmp_path / "pyproject.toml").write_text(f'[project]\nversion = "{VERSION}"\n')
     monkeypatch.setattr(routing, "changes", lambda *args: paths)
     monkeypatch.setattr(routing, "git", lambda *args: "b" * 40)
     monkeypatch.setattr(
@@ -351,7 +353,7 @@ def test_workflow_entry_points_with_real_git_and_environment(tmp_path):
     git("config", "user.name", "CI test")
     git("config", "user.email", "ci@example.invalid")
     git("config", "commit.gpgsign", "false")
-    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "1.4.0"\n')
+    (tmp_path / "pyproject.toml").write_text(f'[project]\nversion = "{VERSION}"\n')
     git("add", ".")
     git("commit", "-qm", "initial")
     base = git("rev-parse", "HEAD")
@@ -390,7 +392,7 @@ def test_workflow_entry_points_with_real_git_and_environment(tmp_path):
     values = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert values == {
         "mode": "docs",
-        "version": "1.4.0",
+        "version": VERSION,
         "changed": "false",
         "publish": "false",
         "tree": tree,
@@ -497,7 +499,7 @@ def test_only_main_version_bumps_or_explicit_main_recovery_publish(
     )
 
 
-@pytest.mark.parametrize("ref", ["refs/heads/dev", "refs/tags/v1.4.0"])
+@pytest.mark.parametrize("ref", ["refs/heads/dev", f"refs/tags/v{VERSION}"])
 def test_manual_publication_rejects_other_refs(routing, ref):
     with pytest.raises(ValueError, match="only allowed on main"):
         routing.publication_requested(
@@ -510,7 +512,7 @@ def test_manual_recovery_reuses_only_a_verified_identical_candidate(
     routing, candidate, monkeypatch, tmp_path, available
 ):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "1.4.0"\n')
+    (tmp_path / "pyproject.toml").write_text(f'[project]\nversion = "{VERSION}"\n')
     monkeypatch.setattr(routing, "changes", lambda *args: [])
     monkeypatch.setattr(routing, "git", lambda *args: "b" * 40)
     lookups = []

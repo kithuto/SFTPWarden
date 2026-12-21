@@ -3,10 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 
 
-def test_both_image_variants_require_the_fixed_zlib_in_the_shared_base() -> None:
+def test_source_and_wheel_images_upgrade_alpine_in_the_shared_base() -> None:
     for image in ("runtime", "watcher"):
         dockerfile = Path(f"docker/{image}/Dockerfile").read_text(encoding="utf-8")
         base, variants = dockerfile.split(f"FROM base AS {image}-source", 1)
+        commands = " ".join(base.replace("\\\n", " ").split())
+        assert "RUN apk upgrade --no-cache && apk add --no-cache" in commands
         assert "'zlib>=1.4-r0'" in base
         assert f"FROM base AS {image}-wheel" in variants
 

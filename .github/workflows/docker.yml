@@ -47,8 +47,8 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          docker build --target runtime-wheel --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$SFTPWARDEN_RELEASE_RUNTIME_IMAGE" -f docker/runtime/Dockerfile .
-          docker build --target watcher-wheel --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$SFTPWARDEN_RELEASE_WATCHER_IMAGE" -f docker/watcher/Dockerfile .
+          docker build --target runtime-wheel --no-cache-filter base --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$SFTPWARDEN_RELEASE_RUNTIME_IMAGE" -f docker/runtime/Dockerfile .
+          docker build --target watcher-wheel --no-cache-filter base --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$SFTPWARDEN_RELEASE_WATCHER_IMAGE" -f docker/watcher/Dockerfile .
       - name: Install the candidate, not an editable checkout
         run: |
           python -m pip install --constraint docker/release-constraints.txt "$(find dist -maxdepth 1 -name '*.whl')[mysql,postgres,mongodb]" pytest pip-audit

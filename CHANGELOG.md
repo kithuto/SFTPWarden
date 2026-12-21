@@ -14,29 +14,32 @@ independently of its number; a major release need not break existing deployments
 
 ### Planned
 
-This future feature roadmap prioritizes reliable operation, then storage,
-integration and administration. It is directional, has no delivery dates and
-does not describe implemented functionality. Stabilization patches are managed
+This future feature roadmap starts with optional shared folders and legacy FTP
+compatibility in v1.5, followed by operational controls, storage, integration and
+administration. Earlier v1.5–v1.19 plans move to v1.6–v1.20; major milestones stay
+unchanged. It is directional, has no delivery dates and does not describe
+implemented functionality. Stabilization patches are managed
 separately. Production support requires evidence from the affected real services
 and deployment environments, not only mocked tests or rendered configuration.
 
 | Version | Delivery | Planned outcome |
 | --- | --- | --- |
-| v1.5 | Audit and Transfer Visibility | Private segmented audit journal, observed SFTP activity, queries/export and operational status. |
-| v1.6 | Security and Client Trust | Security profiles/checks, secret files, fingerprints, assisted rotation and safe client onboarding. |
-| v1.7 | Diagnostics and Adoption | Local/remote doctor, provider diagnostics, redacted support bundles and adoption runbooks. |
-| v1.8 | Backup and Recovery Operations | Encryption, verified backup destinations, retention, external scheduling and recovery drills. |
-| v1.9 | Access Policies | Explicit, tested allowed/denied SFTP operations for supported access modes. |
-| v1.10 | User Lifecycle and Governance | Account expiry, ownership, tags, reviews and evidence-based inactivity handling. |
-| v1.11 | Metrics and Observability | Default internal metrics, official Grafana dashboard and optional external monitoring integrations. |
-| v1.12 | Storage Usage and Capacity Alerts | Space/file measurement, freshness, thresholds and capacity alerts. |
-| v1.13 | Reliable Notifications | Persistent webhook delivery, bounded retries, inspection and recovery. |
-| v1.14 | Data Retention and Archiving | Reviewed document retention, execution-time checks and restorable archives. |
-| v1.15 | Modular Storage, File Metadata and S3 | Primary document storage with per-user assignments, enforced ownership/permissions and confirmed S3 persistence. |
-| v1.16 | Enforced Storage Quotas | Mandatory byte/file limits with concurrent reservations and recovery on supported managed write paths. |
-| v1.17 | Google Cloud Storage | GCS document backend using the common metadata, permission, quota and recovery contracts. |
-| v1.18 | Azure Blob Storage | Azure Blob document backend through the same contracts. |
-| v1.19 | Enterprise Filesystem Integrations | Qualified shared filesystem and enterprise file-service combinations with explicit limitations. |
+| v1.5 | Shared Folders and Optional Legacy FTP | Private chroot by default, explicit shared folders/conversion and optional legacy FTP with per-user/global activation, required password prompts and the same files, permissions and isolation. |
+| v1.6 | Audit and Transfer Visibility | Private segmented audit journal, observed SFTP/FTP activity, queries/export and operational status. |
+| v1.7 | Security and Client Trust | Security profiles/checks, secret files, fingerprints, assisted rotation and safe client onboarding. |
+| v1.8 | Diagnostics and Adoption | Local/remote doctor, provider diagnostics, redacted support bundles and adoption runbooks. |
+| v1.9 | Backup and Recovery Operations | Encryption, verified backup destinations, retention, external scheduling and recovery drills. |
+| v1.10 | Access Policies | Explicit per-account modes, including shared-folder members, enforced consistently over SFTP and enabled FTP. |
+| v1.11 | User Lifecycle and Governance | Account expiry, ownership, tags, reviews and evidence-based inactivity handling. |
+| v1.12 | Metrics and Observability | Default internal metrics, official Grafana dashboard and optional external monitoring integrations. |
+| v1.13 | Storage Usage and Capacity Alerts | Private/shared folder space/file measurement without duplicate counting, freshness, thresholds and capacity alerts. |
+| v1.14 | Reliable Notifications | Persistent webhook delivery, bounded retries, inspection and recovery. |
+| v1.15 | Data Retention and Archiving | Reviewed document retention, execution-time checks and restorable archives. |
+| v1.16 | Modular Storage, File Metadata and S3 | Primary document storage with private/shared folder assignments, enforced ownership/permissions and confirmed S3 persistence. |
+| v1.17 | Enforced Storage Quotas | Mandatory byte/file limits per private/shared folder, aggregated across accounts/protocols with concurrent reservations and recovery. |
+| v1.18 | Google Cloud Storage | GCS document backend using the common metadata, permission, quota and recovery contracts. |
+| v1.19 | Azure Blob Storage | Azure Blob document backend through the same contracts. |
+| v1.20 | Enterprise Filesystem Integrations | Qualified shared filesystem and enterprise file-service combinations with explicit limitations. |
 | v2.0 | Management API and OpenAPI | Optional API with authentication, operation/context authorization, stable contracts and durable jobs. |
 | v2.1 | Identity and Delegated Administration | Administrative identities, roles, sessions, scoped delegation and optional OIDC. |
 | v2.2 | Infrastructure as Code | Terraform, Ansible and CI with import, idempotency and explicit resource authority. |
@@ -51,11 +54,23 @@ and deployment environments, not only mocked tests or rendered configuration.
 
 CLI-first operation and OpenSSH remain core. API, console, cloud dependencies
 and Kubernetes automation stay optional. The console does not wait for HA or
-the operator. Document storage starts with private user namespaces; external
-cloud changes require explicit reconciliation. Contexts or namespaces alone do
-not establish complete client isolation. An end-user file portal, LDAP/AD,
+the operator. SFTP remains the default and recommended protocol. FTP is only an
+optional compatibility path for legacy systems, disabled by default globally
+and per user. The proposed global `ftp.enable_for_all_users` switch requests FTP
+for every active account; missing passwords must be collected through hidden,
+confirmed CLI prompts before activation, and non-interactive activation without
+required credentials fails. Private chroots remain the default; sharing and
+conversion are explicit and keep the same files, permissions and isolation on
+both protocols. External cloud changes require explicit reconciliation. Contexts
+or namespaces alone do not establish complete client isolation. An end-user file portal, LDAP/AD,
 complex per-path policies and auditing changes outside the runtime are outside
 these scheduled deliveries.
+
+## [1.4.1] - 2026-12-21
+
+### Security
+
+- Refresh Alpine packages in runtime and watcher builds to pick up BusyBox, OpenSSL and SQLite fixes.
 
 ## [1.4.0] - 2026-11-11
 
