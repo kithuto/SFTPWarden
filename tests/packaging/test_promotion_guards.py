@@ -7,6 +7,7 @@ import importlib
 import io
 import json
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -197,6 +198,64 @@ def test_pypi_partial_publication_only_stages_missing_exact_bytes(
     with pytest.raises(ValueError, match="differs"):
         module.check(tmp_path, VERSION, output=tmp_path / "never-created")
     assert not (tmp_path / "never-created").exists()
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected_error", "expected_waits"),
+    [
+        ("delayed", None, [5]),
+        ("absent", "not visible", [5, 2]),
+        ("conflict", "differs", []),
+        ("failed", "download failed", []),
+    ],
+)
+def test_published_smoke_waits_only_for_missing_wheel(
+    promotion_tools, monkeypatch, tmp_path, outcome, expected_error, expected_waits
+):
+    module = promotion_tools.pypi_candidate
+    wheel = tmp_path / f"sftpwarden-{VERSION}-py3-none-any.whl"
+    wheel.write_bytes(b"candidate")
+    (tmp_path / f"sftpwarden-{VERSION}.tar.gz").write_bytes(b"sdist")
+    published = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in tmp_path.iterdir()}
+    monkeypatch.setattr(module, "published_files", lambda version: published)
+    waits, downloads, installs = [], [], []
+    clock = SimpleNamespace(monotonic=lambda: sum(waits), sleep=waits.append)
+    monkeypatch.setattr(module, "time", clock)
+
+    def run(command, **kwargs):
+        assert "--no-cache-dir" in command
+        assert command[command.index("--index-url") + 1] == "https://pypi.org/simple"
+        if "install" in command:
+            path = Path(command[-1])
+            assert path == downloads[-1] and path != wheel
+            assert path.read_bytes() == wheel.read_bytes()
+            installs.append(path)
+            return subprocess.CompletedProcess(command, 0)
+        assert "download" in command and "--no-deps" in command
+        assert command[-1] == f"sftpwarden=={VERSION}"
+        path = Path(command[command.index("--dest") + 1]) / wheel.name
+        downloads.append(path)
+        if outcome == "failed":
+            return subprocess.CompletedProcess(command, 1, "", "ERROR: disk full")
+        if outcome == "absent" or (outcome == "delayed" and len(downloads) == 1):
+            message = f"ERROR: No matching distribution found for sftpwarden=={VERSION}\n"
+            return subprocess.CompletedProcess(command, 1, "", message)
+        path.write_bytes(b"other" if outcome == "conflict" else wheel.read_bytes())
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    args = ["tool", str(tmp_path), "--version", VERSION, "--smoke-install", "--wait-seconds", "7"]
+    monkeypatch.setattr(sys, "argv", args)
+    if expected_error:
+        with pytest.raises((ValueError, RuntimeError), match=expected_error):
+            module.main()
+        assert not installs
+    else:
+        module.main()
+        assert installs == [downloads[-1]]
+    assert waits == expected_waits
+    assert len(downloads) == len(waits) + 1
+    assert all(not path.parent.exists() for path in downloads)
 
 
 def test_chart_conflict_never_pushes(promotion_tools, monkeypatch, tmp_path):

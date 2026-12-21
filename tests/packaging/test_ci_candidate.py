@@ -64,7 +64,7 @@ def test_documentation_paths_need_only_the_docs_route(routing, paths):
         "docs-other/script.py",
     ],
 )
-def test_unknown_or_executable_changes_cannot_skip_full_validation(routing, path):
+def test_unknown_or_executable_changes_cannot_use_docs_route(routing, path):
     assert not routing.docs_only(["README.md", path])
 
 
@@ -210,6 +210,7 @@ def test_pending_validation_times_out_without_pretending_success(routing, candid
         ),
         ("reuse", {"reuse", "security", "version"}),
         ("docs", {"documentation", "version"}),
+        ("release-ci", {"release-checks", "version"}),
     ],
 )
 def test_aggregate_requires_every_job_for_the_selected_route(routing, mode, required):
@@ -247,6 +248,35 @@ def test_downloaded_receipt_matches_the_selected_run(routing, tmp_path):
         ("push", "refs/heads/dev", None, None, None, ["sftpwarden/cli.py"], "full"),
         ("push", "refs/heads/main", None, None, None, ["sftpwarden/cli.py"], "reuse"),
         ("push", "refs/heads/dev", None, None, None, ["README.md"], "docs"),
+        ("push", "refs/heads/dev", None, None, None, ["tools/ci_candidate.py"], "release-ci"),
+        ("push", "refs/heads/main", None, None, None, ["tools/pypi_candidate.py"], "release-ci"),
+        (
+            "pull_request",
+            "refs/pull/1/merge",
+            "test/repo",
+            "main",
+            "dev",
+            [
+                ".github/workflows/release.yml",
+                "CONTRIBUTING.md",
+                "tools/ci_candidate.py",
+                "tools/pypi_candidate.py",
+                "tests/packaging/test_ci_candidate.py",
+                "tests/packaging/test_promotion_guards.py",
+                "tests/packaging/test_workflows.py",
+            ],
+            "release-ci",
+        ),
+        (
+            "workflow_dispatch",
+            "refs/heads/dev",
+            None,
+            None,
+            None,
+            ["tools/ci_candidate.py"],
+            "full",
+        ),
+        ("push", "refs/heads/main", None, None, None, ["pyproject.toml"], "reuse"),
         (
             "pull_request",
             "refs/pull/1/merge",
@@ -305,11 +335,13 @@ def test_event_routing_and_original_candidate_identity(
     (tmp_path / "pyproject.toml").write_text(f'[project]\nversion = "{VERSION}"\n')
     monkeypatch.setattr(routing, "changes", lambda *args: paths)
     monkeypatch.setattr(routing, "git", lambda *args: "b" * 40)
+    bumped = event_name == "push" and "pyproject.toml" in (paths or [])
+    previous = f"{VERSION}.dev0" if bumped else VERSION
     monkeypatch.setattr(
         routing.subprocess,
         "run",
         lambda *args, **kwargs: subprocess.CompletedProcess(
-            [], 0, '[project]\nversion = "1.3.0"\n', ""
+            [], 0, f'[project]\nversion = "{previous}"\n', ""
         ),
     )
     looked_up = []
@@ -330,8 +362,27 @@ def test_event_routing_and_original_candidate_identity(
     assert bool(looked_up) == (expected == "reuse")
     assert result["candidate_commit"] == ("a" * 40 if expected == "reuse" else "d" * 40)
     assert result["source_run_id"] == ("40" if expected == "reuse" else "99")
-    assert result["changed"] == str(event_name == "push" and paths is not None).lower()
-    assert result["publish"] == str(event_name == "push" and ref == "refs/heads/main").lower()
+    assert result["changed"] == str(bumped).lower()
+    assert result["publish"] == str(bumped and ref == "refs/heads/main").lower()
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "sftpwarden/cli.py",
+        "pyproject.toml",
+        "docker/runtime/Dockerfile",
+        "charts/sftpwarden/Chart.yaml",
+        "tests/cli/test_cli.py",
+        "docs/conf.py",
+        "unknown",
+    ],
+)
+def test_release_ci_route_cannot_mask_other_changes(routing, monkeypatch, other):
+    monkeypatch.setattr(routing, "changes", lambda *_: [".github/workflows/release.yml", other])
+    monkeypatch.setattr(routing, "git", lambda *_: "b" * 40)
+    result = routing.plan({}, "pull_request", "refs/pull/1/merge", "d" * 40, 99, "test/repo")
+    assert result["mode"] == "full"
 
 
 def test_api_errors_cannot_be_treated_as_valid_evidence(routing, monkeypatch):

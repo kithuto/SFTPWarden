@@ -118,8 +118,13 @@ selects the work from the complete Git diff:
 - Documentation-only changes build Sphinx without running Python tests, building
   images or starting Docker/Kubernetes environments. This covers `docs/`, the
   root documentation files. For a PR, the complete diff against its target must
-  be documentation-only, not just its latest commit. Unknown paths require full
-  validation; changing dependencies, tests or workflows does too.
+  be documentation-only, not just its latest commit.
+- Changes confined to the release workflow, its routing and PyPI helpers, and
+  their policy tests run focused lint and tests. The contributor guide may
+  accompany these changes. The exact list is `RELEASE_CI_FILES` in
+  `tools/ci_candidate.py`. This route cannot publish or provide a reusable
+  release candidate. Unknown paths and changes to application code, dependencies,
+  images or charts still require full validation or an identical verified candidate.
 - Code changes build candidate packages, chart and native images, record their
   hashes and validate those artifacts. The matrix covers Linux, macOS and Windows
   with Python 3.11–3.14, plus the applicable external release gates.
@@ -137,9 +142,8 @@ an absent candidate or missing/expired artifacts require full validation.
 Manual validation runs force full validation. A successful manual run on `dev`
 can establish a reusable candidate after documentation changes supersede an
 in-progress code validation. Its complete receipt and artifacts are still required.
-PR results and fork
-artifacts are never used as trusted promotion evidence. The first run after
-changing this workflow must establish a new fully validated candidate.
+PR results and fork artifacts are never used as trusted promotion evidence.
+The next version bump must have its own fully validated candidate.
 
 Configure branch protection to require the `Release aggregate` check rather than
 individual jobs that intentionally skip on other routes. Failed or missing
@@ -164,6 +168,11 @@ chart publication against a disposable loopback registry. It verifies readback,
 safe retries and refusal to overwrite conflicting artifacts. Actual publishing
 still requires the repository's GHCR permissions, the PyPI trusted publisher
 for `release.yml` with environment `pypi`, and Pages access for `main`.
+PyPI release metadata and the index used by pip can become visible at different
+times. Each published smoke runner retries missing distributions for up to five
+minutes. It installs the wheel downloaded from PyPI only after its filename and
+SHA-256 match the validated candidate. Conflicting bytes stop promotion immediately.
+
 If publication fails partway through, rerun only the failed jobs in the same
 workflow run to reuse its verified candidate artifacts. A new run may have to
 rebuild if the trusted dev artifacts are unavailable, and may correctly refuse
