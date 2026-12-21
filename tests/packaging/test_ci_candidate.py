@@ -328,6 +328,7 @@ def test_downloaded_receipt_matches_the_selected_run(routing, tmp_path):
         ("push", "refs/heads/dev", None, None, None, ["requirements/quality.txt"], "tooling"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/security.txt"], "tooling"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/checks.txt"], "release-ci"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/lock.txt"], "release-ci"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/fuzz.txt"], "release-ci"),
         ("push", "refs/heads/dev", None, None, None, ["tools/fuzz_metadata.py"], "release-ci"),
         ("push", "refs/heads/dev", None, None, None, ["tools/fuzz_providers.py"], "release-ci"),
@@ -405,6 +406,16 @@ def test_downloaded_receipt_matches_the_selected_run(routing, tmp_path):
             "full",
         ),
         ("pull_request", "refs/pull/1/merge", "test/repo", "main", "dev", ["README.md"], "docs"),
+        (
+            "pull_request",
+            "refs/pull/28/merge",
+            "test/repo",
+            "dev",
+            "dependabot/pip/dev/python-dependencies",
+            ["requirements/build.txt", "requirements/docs.txt", "requirements/runtime.txt"],
+            "full",
+        ),
+        ("workflow_dispatch", "refs/heads/dev", None, None, None, None, "full"),
         ("workflow_dispatch", "refs/heads/dev", None, None, None, ["README.md"], "full"),
         ("push", "refs/heads/dev", None, None, None, None, "full"),
     ],
@@ -450,6 +461,8 @@ def test_event_routing_and_original_candidate_identity(
         }
     result = routing.plan(event, event_name, ref, "d" * 40, 99, "test/repo")
     assert result["mode"] == expected
+    lock_change = any(path.startswith("requirements/") for path in paths or [])
+    assert result["check_locks"] == ("true" if lock_change else "false")
     assert json.loads(result["codeql"]) == routing.codeql_languages(paths)
     if paths in (["sftpwarden/cli.py"], ["tools/fuzz_metadata.py"], ["tools/fuzz_providers.py"]):
         is_dev = base_branch == "dev" or ref == "refs/heads/dev"
@@ -558,6 +571,7 @@ def test_workflow_entry_points_with_real_git_and_environment(tmp_path):
     values = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert values == {
         "mode": "docs",
+        "check_locks": "false",
         "fuzz": "false",
         "codeql": "[]",
         "version": VERSION,

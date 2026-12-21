@@ -34,6 +34,7 @@ def profiles() -> dict[str, list[str]]:
         "security": ["pip-audit"],
         "build": [*backend, "build", "twine"],
         "fuzz": ["atheris>=3.1.0"],
+        "lock": ["uv"],
     }
 
 
@@ -83,15 +84,22 @@ def main() -> None:
             )
             resolved.append(output)
 
-        LOCKS.mkdir(exist_ok=True)
+        stale = []
+        if not args.check:
+            LOCKS.mkdir(exist_ok=True)
         for output in resolved:
             target = LOCKS / output.name
             data = output.read_text(encoding="utf-8")
             if args.check:
-                if not target.exists() or target.read_text(encoding="utf-8") != data:
-                    raise SystemExit(f"Outdated requirements: {target.name}")
+                if not target.is_file() or target.read_text(encoding="utf-8") != data:
+                    stale.append(target.name)
             else:
                 target.write_text(data, encoding="utf-8", newline="\n")
+        if stale:
+            raise SystemExit(
+                f"Outdated requirements: {', '.join(stale)}. "
+                "Run python tools/lock_requirements.py and review the diff."
+            )
 
 
 if __name__ == "__main__":

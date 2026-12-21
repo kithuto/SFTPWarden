@@ -214,10 +214,13 @@ There are no tracked Compose manifests to update.
 
 Keep the public compatibility ranges in `pyproject.toml`. The generated files
 under `requirements/` pin the direct and transitive dependencies used by CI
-and Docker. With Python 3.14 and uv 0.14.0 on your path, run these commands
-from the repository root.
+and Docker. When a push or pull request changes files under `requirements/`,
+CI checks all profiles together before starting builds. This catches conflicts
+in dependencies selected only on older Python versions. From the repository
+root, use a Python 3.14 virtual environment and the same uv version as CI.
 
 ```bash
+python -m pip install --require-hashes --only-binary=:all: -r requirements/lock.txt
 python tools/lock_requirements.py --check
 python tools/lock_requirements.py --upgrade-package pyyaml
 python tools/lock_requirements.py --check
