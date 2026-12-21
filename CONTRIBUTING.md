@@ -246,8 +246,11 @@ findings, including those without a fix; missing or unreadable reports also fail
 Lower-severity findings remain visible for remediation. Do not suppress an
 advisory to make CI pass: update the affected dependency when a fix is available.
 Scheduled/manual security scans build current source images independently.
-Scorecard runs on a schedule or manually, not on every PR. Pages publishes only
-from `main` when its documentation inputs change.
+OpenSSF Scorecard runs on `main` when the project version increases, weekly
+and on manual runs. It publishes results to OpenSSF and uploads SARIF to
+GitHub code scanning. Other edits to `pyproject.toml` only run the version
+comparison in this workflow. Pages publishes only from `main` when its
+documentation inputs change.
 
 The deployment release group rehearses image, multi-architecture index and Helm
 chart publication against a disposable loopback registry. It verifies readback,
