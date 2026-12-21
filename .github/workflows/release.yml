@@ -126,6 +126,8 @@ jobs:
           )
           helpers=(
             tools/ci_candidate.py tools/pypi_candidate.py tools/lock_requirements.py
+            tools/github_candidate.py tools/promote_image.py tools/promote_index.py
+            tools/sign_release.py
             tools/fuzz_metadata.py tools/fuzz_providers.py
           )
           ruff check "${helpers[@]}" "${suites[@]}"
@@ -377,22 +379,64 @@ jobs:
   publication-preflight:
     env:
       CANDIDATE_COMMIT: ${{ needs.version.outputs.candidate_commit }}
+      VERSION: ${{ needs.version.outputs.version }}
     needs: [version, gate]
-    if: ${{ !cancelled() && needs.version.result == 'success' && needs.gate.result == 'success' && needs.version.outputs.publish == 'true' }}
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          needs.version.result == 'success' && needs.gate.result == 'success' &&
+          needs.version.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    outputs:
+      proof: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: candidate-packages
           path: dist
       - name: Refuse a conflicting version tag or release
+        id: existing
         env:
-          VERSION: ${{ needs.version.outputs.version }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           python tools/release_artifacts.py verify dist --commit "$CANDIDATE_COMMIT"
-          python tools/github_candidate.py dist --repository "$GITHUB_REPOSITORY" --version "$VERSION" --commit "$GITHUB_SHA"
+          python tools/github_candidate.py dist --repository "$GITHUB_REPOSITORY" --version "$VERSION" --commit "$GITHUB_SHA" --bundle "$RUNNER_TEMP/provenance.sigstore.json" --recover
+          if [[ -f "$RUNNER_TEMP/provenance.sigstore.json" ]]; then
+            echo "recovered=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Attest the validated release files with GitHub OIDC
+        if: steps.existing.outputs.recovered != 'true'
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/chart/*.tgz
+            dist/artifact-manifest.json
+          create-storage-record: false
+      - name: Verify the release workflow, commit and all four attested files
+        env:
+          GENERATED_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -n "$GENERATED_BUNDLE" ]]; then
+            cp "$GENERATED_BUNDLE" "$RUNNER_TEMP/provenance.sigstore.json"
+          fi
+          python tools/github_candidate.py dist --repository "$GITHUB_REPOSITORY" --version "$VERSION" --commit "$GITHUB_SHA" --bundle "$RUNNER_TEMP/provenance.sigstore.json"
+      - id: upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-provenance-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/provenance.sigstore.json
+          if-no-files-found: error
 
   publish-python:
     env:
@@ -438,6 +482,11 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      runtime_amd64: ${{ steps.promote.outputs.runtime_amd64 }}
+      runtime_arm64: ${{ steps.promote.outputs.runtime_arm64 }}
+      watcher_amd64: ${{ steps.promote.outputs.watcher_amd64 }}
+      watcher_arm64: ${{ steps.promote.outputs.watcher_arm64 }}
     strategy:
       fail-fast: false
       matrix:
@@ -455,6 +504,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Promote only the tested architecture images
+        id: promote
         env:
           ARCH: ${{ matrix.arch }}
           VERSION: ${{ needs.version.outputs.version }}
@@ -463,8 +513,9 @@ jobs:
           docker load --input "candidate-images/runtime-$ARCH.tar.gz"
           docker load --input "candidate-images/watcher-$ARCH.tar.gz"
           repository="ghcr.io/${GITHUB_REPOSITORY,,}"
-          python tools/promote_image.py "sftpwarden-candidate:$CANDIDATE_COMMIT-$ARCH" "$repository:$VERSION-$ARCH"
-          python tools/promote_image.py "sftpwarden-watcher-candidate:$CANDIDATE_COMMIT-$ARCH" "$repository-watcher:$VERSION-$ARCH"
+          runtime=$(python tools/promote_image.py "sftpwarden-candidate:$CANDIDATE_COMMIT-$ARCH" "$repository:$VERSION-$ARCH")
+          watcher=$(python tools/promote_image.py "sftpwarden-watcher-candidate:$CANDIDATE_COMMIT-$ARCH" "$repository-watcher:$VERSION-$ARCH")
+          printf 'runtime_%s=%s\nwatcher_%s=%s\n' "$ARCH" "$runtime" "$ARCH" "$watcher" >> "$GITHUB_OUTPUT"
 
   publish-chart:
     env:
@@ -554,11 +605,58 @@ jobs:
           docker run --rm --entrypoint sftpwarden "$repository:$VERSION-$ARCH" --version
           docker run --rm --entrypoint sftpwarden "$repository-watcher:$VERSION-$ARCH" --version
 
+  sign-oci:
+    needs: [version, publish-images, published-smoke]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          needs.version.result == 'success' && needs.publish-images.result == 'success' &&
+          needs.published-smoke.result == 'success' && needs.version.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      targets: ${{ steps.sign.outputs.targets }}
+      runtime: ${{ steps.sign.outputs.runtime }}
+      watcher: ${{ steps.sign.outputs.watcher }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: candidate-packages
+          path: dist
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Sign and verify both image indexes, their platforms and the Helm manifest
+        id: sign
+        env:
+          CANDIDATE_COMMIT: ${{ needs.version.outputs.candidate_commit }}
+          VERSION: ${{ needs.version.outputs.version }}
+          CONFIGS: ${{ toJSON(needs.publish-images.outputs) }}
+        run: |
+          python tools/release_artifacts.py verify dist --commit "$CANDIDATE_COMMIT"
+          python tools/sign_release.py sign
+
   complete-release:
     env:
       CANDIDATE_COMMIT: ${{ needs.version.outputs.candidate_commit }}
-    needs: [version, published-smoke]
-    if: ${{ !cancelled() && needs.version.result == 'success' && needs.published-smoke.result == 'success' && needs.version.outputs.publish == 'true' }}
+    needs: [version, publication-preflight, publish-images, published-smoke, sign-oci]
+    if: >-
+      ${{ !cancelled() && needs.version.result == 'success' &&
+          needs.publication-preflight.result == 'success' && needs.publication-preflight.outputs.proof != '' &&
+          needs.publish-images.result == 'success' && needs.published-smoke.result == 'success' &&
+          needs.sign-oci.result == 'success' && needs.version.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -569,6 +667,11 @@ jobs:
         with:
           name: candidate-packages
           path: dist
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.publication-preflight.outputs.proof }}
+          merge-multiple: true
+          path: proof
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
@@ -579,12 +682,17 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
           GITHUB_TOKEN: ${{ github.token }}
+          CONFIGS: ${{ toJSON(needs.publish-images.outputs) }}
+          SIGNED_TARGETS: ${{ needs.sign-oci.outputs.targets }}
+          SIGNED_RUNTIME: ${{ needs.sign-oci.outputs.runtime }}
+          SIGNED_WATCHER: ${{ needs.sign-oci.outputs.watcher }}
         run: |
           python tools/release_artifacts.py verify dist --commit "$CANDIDATE_COMMIT"
-          python tools/github_candidate.py dist --repository "$GITHUB_REPOSITORY" --version "$VERSION" --commit "$GITHUB_SHA"
+          python tools/github_candidate.py dist --repository "$GITHUB_REPOSITORY" --version "$VERSION" --commit "$GITHUB_SHA" --bundle proof/provenance.sigstore.json
+          python tools/sign_release.py check
           repository="ghcr.io/${GITHUB_REPOSITORY,,}"
-          python tools/promote_index.py "$repository" "$VERSION" --latest
-          python tools/promote_index.py "$repository-watcher" "$VERSION" --latest
+          python tools/promote_index.py "$repository" "$VERSION" --latest "$SIGNED_RUNTIME"
+          python tools/promote_index.py "$repository-watcher" "$VERSION" --latest "$SIGNED_WATCHER"
       - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: v${{ needs.version.outputs.version }}
@@ -595,16 +703,17 @@ jobs:
             dist/*.tar.gz
             dist/chart/*.tgz
             dist/artifact-manifest.json
+            proof/provenance.sigstore.json
           generate_release_notes: true
       - name: Verify the completed release tag and exact asset digests
         env:
           VERSION: ${{ needs.version.outputs.version }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: python tools/github_candidate.py dist --repository "$GITHUB_REPOSITORY" --version "$VERSION" --commit "$GITHUB_SHA" --complete
+        run: python tools/github_candidate.py dist --repository "$GITHUB_REPOSITORY" --version "$VERSION" --commit "$GITHUB_SHA" --bundle proof/provenance.sigstore.json --complete
 
   publication-gate:
     name: Publication aggregate
-    needs: [version, gate, publication-preflight, publish-python, publish-images, publish-chart, publish-indexes, published-smoke, complete-release]
+    needs: [version, gate, publication-preflight, publish-python, publish-images, publish-chart, publish-indexes, published-smoke, sign-oci, complete-release]
     if: always() && needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:

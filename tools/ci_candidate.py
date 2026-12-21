@@ -40,6 +40,10 @@ RELEASE_CI_FILES = frozenset(
         ".github/workflows/release.yml",
         "CONTRIBUTING.md",
         "tools/ci_candidate.py",
+        "tools/github_candidate.py",
+        "tools/promote_image.py",
+        "tools/promote_index.py",
+        "tools/sign_release.py",
         "tools/pypi_candidate.py",
         "tests/packaging/test_ci_candidate.py",
         "tests/packaging/test_locked_dependencies.py",
@@ -67,6 +71,7 @@ PUBLICATION_JOBS = frozenset(
         "publish-chart",
         "publish-indexes",
         "published-smoke",
+        "sign-oci",
         "complete-release",
     }
 )

@@ -334,6 +334,7 @@ def test_downloaded_receipt_matches_the_selected_run(routing, tmp_path):
         ("push", "refs/heads/dev", None, None, None, ["requirements/runtime.txt"], "full"),
         ("push", "refs/heads/dev", None, None, None, ["requirements/watcher.txt"], "full"),
         ("push", "refs/heads/dev", None, None, None, ["tools/ci_candidate.py"], "release-ci"),
+        ("push", "refs/heads/dev", None, None, None, ["tools/sign_release.py"], "release-ci"),
         ("push", "refs/heads/main", None, None, None, ["tools/pypi_candidate.py"], "release-ci"),
         (
             "pull_request",
@@ -592,6 +593,7 @@ def test_workflow_entry_points_with_real_git_and_environment(tmp_path):
                 "publish-chart",
                 "publish-indexes",
                 "published-smoke",
+                "sign-oci",
                 "complete-release",
             )
         }
@@ -610,6 +612,7 @@ def test_workflow_entry_points_with_real_git_and_environment(tmp_path):
         "publish-chart",
         "publish-indexes",
         "published-smoke",
+        "sign-oci",
         "complete-release",
     ],
 )

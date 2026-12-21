@@ -363,6 +363,46 @@ def test_publication_depends_on_complete_candidate_graph_and_never_rebuilds() ->
     assert jobs["publish-python"]["permissions"] == {"contents": "read", "id-token": "write"}
 
 
+def test_signatures_are_bound_to_main_and_required_before_latest() -> None:
+    jobs = workflow_data("release.yml")["jobs"]
+    preflight, sign, complete = (
+        jobs[n] for n in ("publication-preflight", "sign-oci", "complete-release")
+    )
+    assert preflight["permissions"] == {
+        "id-token": "write",
+        "contents": "read",
+        "attestations": "write",
+    }
+    assert sign["permissions"] == {"id-token": "write", "contents": "read", "packages": "write"}
+    for job in (preflight, sign):
+        assert "github.ref == 'refs/heads/main'" in job["if"]
+        assert (
+            "github.event_name == 'push' || github.event_name == 'workflow_dispatch'" in job["if"]
+        )
+        assert job["steps"][0]["with"]["persist-credentials"] is False
+    attestation = next(step for step in preflight["steps"] if step.get("id") == "attest")
+    assert re.fullmatch(r"actions/attest@[0-9a-f]{40}", attestation["uses"])
+    assets = next(s["with"]["files"] for s in complete["steps"] if "files" in s.get("with", {}))
+    assert set(assets.splitlines()) == set(attestation["with"]["subject-path"].splitlines()) | {
+        "proof/provenance.sigstore.json"
+    }
+    assert "recovered" in attestation["if"]
+    assert "--recover" in str(preflight["steps"])
+    assert "published-smoke" in sign["needs"]
+    assert "sign-oci" in complete["needs"]
+    assert re.search(r"sigstore/cosign-installer@[0-9a-f]{40}", str(sign["steps"]))
+    assert set(jobs["publish-images"]["outputs"]) == {
+        f"{role}_{arch}" for role in ("runtime", "watcher") for arch in ("amd64", "arm64")
+    }
+    assert "tools/sign_release.py sign" in str(sign["steps"])
+    advancement = next(s["run"] for s in complete["steps"] if "--latest" in s.get("run", ""))
+    assert advancement.index("sign_release.py check") < advancement.index("--latest")
+    assert advancement.index("--bundle") < advancement.index("--latest")
+    assert (
+        '--latest "$SIGNED_RUNTIME"' in advancement and '--latest "$SIGNED_WATCHER"' in advancement
+    )
+
+
 def test_publication_chain_handles_skipped_ancestors_without_ignoring_failed_gates() -> None:
     """Main reuse skips build jobs; implicit success() must not skip publication."""
     jobs = workflow_data("release.yml")["jobs"]
@@ -373,6 +413,7 @@ def test_publication_chain_handles_skipped_ancestors_without_ignoring_failed_gat
         "publish-chart",
         "publish-indexes",
         "published-smoke",
+        "sign-oci",
         "complete-release",
     ):
         condition = jobs[name].get("if", "")
@@ -398,6 +439,7 @@ def test_publication_has_an_explicit_recovery_request_and_completion_gate() -> N
         "publish-chart",
         "publish-indexes",
         "published-smoke",
+        "sign-oci",
         "complete-release",
     }
     assert gate["if"] == "always() && needs.version.outputs.publish == 'true'"

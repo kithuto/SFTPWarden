@@ -272,6 +272,55 @@ published release, prefer rerunning its failed jobs in the original run.
 publication stages. Intentionally skipped build/test routes must not prevent
 approved artifacts from reaching PyPI, GHCR and the GitHub release.
 
+### Verify a signed release
+
+Releases with a `provenance.sigstore.json` asset include a GitHub build
+attestation for the wheel, source distribution, packaged Helm chart and
+`artifact-manifest.json`. Earlier releases through 1.4.1 predate this policy.
+The attestation identifies the publishing commit on `main`. The manifest
+records the original candidate commit, which can differ after a merge.
+PyPI retains its own Trusted Publishing attestations.
+
+Use GitHub CLI and Cosign 3. Set `VERSION` to the release number without
+the leading `v` and `COMMIT` to the full release commit you trust. Run in
+an empty directory. Stop if any verification fails.
+
+```bash
+set -eu
+: "${VERSION:?Set VERSION}" "${COMMIT:?Set COMMIT}"
+repo=kithuto/SFTPWarden
+workflow="$repo/.github/workflows/release.yml"
+gh release download "v$VERSION" --repo "$repo"
+for file in *.whl *.tar.gz *.tgz artifact-manifest.json; do
+  gh attestation verify "$file" --repo "$repo" --bundle provenance.sigstore.json \
+    --signer-workflow "$workflow" --source-ref refs/heads/main \
+    --source-digest "$COMMIT" --deny-self-hosted-runners
+done
+```
+
+For GHCR, verify the immutable digest before pulling it. The example uses
+Docker Buildx to resolve the multi-platform runtime index. Repeat for
+`ghcr.io/kithuto/sftpwarden-watcher` or `ghcr.io/kithuto/charts/sftpwarden`.
+The runtime and watcher also have individually signed `-amd64` and `-arm64`
+tags. For Helm, you can install the verified local chart archive directly.
+
+```bash
+image=ghcr.io/kithuto/sftpwarden
+digest=$(docker buildx imagetools inspect "$image:$VERSION" --format '{{.Manifest.Digest}}')
+cosign verify "$image@$digest" \
+  --certificate-identity "https://github.com/$workflow@refs/heads/main" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-github-workflow-sha "$COMMIT"
+docker pull "$image@$digest"
+```
+
+Signing runs only for requested publications on `main` using short-lived
+GitHub OIDC identities. No persistent signing key is needed. The workflow
+checks the versioned manifests against the promoted candidates and verifies
+the signatures before moving `latest` or creating the GitHub release. If
+signing fails, some versioned packages may already be available. Follow the
+recovery steps above and retain the original bundle if it was published.
+
 Build docs:
 
 ```bash
