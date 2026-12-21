@@ -475,6 +475,63 @@ def test_release_ci_route_cannot_mask_other_changes(routing, monkeypatch, other)
     assert result["mode"] == "full"
 
 
+def test_action_updates_use_the_complete_diff_and_keep_security_checks(
+    routing, monkeypatch, tmp_path
+):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "CI test")
+    git("config", "user.email", "ci@example.invalid")
+    git("config", "commit.gpgsign", "false")
+    project = f'[project]\nversion = "{VERSION}"\n'
+    Path("pyproject.toml").write_text(project)
+    directory = Path(".github/workflows")
+    directory.mkdir(parents=True)
+    workflows = [directory / name for name in ("ci.yml", "release.yml", "fuzz.yml")]
+    before = "      - uses: actions/checkout@" + "a" * 40 + " # v1.0.0\n"
+    after = before.replace("a" * 40, "b" * 40).replace("v1.0.0", "v1.1.0")
+    for path in workflows:
+        path.write_text(before)
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    for path in workflows:
+        path.write_text(after)
+
+    def plan(event="pull_request"):
+        git("add", ".")
+        git("commit", "-qm", "update")
+        payload = {"before": base}
+        if event == "pull_request":
+            payload = {"pull_request": {"base": {"sha": base, "ref": "dev"}}}
+        return routing.plan(payload, event, "refs/heads/dev", git("rev-parse", "HEAD"), 1, "a/b")
+
+    pins = plan()
+    assert pins["mode"] == "release-ci"
+    assert json.loads(pins["codeql"]) == ["actions"]
+    assert pins["fuzz"] == pins["publish"] == "false"
+    Path("CONTRIBUTING.md").write_text("CI changes")
+    assert plan("push")["mode"] == "release-ci"
+    for change in (
+        after.replace("checkout", "setup-python"),
+        after.replace("b" * 40, "main"),
+        after + "      - run: echo changed\n",
+        after + "permissions: write-all\n",
+        after + after,
+    ):
+        workflows[0].write_text(change)
+        assert plan()["mode"] == "full"
+    workflows[0].unlink()
+    assert plan()["mode"] == "full"
+    workflows[0].write_text(after)
+    Path("app.py").write_text("print('changed')\n")
+    assert plan()["mode"] == "full"
+
+
 def test_api_errors_cannot_be_treated_as_valid_evidence(routing, monkeypatch):
     def failure(*args):
         raise OSError("metadata unavailable")

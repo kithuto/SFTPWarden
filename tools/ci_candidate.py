@@ -96,6 +96,33 @@ def docs_only(paths: list[str]) -> bool:
     return all(path in DOC_FILES or path.startswith("docs/") for path in paths)
 
 
+ACTION_PIN = re.compile(
+    rb"((?:      - |        )uses: [\w.-]+/[\w./-]+@)[0-9a-f]{40}(?: # v[\d.]+)?"
+)
+
+
+def action_pins_only(base: str, head: str, path: str) -> bool:
+    """Allow only SHA changes on existing steps with the same action and subpath."""
+    versions = []
+    for ref in (base, head):
+        blob = subprocess.run(
+            ["git", "cat-file", "blob", f"{ref}:{path}"], capture_output=True, check=False
+        )
+        if blob.returncode:
+            return False
+        versions.append(blob.stdout.splitlines())
+    old, new = versions
+    if len(old) != len(new) or old == new:
+        return False
+    for left, right in zip(old, new, strict=True):
+        if left == right:
+            continue
+        previous, current = ACTION_PIN.fullmatch(left), ACTION_PIN.fullmatch(right)
+        if not previous or not current or previous[1] != current[1]:
+            return False
+    return True
+
+
 def codeql_languages(paths: list[str] | None) -> list[str]:
     """Scan both languages when the analysis definition or the diff is unknown."""
     if paths is None or ".github/workflows/release.yml" in paths:
@@ -249,6 +276,19 @@ def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repos
     if event_name in {"push", "pull_request"} and paths is not None and not changed:
         if docs_only(paths):
             result["mode"] = "docs"
+            return result
+        workflows = {
+            path for path in paths if re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml", path)
+        }
+        other = [path for path in paths if path not in workflows]
+        if (
+            workflows
+            and RELEASE_CI_FILES.issuperset(other)
+            and all(action_pins_only(base, commit, path) for path in workflows)
+        ):
+            result["mode"] = "release-ci"
+            result["codeql"] = json.dumps([*codeql_languages(other), "actions"])
+            result["fuzz"] = str(needs_fuzzing(branch, other)).lower()
             return result
         if RELEASE_CI_FILES.issuperset(paths):
             result["mode"] = "release-ci"

@@ -119,6 +119,10 @@ selects the work from the complete Git diff:
   images or starting Docker/Kubernetes environments. This covers `docs/`, the
   root documentation files. For a PR, the complete diff against its target must
   be documentation-only, not just its latest commit.
+- Updates to full commit SHAs on existing GitHub Actions steps run workflow
+  checks and CodeQL for Actions. They skip image builds, platform tests and
+  fuzzing. A change to an action name, command, input or permission uses the
+  normal routing rules. The same applies to added or removed steps.
 - Changes confined to the release and fuzzing workflows, their helpers, the lock generator,
   their policy tests or Dependabot configuration run focused lint and tests.
   The contributor guide may accompany these changes.
@@ -146,7 +150,7 @@ selects the work from the complete Git diff:
 The release workflow selects CodeQL scans from the complete diff on pushes
 and pull requests to `dev` and `main`. Python files and `pyproject.toml` select
 Python. Workflow YAML and local action definitions select GitHub Actions.
-Changes to `release.yml` itself, manual runs and unavailable diffs select both.
+Changes to `release.yml` beyond action pins, manual runs and unavailable diffs select both.
 Markdown-only changes skip CodeQL. There is no separate scheduled scan.
 
 Each selected language runs once per workflow without building the project.
