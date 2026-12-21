@@ -164,6 +164,11 @@ chart publication against a disposable loopback registry. It verifies readback,
 safe retries and refusal to overwrite conflicting artifacts. Actual publishing
 still requires the repository's GHCR permissions, the PyPI trusted publisher
 for `release.yml` with environment `pypi`, and Pages access for `main`.
+PyPI release metadata and the index used by pip can become visible at different
+times. Each published smoke runner retries missing distributions for up to five
+minutes. It installs the wheel downloaded from PyPI only after its filename and
+SHA-256 match the validated candidate. Conflicting bytes stop promotion immediately.
+
 If publication fails partway through, rerun only the failed jobs in the same
 workflow run to reuse its verified candidate artifacts. A new run may have to
 rebuild if the trusted dev artifacts are unavailable, and may correctly refuse

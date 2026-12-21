@@ -355,7 +355,7 @@ jobs:
       - name: Verify complete versioned Python publication
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: python tools/pypi_candidate.py dist --version "$VERSION" --wait-seconds 120
+        run: python tools/pypi_candidate.py dist --version "$VERSION" --wait-seconds 300
 
   publish-images:
     env:
@@ -471,8 +471,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           python tools/release_artifacts.py verify dist --commit "$CANDIDATE_COMMIT"
-          python tools/pypi_candidate.py dist --version "$VERSION"
-          python -m pip install --no-cache-dir "sftpwarden==$VERSION"
+          python tools/pypi_candidate.py dist --version "$VERSION" --smoke-install --wait-seconds 300
           python -I -m sftpwarden --version
           repository="ghcr.io/${GITHUB_REPOSITORY,,}"
           docker pull "$repository:$VERSION-$ARCH"

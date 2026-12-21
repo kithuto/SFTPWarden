@@ -274,6 +274,10 @@ def test_publication_depends_on_complete_candidate_graph_and_never_rebuilds() ->
         "publish-chart",
         "publish-indexes",
     }
+    smoke = "\n".join(step.get("run", "") for step in jobs["published-smoke"]["steps"])
+    assert 'pypi_candidate.py dist --version "$VERSION" --smoke-install --wait-seconds 300' in smoke
+    assert 'pip install --no-cache-dir "sftpwarden==$VERSION"' not in smoke
+    assert "python -I -m sftpwarden --version" in smoke
     assert "published-smoke" in jobs["complete-release"]["needs"]
     assert "--latest" not in str(jobs["publish-indexes"])
     assert "--latest" in str(jobs["complete-release"])
