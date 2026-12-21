@@ -125,6 +125,10 @@ selects the work from the complete Git diff:
   `tools/ci_candidate.py`. This route cannot publish or provide a reusable
   release candidate. Unknown paths and changes to application code, dependencies,
   images or charts still require full validation or an identical verified candidate.
+- Updates confined to the CI, quality and security tool locks run the ordinary
+  jobs without building release artifacts. The docs and release-checks locks
+  use the corresponding focused routes. Runtime and build lock changes still
+  require a full candidate.
 - Code changes build candidate packages, chart and native images, record their
   hashes and validate those artifacts. The matrix covers Linux, macOS and Windows
   with Python 3.11–3.14, plus the applicable external release gates.
@@ -153,6 +157,33 @@ gated `main` release path; contributor PRs target `dev`. Reused artifacts retain
 their original source commit and bytes; the release tag targets the main commit.
 Never include local planning files, temporary credentials, backup archives or
 unredacted diagnostics in commits.
+
+### Updating Python dependencies
+
+Keep the public compatibility ranges in `pyproject.toml`. The generated files
+under `requirements/` pin the direct and transitive dependencies used by CI
+and Docker. With Python 3.14 and uv 0.14.0 on your path, run these commands
+from the repository root.
+
+```bash
+python tools/lock_requirements.py --check
+python tools/lock_requirements.py --upgrade-package pyyaml
+python tools/lock_requirements.py --check
+```
+
+Use `python tools/lock_requirements.py` after changing the inputs. The generator
+prefers existing versions and constrains shared packages across profiles.
+Review version changes, new packages and changed hashes before committing.
+Investigate unexpected changes to an existing artifact. Never regenerate locks
+as part of a build to work around a hash mismatch.
+
+The watcher uses only the core dependencies. The runtime also includes database
+providers. Alpine builds PyMongo from its verified source archive in a separate
+stage with locked build tools. All other third-party packages use wheels.
+CI downloads hash-verified wheels before running tox with index access disabled.
+The release workflow verifies the candidate manifest and installs the local
+wheel without resolving dependencies again. The published smoke test still
+downloads the exact release from PyPI and verifies it against the candidate.
 
 The security workflow scans the tested image archives without rebuilding them
 and retains findings of every severity in JSON and SARIF reports. A separate check blocks HIGH/CRITICAL

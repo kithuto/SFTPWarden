@@ -224,14 +224,15 @@ def test_published_smoke_waits_only_for_missing_wheel(
 
     def run(command, **kwargs):
         assert "--no-cache-dir" in command
-        assert command[command.index("--index-url") + 1] == "https://pypi.org/simple"
         if "install" in command:
+            assert "--no-index" in command and "--no-deps" in command
             path = Path(command[-1])
             assert path == downloads[-1] and path != wheel
             assert path.read_bytes() == wheel.read_bytes()
             installs.append(path)
             return subprocess.CompletedProcess(command, 0)
         assert "download" in command and "--no-deps" in command
+        assert command[command.index("--index-url") + 1] == "https://pypi.org/simple"
         assert command[-1] == f"sftpwarden=={VERSION}"
         path = Path(command[command.index("--dest") + 1]) / wheel.name
         downloads.append(path)

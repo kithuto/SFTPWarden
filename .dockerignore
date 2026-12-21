@@ -10,7 +10,11 @@
 !sftpwarden/**
 
 !docker
-!docker/release-constraints.txt
+!requirements
+!requirements/runtime.txt
+!requirements/watcher.txt
+!requirements/backend.txt
+!requirements/mongo-build.txt
 !docker/runtime
 !docker/runtime/**
 !docker/watcher

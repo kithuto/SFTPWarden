@@ -50,7 +50,7 @@ jobs:
 
   ordinary:
     needs: version
-    if: needs.version.outputs.mode == 'full'
+    if: needs.version.outputs.mode == 'full' || needs.version.outputs.mode == 'tooling'
     uses: ./.github/workflows/ci.yml
 
   documentation:
@@ -64,7 +64,9 @@ jobs:
         with:
           python-version: "3.14"
           cache: pip
-      - run: python -m pip install -e ".[docs]"
+      - run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/watcher.txt -r requirements/backend.txt -r requirements/docs.txt
+          python -m pip install --no-index --no-deps --no-build-isolation -e .
       - run: python -m sphinx -W --keep-going -b html docs docs/_build/html
 
   release-checks:
@@ -82,9 +84,10 @@ jobs:
           python-version: "3.14"
       - name: Validate release routing, workflow contracts and publication guards
         run: |
-          python -m pip install pytest pyyaml ruff
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/checks.txt
           suites=(
             tests/packaging/test_ci_candidate.py
+            tests/packaging/test_locked_dependencies.py
             tests/packaging/test_promotion_guards.py
             tests/packaging/test_workflows.py
           )
@@ -119,7 +122,7 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          python -m pip install --constraint docker/build-constraints.txt build twine hatchling
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/build.txt
           python tools/verify_helm_release_metadata.py --version "$VERSION"
           python -m build --no-isolation
           python -m twine check dist/*.whl dist/*.tar.gz
@@ -142,8 +145,11 @@ jobs:
           candidate_env="$RUNNER_TEMP/candidate-sdist"
           trap 'rm -rf "$candidate_env"' EXIT
           python -m venv "$candidate_env"
-          "$candidate_env/bin/python" -m pip install --constraint docker/build-constraints.txt hatchling
-          "$candidate_env/bin/python" -m pip install --no-build-isolation --constraint docker/release-constraints.txt "dist/sftpwarden-$VERSION.tar.gz[mysql,postgres,mongodb]" pytest
+          python tools/release_artifacts.py verify dist --commit "$GITHUB_SHA"
+          "$candidate_env/bin/python" -m pip install --require-hashes --only-binary=:all: -r requirements/runtime.txt -r requirements/backend.txt -r requirements/test.txt
+          "$candidate_env/bin/python" -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir "$candidate_env" "dist/sftpwarden-$VERSION.tar.gz"
+          "$candidate_env/bin/python" -m pip install --no-index --no-deps "$candidate_env"/*.whl
+          "$candidate_env/bin/python" -m pip check
           "$candidate_env/bin/python" -I -m pytest tests/release_validation/test_local_user_workflows.py --run-release-validation --junitxml=sdist-results.xml -vv --tb=short
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
@@ -182,7 +188,9 @@ jobs:
       - name: Verify and test the installed candidate CLI once
         run: |
           python tools/release_artifacts.py verify dist --commit "$GITHUB_SHA"
-          python -m pip install --constraint docker/release-constraints.txt "$(find dist -maxdepth 1 -name '*.whl')[mysql,postgres,mongodb]" pytest
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/runtime.txt -r requirements/test.txt
+          python -m pip install --no-index --no-deps dist/*.whl
+          python -m pip check
           python -I tools/run_release_gates.py contracts --junitxml=contract-results.xml -vv --tb=short
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
@@ -255,7 +263,9 @@ jobs:
           python tools/release_artifacts.py verify dist --commit "$GITHUB_SHA"
           python tools/release_artifacts.py verify candidate-images --commit "$GITHUB_SHA"
           docker load --input "candidate-images/runtime-$ARCH.tar.gz"
-          python -m pip install --constraint docker/release-constraints.txt "$(find dist -maxdepth 1 -name '*.whl')[mysql,postgres,mongodb]" pytest
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/runtime.txt -r requirements/test.txt
+          python -m pip install --no-index --no-deps dist/*.whl
+          python -m pip check
           python -I - <<'PY'
           import pathlib, sftpwarden, tarfile
           root = pathlib.Path(sftpwarden.__file__).resolve().parent.parent
@@ -496,7 +506,9 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           python tools/release_artifacts.py verify dist --commit "$CANDIDATE_COMMIT"
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/watcher.txt
           python tools/pypi_candidate.py dist --version "$VERSION" --smoke-install --wait-seconds 300
+          python -m pip check
           python -I -m sftpwarden --version
           repository="ghcr.io/${GITHUB_REPOSITORY,,}"
           docker pull "$repository:$VERSION-$ARCH"

@@ -137,9 +137,11 @@ def test_security_scans_contributors_without_write_credentials() -> None:
 
 def test_docs_and_promotion_routes_do_not_repeat_the_full_candidate_graph() -> None:
     jobs = workflow_data("release.yml")["jobs"]
-    for name in ("ordinary", "packages"):
-        assert jobs[name]["if"] == "needs.version.outputs.mode == 'full'"
-        assert "version" in jobs[name]["needs"]
+    assert jobs["ordinary"]["if"] == (
+        "needs.version.outputs.mode == 'full' || needs.version.outputs.mode == 'tooling'"
+    )
+    assert jobs["packages"]["if"] == "needs.version.outputs.mode == 'full'"
+    assert all("version" in jobs[name]["needs"] for name in ("ordinary", "packages"))
     assert jobs["documentation"]["if"] == "needs.version.outputs.mode == 'docs'"
     checks = jobs["release-checks"]
     assert checks["if"] == "needs.version.outputs.mode == 'release-ci'"
@@ -249,7 +251,9 @@ def test_publication_depends_on_complete_candidate_graph_and_never_rebuilds() ->
         step for step in jobs["packages"]["steps"] if "candidate sdist" in step.get("name", "")
     )
     assert sdist["env"]["SFTPWARDEN_TEST_INSTALLED_ARTIFACT"] == "1"
-    assert "dist/sftpwarden-$VERSION.tar.gz[mysql,postgres,mongodb]" in sdist["run"]
+    assert "dist/sftpwarden-$VERSION.tar.gz" in sdist["run"]
+    assert "pip wheel --no-index --no-deps --no-build-isolation" in sdist["run"]
+    assert 'pip install --no-index --no-deps "$candidate_env"/*.whl' in sdist["run"]
     assert "-I -m pytest tests/release_validation/test_local_user_workflows.py" in sdist["run"]
     assert set(jobs["gate"]["needs"]) == {
         "version",
@@ -287,6 +291,7 @@ def test_publication_depends_on_complete_candidate_graph_and_never_rebuilds() ->
     assert 'pypi_candidate.py dist --version "$VERSION" --smoke-install --wait-seconds 300' in smoke
     assert 'pip install --no-cache-dir "sftpwarden==$VERSION"' not in smoke
     assert "python -I -m sftpwarden --version" in smoke
+    assert "--require-hashes --only-binary=:all: -r requirements/watcher.txt" in smoke
     assert "published-smoke" in jobs["complete-release"]["needs"]
     assert "--latest" not in str(jobs["publish-indexes"])
     assert "--latest" in str(jobs["complete-release"])

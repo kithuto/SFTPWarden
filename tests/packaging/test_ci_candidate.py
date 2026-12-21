@@ -211,6 +211,7 @@ def test_pending_validation_times_out_without_pretending_success(routing, candid
         ("reuse", {"reuse", "security", "version"}),
         ("docs", {"documentation", "version"}),
         ("release-ci", {"release-checks", "version"}),
+        ("tooling", {"ordinary", "version"}),
     ],
 )
 def test_aggregate_requires_every_job_for_the_selected_route(routing, mode, required):
@@ -248,6 +249,13 @@ def test_downloaded_receipt_matches_the_selected_run(routing, tmp_path):
         ("push", "refs/heads/dev", None, None, None, ["sftpwarden/cli.py"], "full"),
         ("push", "refs/heads/main", None, None, None, ["sftpwarden/cli.py"], "reuse"),
         ("push", "refs/heads/dev", None, None, None, ["README.md"], "docs"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/docs.txt"], "docs"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/ci.txt"], "tooling"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/quality.txt"], "tooling"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/security.txt"], "tooling"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/checks.txt"], "release-ci"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/runtime.txt"], "full"),
+        ("push", "refs/heads/dev", None, None, None, ["requirements/watcher.txt"], "full"),
         ("push", "refs/heads/dev", None, None, None, ["tools/ci_candidate.py"], "release-ci"),
         ("push", "refs/heads/main", None, None, None, ["tools/pypi_candidate.py"], "release-ci"),
         (

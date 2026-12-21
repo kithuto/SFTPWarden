@@ -51,7 +51,9 @@ jobs:
           docker build --target watcher-wheel --no-cache-filter base --label "org.opencontainers.image.version=$VERSION" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$SFTPWARDEN_RELEASE_WATCHER_IMAGE" -f docker/watcher/Dockerfile .
       - name: Install the candidate, not an editable checkout
         run: |
-          python -m pip install --constraint docker/release-constraints.txt "$(find dist -maxdepth 1 -name '*.whl')[mysql,postgres,mongodb]" pytest pip-audit
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/runtime.txt -r requirements/test.txt -r requirements/security.txt
+          python -m pip install --no-index --no-deps dist/*.whl
+          python -m pip check
           python -I -c "import pathlib,sftpwarden; assert not pathlib.Path(sftpwarden.__file__).is_relative_to(pathlib.Path.cwd())"
           python -m pip_audit
       - name: Check bounded load before the expensive external groups

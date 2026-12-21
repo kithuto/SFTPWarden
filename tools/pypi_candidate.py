@@ -70,7 +70,11 @@ def smoke_install(candidate: Path, version: str) -> None:
         wheel = Path(directory) / candidate.name
         if not wheel.is_file() or digest(wheel) != digest(candidate):
             raise ValueError("Downloaded PyPI wheel differs from the verified candidate.")
-        subprocess.run([*pip, "install", *options, str(wheel)], timeout=180, check=True)
+        subprocess.run(
+            [*pip, "install", "--no-cache-dir", "--no-index", "--no-deps", str(wheel)],
+            timeout=180,
+            check=True,
+        )
 
 
 def check(root: Path, version: str, *, output: Path | None = None) -> int:

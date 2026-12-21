@@ -41,11 +41,15 @@ jobs:
 
       - name: Install tox
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install tox
+          python -m pip download --require-hashes --only-binary=:all: -d "${{ runner.temp }}/wheels" -r requirements/ci.txt -r requirements/watcher.txt -r requirements/backend.txt
+          python -m pip install --require-hashes --only-binary=:all: --no-index --find-links "${{ runner.temp }}/wheels" -r requirements/ci.txt
 
       - name: Run tests
         id: tests
+        env:
+          PIP_NO_INDEX: "1"
+          PIP_FIND_LINKS: "${{ runner.temp }}/wheels"
+          VIRTUALENV_NO_PERIODIC_UPDATE: "1"
         run: tox -e ${{ matrix.tox-env }} -- --junitxml=test-results.xml
 
       - name: Upload test report
@@ -72,14 +76,19 @@ jobs:
 
       - name: Install tox and package
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install tox
-          python -m pip install -e ".[mysql,postgres,mongodb]"
+          python -m pip download --require-hashes --only-binary=:all: -d "${{ runner.temp }}/wheels" -r requirements/ci.txt -r requirements/runtime.txt -r requirements/backend.txt -r requirements/quality.txt -r requirements/docs.txt -r requirements/security.txt
+          python -m pip install --require-hashes --only-binary=:all: --no-index --find-links "${{ runner.temp }}/wheels" -r requirements/ci.txt -r requirements/runtime.txt -r requirements/backend.txt
+          python -m pip install --no-index --no-deps --no-build-isolation -e .
+          python -m pip check
 
       - name: Set up Helm
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
 
       - name: Run lint, type, docs and audit checks
+        env:
+          PIP_NO_INDEX: "1"
+          PIP_FIND_LINKS: "${{ runner.temp }}/wheels"
+          VIRTUALENV_NO_PERIODIC_UPDATE: "1"
         run: tox -e lint,mypy,docs,audit
 
       - name: Validate examples

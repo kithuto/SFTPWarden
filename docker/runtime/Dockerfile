@@ -12,7 +12,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apk upgrade --no-cache \
     && apk add --no-cache openssh-server shadow tini 'zlib>=1.4-r0' \
     && mkdir -p /etc/sftpwarden/host_keys /etc/sftpwarden/authorized_keys /var/lib/sftpwarden /data /run/sshd
-COPY docker/release-constraints.txt /release-constraints.txt
 
 COPY docker/runtime/sshd_config.template /etc/ssh/sshd_config
 COPY docker/runtime/newusers.pam /etc/pam.d/newusers
@@ -23,25 +22,44 @@ EXPOSE 22
 ENTRYPOINT ["tini", "--", "sftpwarden-entrypoint"]
 CMD ["/usr/sbin/sshd", "-D", "-e"]
 
-FROM base AS runtime-source
+FROM base AS dependencies
+# PyMongo ships no musllinux wheels. Isolate its locked build backend from the image.
+COPY requirements/mongo-build.txt /mongo-build.txt
+RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r /mongo-build.txt
+COPY requirements/runtime.txt /dependencies.txt
+RUN NO_EXT=1 pip install --no-cache-dir --no-compile --ignore-installed --prefix=/deps \
+    --require-hashes --only-binary=:all: --no-binary=pymongo --no-build-isolation -r /dependencies.txt
+
+FROM base AS source-build
 WORKDIR /opt/sftpwarden
+COPY requirements/backend.txt /backend.txt
+RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r /backend.txt
 COPY pyproject.toml README.md LICENSE ./
 COPY sftpwarden ./sftpwarden
-RUN PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_ROOT_USER_ACTION=ignore \
-    pip install --no-cache-dir --no-compile -c /release-constraints.txt ".[mysql,postgres,mongodb]" \
-    && rm -rf /root/.cache /opt/sftpwarden /release-constraints.txt \
-        /usr/local/bin/pip* \
+RUN pip wheel --no-index --no-deps --no-build-isolation --wheel-dir /candidate .
+
+FROM base AS installed-dependencies
+COPY --from=dependencies /deps/ /usr/local/
+
+FROM installed-dependencies AS runtime-source
+RUN --mount=type=bind,from=source-build,source=/candidate,target=/candidate \
+    set -eu; set -- /candidate/*.whl; test "$#" -eq 1; \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_ROOT_USER_ACTION=ignore \
+    pip install --no-index --no-deps --no-cache-dir --no-compile /candidate/*.whl \
+    && pip check \
+    && rm -rf /root/.cache /usr/local/bin/pip* \
         /usr/local/lib/python3.14/ensurepip \
         /usr/local/lib/python3.14/site-packages/pip* \
     && find /usr/local -depth -type d -name __pycache__ -exec rm -rf '{}' + \
     && find /usr/local -type f -name '*.pyc' -delete
 
-FROM base AS runtime-wheel
-COPY dist/*.whl /candidate/
-RUN set -eu; set -- /candidate/*.whl; test "$#" -eq 1; \
+FROM installed-dependencies AS runtime-wheel
+RUN --mount=type=bind,source=dist,target=/candidate \
+    set -eu; set -- /candidate/*.whl; test "$#" -eq 1; \
     PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_ROOT_USER_ACTION=ignore \
-    pip install --no-cache-dir --no-compile -c /release-constraints.txt "$1[mysql,postgres,mongodb]" \
-    && rm -rf /candidate /release-constraints.txt /root/.cache /usr/local/bin/pip* \
+    pip install --no-index --no-deps --no-cache-dir --no-compile /candidate/*.whl \
+    && pip check \
+    && rm -rf /root/.cache /usr/local/bin/pip* \
         /usr/local/lib/python3.14/ensurepip \
         /usr/local/lib/python3.14/site-packages/pip* \
     && find /usr/local -depth -type d -name __pycache__ -exec rm -rf '{}' + \

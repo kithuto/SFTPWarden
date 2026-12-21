@@ -20,6 +20,7 @@ DOC_FILES = frozenset(
         "SECURITY.md",
         "CODE_OF_CONDUCT.md",
         "AGENTS.md",
+        "requirements/docs.txt",
     }
 )
 # Only files covered by release-checks may use this route alongside the contributor guide.
@@ -30,6 +31,8 @@ RELEASE_CI_FILES = frozenset(
         "tools/ci_candidate.py",
         "tools/pypi_candidate.py",
         "tests/packaging/test_ci_candidate.py",
+        "tests/packaging/test_locked_dependencies.py",
+        "requirements/checks.txt",
         "tests/packaging/test_promotion_guards.py",
         "tests/packaging/test_workflows.py",
     }
@@ -203,6 +206,13 @@ def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repos
         if RELEASE_CI_FILES.issuperset(paths):
             result["mode"] = "release-ci"
             return result
+        if set(paths) <= {
+            "requirements/ci.txt",
+            "requirements/quality.txt",
+            "requirements/security.txt",
+        }:
+            result["mode"] = "tooling"
+            return result
     promotion_pr = (
         event_name == "pull_request"
         and pr.get("base", {}).get("ref") == "main"
@@ -227,6 +237,7 @@ def require_results(mode: str, results: dict) -> None:
         "reuse": {"reuse", "security", "version"},
         "docs": {"documentation", "version"},
         "release-ci": {"release-checks", "version"},
+        "tooling": {"ordinary", "version"},
     }.get(mode)
     if required is None:
         raise ValueError("Unknown CI route.")
