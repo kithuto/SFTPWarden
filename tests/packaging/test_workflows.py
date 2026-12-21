@@ -141,6 +141,14 @@ def test_docs_and_promotion_routes_do_not_repeat_the_full_candidate_graph() -> N
         assert jobs[name]["if"] == "needs.version.outputs.mode == 'full'"
         assert "version" in jobs[name]["needs"]
     assert jobs["documentation"]["if"] == "needs.version.outputs.mode == 'docs'"
+    checks = jobs["release-checks"]
+    assert checks["if"] == "needs.version.outputs.mode == 'release-ci'"
+    assert checks["needs"] == ["version"]
+    commands = "\n".join(step.get("run", "") for step in checks["steps"])
+    assert "python -m pytest" in commands
+    for suite in ("test_ci_candidate.py", "test_promotion_guards.py", "test_workflows.py"):
+        assert suite in commands
+    assert all(command not in commands for command in ("docker", "kind", "tox"))
     docs_commands = str(jobs["documentation"]["steps"])
     assert "sphinx" in docs_commands
     assert all(command not in docs_commands for command in ("pytest", "docker", "kind", "tox"))
@@ -252,6 +260,7 @@ def test_publication_depends_on_complete_candidate_graph_and_never_rebuilds() ->
         "external",
         "cluster",
         "documentation",
+        "release-checks",
         "reuse",
         "security",
     }

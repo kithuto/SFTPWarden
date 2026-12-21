@@ -22,6 +22,18 @@ DOC_FILES = frozenset(
         "AGENTS.md",
     }
 )
+# Only files covered by release-checks may use this route alongside the contributor guide.
+RELEASE_CI_FILES = frozenset(
+    {
+        ".github/workflows/release.yml",
+        "CONTRIBUTING.md",
+        "tools/ci_candidate.py",
+        "tools/pypi_candidate.py",
+        "tests/packaging/test_ci_candidate.py",
+        "tests/packaging/test_promotion_guards.py",
+        "tests/packaging/test_workflows.py",
+    }
+)
 ARTIFACTS = frozenset(
     {
         "candidate-packages",
@@ -161,7 +173,7 @@ def select_candidate(
 
 
 def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repository: str) -> dict:
-    """Choose docs, full validation, or promotion of byte-identical artifacts."""
+    """Choose focused checks, full validation, or promotion of byte-identical artifacts."""
     pr = event.get("pull_request", {})
     base = pr.get("base", {}).get("sha", "") if pr else event.get("before", "")
     paths = changes(base, commit)
@@ -184,9 +196,13 @@ def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repos
         "candidate_commit": commit,
         "source_run_id": str(run_id),
     }
-    if event_name != "workflow_dispatch" and paths is not None and docs_only(paths):
-        result["mode"] = "docs"
-        return result
+    if event_name in {"push", "pull_request"} and paths is not None and not changed:
+        if docs_only(paths):
+            result["mode"] = "docs"
+            return result
+        if RELEASE_CI_FILES.issuperset(paths):
+            result["mode"] = "release-ci"
+            return result
     promotion_pr = (
         event_name == "pull_request"
         and pr.get("base", {}).get("ref") == "main"
@@ -210,6 +226,7 @@ def require_results(mode: str, results: dict) -> None:
         "full": FULL_JOBS | {"security", "version"},
         "reuse": {"reuse", "security", "version"},
         "docs": {"documentation", "version"},
+        "release-ci": {"release-checks", "version"},
     }.get(mode)
     if required is None:
         raise ValueError("Unknown CI route.")
