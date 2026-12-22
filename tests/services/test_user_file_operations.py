@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -32,6 +33,19 @@ def test_user_service_delete_file_edges(tmp_path: Path, monkeypatch: pytest.Monk
     data_dir = root / "data" / "alice"
     data_dir.mkdir(parents=True)
     (data_dir / "file.txt").write_text("data", encoding="utf-8")
+    nested = data_dir / "nested"
+    nested.mkdir()
+
+    def unsupported(path):
+        raise NotImplementedError("Path.is_mount() is unsupported on Windows with Python 3.11")
+
+    monkeypatch.setattr(type(data_dir), "is_mount", unsupported)
+    for mount in (data_dir, nested):
+        with monkeypatch.context() as patch:
+            patch.setattr(os.path, "ismount", lambda path, point=mount: path == point)
+            with pytest.raises(RuntimeError, match="Unverified private directory"):
+                service.delete_user_files("alice")
+            assert (data_dir / "file.txt").read_text(encoding="utf-8") == "data"
     assert "Deleted data directory" in service.delete_user_files("alice")
     assert not data_dir.exists()
     with pytest.raises(RuntimeError, match="Invalid username"):

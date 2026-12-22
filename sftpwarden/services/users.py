@@ -369,7 +369,12 @@ class UserService:
         if not path.exists():
             return None
         check_source_tree(path)
-        if not path.is_dir() or path.is_mount() or any(p.is_mount() for p in path.rglob("*")):
+        # Path.is_mount() raises on Windows with Python 3.11.
+        if (
+            not path.is_dir()
+            or os.path.ismount(path)
+            or any(os.path.ismount(p) for p in path.rglob("*"))
+        ):
             raise RuntimeError("Unverified private directory.")
         info = path.lstat()
         return info.st_dev, info.st_ino
