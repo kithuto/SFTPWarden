@@ -194,6 +194,8 @@ class SharedRuntime:
         chain = directory / "tls.crt"
         key = directory / "tls.key"
         chain.unlink(missing_ok=True)
+        # A previous provision made both files root-owned on native Linux.
+        key.unlink(missing_ok=True)
         run_external(
             [
                 "openssl",

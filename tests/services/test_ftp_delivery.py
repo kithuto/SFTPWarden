@@ -32,6 +32,50 @@ def config():
     return cfg
 
 
+def test_local_sqlite_state_precedes_compose_and_failed_key_probe_blocks_deploy(
+    tmp_path, monkeypatch, config
+):
+    import os
+    import tempfile
+
+    from sftpwarden.config import ProviderType, write_config
+    from sftpwarden.contexts import local_context
+    from sftpwarden.providers import provider_from_config
+    from sftpwarden.remote.deploy import prepare_compose_deployment
+    from sftpwarden.security.sql_credentials import KEY_FILE, prepare_sqlite_state
+    from sftpwarden.users import ProviderUsers
+    from sftpwarden.utils.persistence import atomic_bytes
+
+    cfg = default_project_config("files", ProviderType.SQLITE)
+    entry = local_context("files", tmp_path, ProviderType.SQLITE)
+    write_config(tmp_path / "sftpwarden.yaml", cfg)
+    provider_from_config(tmp_path, cfg).write(ProviderUsers(schema_version=3, users=[]))
+    state = tmp_path / "state"
+    prepare_compose_deployment(entry)
+    assert state.is_dir() and not (state / KEY_FILE).exists()
+    if os.name != "nt":
+        assert state.stat().st_mode & 0o077 == 0
+    original = state.stat()
+    cfg.ftp = config.ftp
+    cfg.ftp.enable_for_all_users = True
+    plan = dict(context=entry.name, policy=ftp_delivery.activation_policy(cfg), missing=["alice"])
+    monkeypatch.setattr(ftp_delivery, "context_config", lambda _: cfg)
+
+    def denied(*args, **kwargs):
+        assert kwargs["dir"] == state
+        raise PermissionError
+
+    monkeypatch.setattr(tempfile, "TemporaryFile", denied)
+    with pytest.raises(ProviderError, match="SQLite"):
+        ftp_delivery.deliver(entry, plan, lambda: pytest.fail("unwritable key location"))
+    assert state.stat().st_mode == original.st_mode and state.stat().st_uid == original.st_uid
+    assert not (state / KEY_FILE).exists()
+    key = os.urandom(32)
+    atomic_bytes(state / KEY_FILE, key)
+    prepare_sqlite_state(tmp_path, provision=True)
+    assert (state / KEY_FILE).read_bytes() == key
+
+
 @pytest.mark.parametrize(
     "changes",
     [

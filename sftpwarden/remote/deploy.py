@@ -5,7 +5,13 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 
-from sftpwarden.config import FILE_PROVIDER_TYPES, RemoteStorage, load_config, provider_local_path
+from sftpwarden.config import (
+    FILE_PROVIDER_TYPES,
+    ProviderType,
+    RemoteStorage,
+    load_config,
+    provider_local_path,
+)
 from sftpwarden.contexts import ContextEntry, ContextType, RemoteEndpoint
 from sftpwarden.remote.checks import verify_remote_runtime_requirements
 from sftpwarden.remote.preparation import PREPARATION_FILE, validate_relative_config
@@ -390,7 +396,6 @@ def required_sync_files(
 
 def prepare_sqlite_key(context: ContextEntry) -> None:
     """Send only a previously validated credential key over the selected SSH channel."""
-    from sftpwarden.config import ProviderType
     from sftpwarden.providers import provider_from_config
     from sftpwarden.services.folder_target import private_run
 
@@ -422,6 +427,10 @@ def prepare_compose_deployment(context: ContextEntry) -> None:
         _remote_compose_filename(context) if context.type == ContextType.REMOTE else None
     )
     config = migrate_provider_layout(Path(context.root), Path(context.config))
+    if context.type == ContextType.LOCAL and config.provider.type == ProviderType.SQLITE:
+        from sftpwarden.security.sql_credentials import prepare_sqlite_state
+
+        prepare_sqlite_state(Path(context.root))
     if remote_filename is not None:
         config = config.model_copy(deep=True)
         config.docker.compose_file = remote_filename

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import os
 import stat
+import tempfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -134,6 +135,28 @@ class SQLCredentials:
             return _open(self._load(create=False), raw, b"user/" + username.encode()).decode()
         except (ValueError, InvalidTag):
             raise ProviderError("Invalid encrypted FTP verifier.") from None
+
+
+def prepare_sqlite_state(root: Path, *, provision: bool = False) -> None:
+    """Create the local bind source as the administrator before Docker can own it."""
+    from sftpwarden.utils.archives import check_managed_path
+
+    try:
+        directory = check_managed_path(root, "state")
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if provision:
+            path = check_managed_path(root, f"state/{KEY_FILE}")
+            if path.exists():
+                sqlite_key(directory)
+            else:
+                # Exercise the actual filesystem without generating or publishing a key.
+                with tempfile.TemporaryFile(dir=directory):
+                    pass
+    except OSError:
+        raise ProviderError(
+            "Cannot prepare local SQLite state. Check administrator access to the state "
+            "directory and its private key before deploying."
+        ) from None
 
 
 def sqlite_key(directory: Path) -> bytes:

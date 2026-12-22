@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from sftpwarden.config import load_config
+from sftpwarden.config import DeployTarget, ProviderType, load_config
 from sftpwarden.contexts import ContextEntry
 from sftpwarden.providers import provider_from_config
 from sftpwarden.providers.schema import require_configured_schema
@@ -134,6 +134,16 @@ def deliver(entry: ContextEntry, plan: dict[str, Any] | None, deploy: Callable[[
         or plan.get("policy") != activation_policy(config)
     ):
         raise ProviderError("FTP configuration changed after preflight.")
+    if (
+        config.provider.type == ProviderType.SQLITE
+        and config.deploy.target == DeployTarget.COMPOSE
+        and not entry.remote
+        and config.ftp.enable_for_all_users
+        and plan.get("missing")
+    ):
+        from sftpwarden.security.sql_credentials import prepare_sqlite_state
+
+        prepare_sqlite_state(Path(entry.root), provision=True)
     result = deploy()
     target = selected_target(entry)
     if activation_policy(target.config) != plan["policy"]:

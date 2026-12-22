@@ -556,6 +556,12 @@ with no account hash. Preserve the scope when locking or removing the
 verifier. Provider exports and archives are sensitive. Protect their files
 and use [the recovery guide](recovery.md) before changing database credentials.
 
+For local SQLite deployments, the CLI creates the `state` directory before
+Compose starts. When global FTP activation needs a new password, the CLI
+checks access to `state/ftp-sql.key` or verifies that it can create the key
+before replacing the service. Existing ownership and permissions stay intact.
+If access fails, deploy as the authorized administrator. Keep the original key
+with its database when restoring the project.
 
 For a remote local-sync SQLite project, deploy explicitly after creating the
 first FTP-only verifier. The CLI provisions the matching key over SSH only

@@ -357,20 +357,28 @@ def build_ssh_delivery_project(
 def test_legacy_yaml_upgrade_over_ssh(ssh_delivery_project):
     """Wait for a capable deployment before adding identity fields to legacy YAML."""
     from sftpwarden.config import RemoteStorage
+    from sftpwarden.providers.documents import parse_provider_document
     from sftpwarden.services.identity_upgrade import attempt
     from sftpwarden.services.manager_storage import manager_for
     from sftpwarden.users.service import users_fingerprint
 
-    entry, config, server, remote, _ = ssh_delivery_project
+    entry, config, server, _, _ = ssh_delivery_project
     entry.storage = RemoteStorage.REMOTE_ONLY
     entry.root = entry.config = ""
-    provider = provider_from_config(remote, config)
-    before = provider.read()
+
+    def deployed_users():
+        # An atomic remote write replaces the host fixture with a private SSH-owned file.
+        content = read_remote_file(entry, "provider/users.yaml")
+        return parse_provider_document(content.decode("utf-8"), "yaml")
+
+    before = deployed_users()
+    assert before.schema_version == config.provider.user_schema == 2
+    assert before.users and all(not user.account_id for user in before.users)
     manager_for(entry).disable()
     assert attempt(entry) == "deploy_required"
-    assert provider.read() == before
+    assert deployed_users() == before
     assert attempt(entry, deployed=True) == "prepared"
-    after = provider.read()
+    after = deployed_users()
     assert after.schema_version == 2 and all(u.account_id for u in after.users)
     assert users_fingerprint(after) == users_fingerprint(before)
     assert attempt(entry) == "current"
