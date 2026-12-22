@@ -21,9 +21,42 @@ Docker host or cluster must be able to obtain that image before maintenance.
 The shared-folder development runtime reserves a folder GID, its relative
 root, writable path and historical owner IDs in version 3 of `state.json`.
 Keep state and data together. A lost mapping cannot be reconstructed from
-directory names. The current recovery workflow cannot yet restore a shared
-tree with setgid inheritance. Use disposable projects for these tests and
-keep existing private installations on their supported release.
+directory names. The recovery helper checks each shared owner and mode against
+this mapping and restores directory inheritance from validated state. Keep
+the full state directory, including delivery history, during recovery.
+
+## Interrupted folder maintenance
+
+Pause external editors, watchers and database writers. Inspect
+`sftpwarden folder status --json` on the original deployment. The runtime
+keeps one private operation journal outside the chroots. The project lock
+precedes SSH or cluster exclusion, the runtime lock and finally the admission
+barrier. A restart restores a pending hold before serving affected users.
+The nested capture cannot reopen login. Readiness remains blocked until
+reconciliation completes.
+
+- Resume with `sftpwarden folder resume acme --operation-id TOKEN --backup PATH`.
+  Use the original context and archive path. Omit the backup for other
+  operations. For account removal or private reassignment omit the folder ID.
+- Before a move or publication, `--cancel` releases only a verified original
+  generation. If capture was interrupted before the archive reached the
+  administrator, cancel and repeat the review with an unused path.
+- Once movement or deletion starts, resume the recorded work. A conflicting
+  provider, replaced inode or changed archive requires investigation. Preserve
+  the journal, remaining data and verified backup. Recover a complete generation
+  into a separate destination if reconciliation is impossible. Never overwrite
+  new uploads or delete a journal to force access.
+- The latest receipt makes a lost completion reply safe to retry. Check
+  authenticated access, ownership, path and file digest before resuming writers.
+  Deploy definition removal after retirement. For Kubernetes, deploy the
+  updated local YAML or CSV to align future projected input with the PVC.
+
+The [conversion preview](cli-reference.md#shared-folder-maintenance) checks the
+entire recovery scope, including generated metadata, temporary storage, free
+space and available file entries. The current limits are 100,000 archive
+members, 100 GiB expanded and 64 MiB per metadata document. Free space or
+select a compatible workspace if checks fail. Store the private archive
+securely. It includes credentials, host keys and other accounts' data.
 
 ## Before maintenance
 

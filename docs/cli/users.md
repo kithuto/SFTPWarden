@@ -10,7 +10,8 @@ verifiers. The v3 `access_preview` in `user show` uses desired settings and
 public key fingerprints. It cannot confirm live transport readiness.
 Replacing an FTP-only password preserves its scope.
 
-User changes mutate provider data. After a runtime-affecting user change,
+Explicit removal and [reviewed folder operations](../cli-reference.md#shared-folder-maintenance)
+check and reconcile the deployed runtime. Other user changes mutate provider data. After a runtime-affecting user change,
 SFTPWarden refreshes the runtime automatically unless `--no-refresh` is passed.
 For Kubernetes YAML/CSV providers, SFTPWarden saves the local provider file and
 prints the deploy/apply/upgrade command to run because the file is copied into
@@ -108,6 +109,7 @@ See [Named Keys](../named-keys.md) for key generation and verification.
 | `--public-key` | `TEXT` | none | Adds an SSH public key. The value can be literal OpenSSH public key text or a path to a public key file. May be passed multiple times. |
 | `--password` | `TEXT` | none | Plaintext password to hash before saving. Avoid shell history exposure in production. |
 | `--password-hash` | `TEXT` | none | Precomputed `sha512crypt` hash to store. Treat it as sensitive; command arguments can be visible to other processes. |
+| `--shared-folder` | ID | none | Create an account with the deployed v3 folder's inherited path. Existing private trees require conversion. |
 | `--upload-dir` | relative path | `upload` | Upload directory inside the user's chroot. Must be a safe relative path. |
 | `--comment` | `TEXT` | none | Operator note stored as metadata. It does not affect runtime access by itself. |
 | `--uid` | `INTEGER` | auto-assigned | Explicit Linux UID for the runtime user. |
@@ -122,6 +124,12 @@ can prompt for a password. Public key values are normalized and validated before
 storage.
 
 ## `sftpwarden user update`
+
+Use `sftpwarden user update alice --private-folder --dry-run --json` to
+review a detached account's new private assignment. Optionally select
+`--upload-dir`. Apply separately with `--revision REVISION` or interactive
+confirmation. An existing private tree blocks reassignment. The user stays
+disabled until explicitly enabled.
 
 Updates an existing provider user. The examples below are independent changes.
 `--public-key` replaces the user's key list; use the named-key commands to change
@@ -228,11 +236,16 @@ sftpwarden user remove alice --delete-files --yes
 | --- | --- | --- | --- |
 | `--context`, `-c` | `TEXT` | active context | Selects a registered context. |
 | `--yes`, `-y` | flag | false | Accepts the removal confirmation prompt. |
-| `--no-refresh` | flag | false | Removes the provider user but skips automatic runtime refresh. |
+| `--no-refresh` | flag | false | Skips the optional refresh. Deployed accounts still require verified revocation. |
 | `--delete-files`, `--force-delete-files` | flag | false | Permanently deletes the user's runtime data directory after removing the provider user. |
 
 ### Safety
 
-`--delete-files` is irreversible. For remote contexts, it deletes the matching
-remote data directory through SSH. Use `--force-delete-files` only when the
-destructive intent should be obvious in scripts.
+Both deletion flags are irreversible and restricted to verified private roots.
+Shared, detached and ambiguous targets are rejected before the provider changes,
+including with `--yes` and `--no-refresh`. For deployed projects, explicit
+removal closes admission and terminates the user's sessions even when
+`sync.disable_missing_users` is false. If the deployment cannot be verified,
+recover connectivity before retrying. Undeployed private projects can remove
+their local files. To erase retained shared data, use the separate
+[folder retirement procedure](../cli-reference.md#shared-folder-maintenance).

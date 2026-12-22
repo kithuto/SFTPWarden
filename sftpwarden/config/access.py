@@ -19,6 +19,13 @@ class SharedFolder(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     upload_dir: str = Field(max_length=255)
+    generation: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{32}$", exclude_if=lambda v: v is None
+    )
+
+    def reference(self, name: str) -> str:
+        """Bind reused names to one specific generation within a v3 field."""
+        return "@" + self.generation if self.generation else name
 
     @field_validator("upload_dir")
     @classmethod

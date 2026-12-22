@@ -52,7 +52,7 @@ in this release. Follow the alternative stated in its row.
 | `provider.query` | SQL reads | Read through selected provider; a custom query can make it read-only. Inspect capabilities before mutations. |
 | `provider.table` | SQL table selection | Deploy runtime config; does not move old rows automatically. |
 | `provider.collection` | MongoDB collection selection | Deploy runtime config; missing/replaced collection is an error, not empty policy. |
-| `shared_folders` | Deploy | Define new shared roots before assigning members. Refresh applies v3 membership changes against deployed definitions. Existing private roots require conversion. |
+| `shared_folders` | Deploy | Define new shared roots before assigning members. Refresh applies v3 membership changes against deployed definitions. Convert existing private roots with [reviewed maintenance](cli-reference.md#shared-folder-maintenance). Retire before removing a retained definition. Reuse after destruction requires a fresh managed generation. |
 | `ftp` | Desired deployment settings | This development build validates FTP settings and refuses enabled listeners. |
 | `provider.user_schema` | Schema reconciliation | Explicit migration or deploy; verify schema and retained users/keys. Reads never migrate. |
 

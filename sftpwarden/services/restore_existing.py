@@ -82,12 +82,8 @@ def inspect_existing_target(
         ) from None
 
 
-def _inspect_existing_target(
-    entry: ContextEntry, source: Path, manifest: ValidatedBackup, entries: list[str]
-) -> Path:
-    root = Path(entry.root).absolute()
-    if entry.type != ContextType.LOCAL:
-        raise RuntimeError("Local restore cannot replace the storage of a remote context.")
+def require_completed_restore(root: Path) -> None:
+    """Reject pending or corrupt local restore journals, accepting completed receipts."""
     check_managed_path(root, JOURNAL)
     journal = root / JOURNAL
     if journal.exists():
@@ -108,6 +104,15 @@ def _inspect_existing_target(
                     "into a separate empty directory with --root. Keep this target stopped."
                 ),
             )
+
+
+def _inspect_existing_target(
+    entry: ContextEntry, source: Path, manifest: ValidatedBackup, entries: list[str]
+) -> Path:
+    root = Path(entry.root).absolute()
+    if entry.type != ContextType.LOCAL:
+        raise RuntimeError("Local restore cannot replace the storage of a remote context.")
+    require_completed_restore(root)
     config_path = Path(entry.config).absolute()
     if config_path != root / manifest.config_path:
         raise RuntimeError("Restore configuration destination differs from this context.")

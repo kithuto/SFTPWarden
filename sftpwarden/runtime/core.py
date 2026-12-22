@@ -128,6 +128,10 @@ class RuntimeState:
         path
             Destination state file path.
         """
+        atomic_json(path, self.to_dict())
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize the exact identity record used by a maintenance checkpoint."""
         versioned = bool(self.folders or any(u.detached for u in self.users.values()))
         records = {name: asdict(user) for name, user in self.users.items()}
         if not versioned:
@@ -141,7 +145,7 @@ class RuntimeState:
         }
         if versioned:
             payload["folders"] = {name: f.model_dump() for name, f in self.folders.items()}
-        atomic_json(path, payload)
+        return payload
 
 
 @dataclass(frozen=True)
@@ -885,7 +889,10 @@ def validate_retained_data(config: SFTPWardenConfig, state: RuntimeState) -> Non
                 and child.is_dir()
             ):
                 if any(
-                    entry.name not in state.folders or entry.is_symlink() or not entry.is_dir()
+                    entry.name not in state.folders
+                    or state.folders[entry.name].status == "destroyed"
+                    or entry.is_symlink()
+                    or not entry.is_dir()
                     for entry in child.iterdir()
                 ):
                     raise RuntimeError("Unknown retained shared root.")
@@ -1224,6 +1231,17 @@ def apply_once(config_path: str | Path = CONTAINER_CONFIG_PATH, *, force: bool =
     config = load_config(config_path)
     directory = Path(config.server.state_dir)
     with runtime_lock(directory):
+        if (directory / "folder-operation.json").exists():
+            from sftpwarden.runtime.folder_operation import fence, record
+
+            operation = record(directory)
+            if force:
+                # Restart may have restored a previously open login group.
+                operation["restarted"] = True
+                atomic_json(directory / "folder-operation.json", operation)
+                fence(config, operation)
+                return "Maintenance hold restored. Resume the folder operation."
+            raise RuntimeError("Folder maintenance is pending. Resume it before refresh.")
         generation = read_json(directory / "lifecycle.json").get("generation")
         status = read_json(directory / "sync-status.json")
         if status.get("generation") != generation:

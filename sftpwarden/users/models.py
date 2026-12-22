@@ -123,7 +123,9 @@ class SFTPUser(BaseModel):
         default=None, exclude_if=lambda v: v is None
     )
     shared_folder: str | None = Field(
-        default=None, pattern=r"^[a-z][a-z0-9_-]{0,62}$", exclude_if=lambda v: v is None
+        default=None,
+        pattern=r"^([a-z][a-z0-9_-]{0,62}|@[0-9a-f]{32})$",
+        exclude_if=lambda v: v is None,
     )
     ftp_enabled: StrictBool = Field(default=False, exclude_if=lambda v: not v)
     detached: StrictBool = Field(default=False, exclude_if=lambda v: not v)

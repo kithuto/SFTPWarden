@@ -18,6 +18,7 @@ from sftpwarden.runtime.lifecycle import read_json
 from sftpwarden.runtime.shared_storage import prepare_shared
 from sftpwarden.system.commands import run_checked
 from sftpwarden.users import ProviderUsers, SFTPUser
+from sftpwarden.users.policy import folder_id
 from sftpwarden.utils.errors import RuntimeError
 
 
@@ -71,7 +72,11 @@ def stage_account(
     """Verify the new home and supplementary groups before publishing credentials."""
     user = resolved.spec
     name = user.username
-    group = folders[user.shared_folder].group if user.shared_folder and not user.disabled else ""
+    group = (
+        folders[folder_id(config, user.shared_folder)].group
+        if user.shared_folder and not user.disabled
+        else ""
+    )
     home = managed_home(config, user)
     if not new:
         core.run_command(
@@ -150,7 +155,7 @@ def apply_membership(
             item.gid,
             item.spec.detached,
             None,
-            item.spec.shared_folder,
+            folder_id(config, item.spec.shared_folder) if item.spec.shared_folder else None,
             item.spec.detached,
         )
     path = core.state_path(config)
@@ -165,7 +170,7 @@ def apply_membership(
                 if n in previous.users
                 and (
                     u.spec.disabled
-                    or u.spec.shared_folder != previous.users[n].shared_folder
+                    or pending.users[n].shared_folder != previous.users[n].shared_folder
                     or (previous.pending and previous.users[n].applied_fingerprint is None)
                 )
             }

@@ -63,6 +63,7 @@ class SharedRuntime:
             "shared_folders": {
                 "acme": {"upload_dir": "incoming/data"},
                 "other": {"upload_dir": "incoming/data"},
+                "vacant": {"upload_dir": "upload"},
             },
         }
         (self.inputs / "config.yaml").write_text(yaml.safe_dump(settings))
@@ -468,3 +469,61 @@ def test_failed_shared_cutover_and_retry(shared):
     shared.users["eve"]["disabled"] = True
     shared.refresh(success=False)
     assert shared.state()["pending"]
+
+
+@pytest.mark.parametrize("tls", [False, True], ids=["plain", "explicit-tls"])
+def test_conversion_fences_disposable_legacy_sessions(shared, tls):
+    """Cancel before publication and verify that both protocols recover access."""
+    import subprocess
+
+    ftp = start_probe(shared, tls)
+    session = ftp("alice")
+    private = shared.channel("carol")
+    private.put("/upload/test", b"retained")
+    held_file = private.open("/upload/test")
+    data = session.transfercmd("STOR " + FILE)
+    shared.cleanup.add(data.close)
+    data.sendall(b"upload")
+    eventually(
+        lambda: shared.exec("cat", PHYSICAL, check=False).stdout == "upload",
+        timeout_seconds=5,
+        description="active upload",
+    )
+
+    def rpc(method, **kw):
+        result = subprocess.run(
+            [
+                "docker",
+                "exec",
+                "-i",
+                shared.name,
+                "python",
+                "-m",
+                "sftpwarden.runtime.folder_operation",
+            ],
+            capture_output=True,
+            timeout=30,
+            input=json.dumps(dict(method=method, **kw)).encode(),
+            check=True,
+        )
+        return json.loads(result.stdout)
+
+    request = dict(action="convert", username="carol", folder_id="vacant")
+    plan = rpc("preview", **request)
+    assert {"ftp", "sftp"} <= {item["protocol"] for item in plan["sessions"]}
+    hold = rpc("begin", revision=plan["revision"], **request)
+    with pytest.raises(
+        (EOFError, ConnectionError, ftplib.error_temp, ftplib.error_perm, ssl.SSLError)
+    ) as disconnected:
+        session.pwd()
+    if isinstance(disconnected.value, ftplib.error_perm):
+        assert str(disconnected.value) in {"500 OOPS: child died", "500 OOPS: priv_sock_get_cmd"}
+        with pytest.raises((EOFError, ConnectionError)):
+            session.pwd()
+    with pytest.raises((EOFError, ConnectionError)):
+        private.read(held_file)
+    with pytest.raises(ftplib.error_perm):
+        ftp("alice")
+    assert rpc("cancel", operation_id=hold["operation_id"])["outcome"] == "cancelled"
+    assert ftp("alice").pwd() == "/"
+    assert shared.channel("carol").get("/upload/test") == b"retained"

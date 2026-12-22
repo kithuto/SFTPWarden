@@ -406,3 +406,71 @@ def test_failed_apply_retries_without_implicit_grant(settings, monkeypatch):
     assert all(u.detached and u.disabled for u in removed.users.values())
     assert set(removed.folders["acme"].owners) == terminated[-1]
     assert actions == ["alice", "bob"] * 2 + actions[-2:] and set(actions[-2:]) == {"alice", "bob"}
+
+
+def test_reused_id_rejects_stale_bindings_and_retains_history(settings):
+    state = retained()
+    state.users["alice"] = core.RuntimeUserState(12000, 12001, disabled=True, detached=True)
+    desired = inventory("alice")
+    original = settings.shared_folders.pop("acme")
+    with pytest.raises(RuntimeError, match="Retire"):
+        folders.resolve_history(settings, desired, state)
+    settings.shared_folders["acme"] = original
+    state.folders["acme"].status = "retired"
+    with pytest.raises(RuntimeError, match="Retired"):
+        folders.resolve_history(settings, desired, state)
+    state.folders["acme"].status = "destroyed"
+    with pytest.raises(RuntimeError, match="Destroyed"):
+        folders.resolve_history(settings, desired, state)
+    original.generation = "a" * 32
+    with pytest.raises(ProviderError, match="stale"):
+        folders.resolve_history(settings, desired, state)
+    desired.users[0].shared_folder = original.reference("acme")
+    desired.users[0].disabled = True
+    plan = core.build_runtime_plan(settings, desired, state)
+    fresh = folders.reserve_folders(settings, state, plan.resolved_users, set())["acme"]
+    assert fresh.previous == ["acme"] and fresh.gid != 49000
+    assert fresh.generation == original.generation
+
+
+def test_recovery_reconstructs_inheritance_only_for_known_owners():
+    from sftpwarden.runtime.recovery import shared_metadata
+
+    state = retained()
+    upload = "data/.shared/acme/files/in"
+    assert shared_metadata(upload, 0, 49000, 0o770, True, state) == 0o2770
+    assert shared_metadata(upload + "/doc", 12000, 49000, 0o660, False, state) == 0o660
+    for name, uid, gid, mode, is_dir in (
+        (upload + "/doc", 13000, 49000, 0o660, False),
+        (upload, 0, 49000, 0o2770, True),
+        ("data/.shared/acme/other", 0, 0, 0o755, True),
+        ("data/.shared/unmapped", 0, 0, 0o755, True),
+    ):
+        with pytest.raises(RuntimeError):
+            shared_metadata(name, uid, gid, mode, is_dir, state)
+
+
+def test_dropped_kill_capability_preserves_root_and_checks_owner(monkeypatch):
+    active = {3}
+    ids = [0]
+    monkeypatch.setattr(admission.Path, "iterdir", lambda _: iter([Path("3")]))
+    monkeypatch.setattr(admission, "service_process", lambda pid, *a: pid in active)
+    monkeypatch.setattr(admission, "linux", SimpleNamespace(pidfd_open=lambda pid: 105))
+    monkeypatch.setattr(
+        admission,
+        "os",
+        SimpleNamespace(close=lambda fd: None, geteuid=lambda: ids[-1], seteuid=ids.append),
+    )
+
+    def signal(fd, sig):
+        if not ids[-1]:
+            raise PermissionError
+        assert fd == 105 and ids[-1] == 12000
+        active.clear()
+
+    monkeypatch.setattr(admission, "signals", SimpleNamespace(pidfd_send_signal=signal))
+    monkeypatch.setattr(admission, "process_info", lambda pid: ("sshd-session", 12000, 1))
+    with pytest.raises(RuntimeError, match="owner changed"):
+        admission.terminate_sessions({13000}, {})
+    admission.terminate_sessions({12000}, {})
+    assert ids == [0, 12000, 0] and not active

@@ -120,7 +120,8 @@ def user_add(
         typer.Option("--password", help="Plaintext password to hash before saving."),
     ] = None,
     password_hash: Annotated[str | None, typer.Option("--password-hash")] = None,
-    upload_dir: Annotated[str, typer.Option("--upload-dir")] = "upload",
+    upload_dir: Annotated[str | None, typer.Option("--upload-dir")] = None,
+    shared_folder: Annotated[str | None, typer.Option("--shared-folder")] = None,
     comment: Annotated[str | None, typer.Option("--comment")] = None,
     uid: Annotated[int | None, typer.Option("--uid")] = None,
     gid: Annotated[int | None, typer.Option("--gid")] = None,
@@ -165,6 +166,7 @@ def user_add(
             public_keys=[load_public_key(value) for value in public_key or []],
             password_hash=resolved_password_hash,
             upload_dir=upload_dir,
+            shared_folder=shared_folder,
             comment=comment,
             uid=uid,
             gid=gid,
@@ -179,6 +181,10 @@ def user_add(
 @user_app.command("update")
 def user_update(
     username: str,
+    private_folder: Annotated[bool, typer.Option("--private-folder")] = False,
+    dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
+    revision: Annotated[str | None, typer.Option("--revision")] = None,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
     public_key: Annotated[list[str] | None, typer.Option("--public-key")] = None,
     password: Annotated[
         str | None,
@@ -221,6 +227,28 @@ def user_update(
         Whether to skip automatic refresh after runtime-affecting mutation.
     """
     try:
+        if private_folder:
+            from sftpwarden.cli_commands.folders import review
+            from sftpwarden.utils.errors import RuntimeError
+
+            if no_refresh or any(
+                v is not None
+                for v in (comment, uid, gid, public_key, password, password_hash, disabled)
+            ):
+                raise RuntimeError("Apply private assignment separately from other user changes.")
+            review(
+                context,
+                "private",
+                "",
+                username,
+                dry_run=dry_run,
+                json_output=json_output,
+                revision=revision,
+                upload=upload_dir or "upload",
+            )
+            return
+        if dry_run or revision or json_output:
+            raise typer.BadParameter("Review options require --private-folder.")
         service = UserService(context_name=context)
         service.provider.require_writable()
         resolved_password_hash = prompt_password_hash(
@@ -319,13 +347,23 @@ def user_remove(
             default=False,
         ):
             raise typer.Exit(1)
+        from sftpwarden.contexts import resolve_context
+        from sftpwarden.services.folders import FolderService
+
+        entry = resolve_context(context_name=context, read_only=True)
+        if not entry.config and entry.remote:
+            print_success(FolderService(entry).remove_account(username, delete_files=delete_files))
+            return
         service = UserService(context_name=context)
-        service.remove_user(username)
+        applied = service.remove_user(username, delete_files=delete_files)
+        if applied:
+            print_success(applied)
+            return
         print_success(f"Removed user [bold]{username}[/bold].")
         if not no_refresh:
             print_refresh_after_user_change(service.context)
         if delete_files:
-            console.print(service.delete_user_files(username))
+            console.print(service.removal_message)
     except SFTPWardenError as exc:
         handle_error(exc)
 

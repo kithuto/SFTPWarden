@@ -24,12 +24,15 @@ from sftpwarden.contexts import ContextEntry, ContextType, resolve_context
 from sftpwarden.providers import provider_for_config, provider_from_config
 from sftpwarden.providers.destination import destination_fingerprint
 from sftpwarden.providers.schema import require_configured_schema
+from sftpwarden.runtime.core import RuntimeState, effective_users
+from sftpwarden.runtime.folders import resolve_history
 from sftpwarden.security.sql_credentials import KEY_FILE
 from sftpwarden.services.backup_inventory import Inventory, OwnershipReader, add_payload, add_source
 from sftpwarden.services.backup_manifest import validate_backup_manifest
 from sftpwarden.services.provider_transfer import serialize_users
+from sftpwarden.services.recovery_capacity import ArchiveLimits, archive_limits
 from sftpwarden.services.restore_target import inspect_empty_target, publish_fresh_files
-from sftpwarden.users.policy import canonical_users, runtime_fingerprint
+from sftpwarden.users.policy import runtime_fingerprint
 from sftpwarden.utils._version import get_version
 from sftpwarden.utils.archives import (
     MAX_ARCHIVE_BYTES,
@@ -394,7 +397,8 @@ def write_backup_archive(
     with state_transaction(selected_config), ExitStack() as stack:
         config = load_config(selected_config)
         provider = provider_from_config(root, config)
-        provider.state_dir = (sources or {}).get("state", root / "state")
+        state_dir = (sources or {}).get("state", root / "state")
+        provider.state_dir = state_dir
         # A failed required provider read must propagate before publication.
         users = require_configured_schema(provider)
         physical_snapshot = None
@@ -425,20 +429,25 @@ def write_backup_archive(
                     raise RuntimeError("Backup must include the SQLite recovery key.")
             else:
                 users = require_configured_schema(provider)
-        if (
-            applied_fingerprint is not None
-            and runtime_fingerprint(config, canonical_users(users, config)) != applied_fingerprint
-        ):
-            raise RuntimeError(
-                "Provider policy differs from the applied runtime; reconcile before capture."
-            )
 
         def verify_policy() -> None:
             if require_configured_schema(provider) != users:
                 raise RuntimeError(
                     "Provider changed during recovery capture; no archive was published."
                 )
+            if applied_fingerprint is not None:
+                # Compare the same effective snapshot as refresh, but archive the
+                # original credentials, including disabled and expired entries.
+                history = RuntimeState.load(state_dir / "state.json")
+                current = resolve_history(config, users, history)
+                active = effective_users(config, current, datetime.now(UTC))
+                if runtime_fingerprint(config, active) != applied_fingerprint:
+                    raise RuntimeError(
+                        "Provider policy differs from the applied runtime. Refresh before capture."
+                    )
 
+        if applied_fingerprint is not None:
+            verify_policy()
         _write_prepared_archive(
             output_path=output_path,
             root=root,
@@ -542,13 +551,12 @@ def _write_prepared_archive(
         manifest["members"] = inventory
         manifest_text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
         metadata_size = len(manifest_text.encode("utf-8"))
-        if (
-            len(inventory) + 1 > MAX_ARCHIVE_MEMBERS
-            or sum(int(item["size"]) for item in inventory.values()) + metadata_size
-            > MAX_ARCHIVE_BYTES
-            or max(metadata_size, len(users_json.encode("utf-8"))) > MAX_METADATA_BYTES
-        ):
-            raise RuntimeError("Backup exceeds the supported extraction limits.")
+        archive_limits(
+            len(inventory) + 1,
+            sum(int(item["size"]) for item in inventory.values()) + metadata_size,
+            max(metadata_size, len(users_json.encode("utf-8"))),
+            writer=ArchiveLimits(MAX_ARCHIVE_MEMBERS, MAX_ARCHIVE_BYTES, MAX_METADATA_BYTES),
+        )
         add_text(archive, "manifest.json", manifest_text)
 
 

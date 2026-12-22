@@ -12,6 +12,7 @@ from sftpwarden.providers import provider_for_config
 from sftpwarden.providers.documents import parse_provider_document
 from sftpwarden.providers.schema import require_configured_schema
 from sftpwarden.runtime.filesystem import open_private_directory
+from sftpwarden.runtime.folder_delivery import retain_provider
 from sftpwarden.users.policy import canonical_users
 from sftpwarden.utils.archives import MAX_METADATA_BYTES
 from sftpwarden.utils.errors import RuntimeError
@@ -50,7 +51,13 @@ def bootstrap_provider(config: SFTPWardenConfig, source_directory: Path) -> None
         destination = Path(f"/proc/self/fd/{descriptor}") / path.name
         reject_symlink(destination)
         if content is not None:
-            atomic_bytes(destination, content)
+            if not retain_provider(
+                Path("/previous-state"),
+                destination,
+                users,
+                "csv" if config.provider.type == ProviderType.CSV else "yaml",
+            ):
+                atomic_bytes(destination, content)
         else:
             info = destination.lstat()
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:

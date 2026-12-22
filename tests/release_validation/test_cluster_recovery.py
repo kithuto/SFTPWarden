@@ -284,3 +284,135 @@ def test_cluster_capture_fresh_restore_and_configuration_activation(
         )[1]
         == fingerprints
     )
+
+
+@pytest.mark.parametrize("mode", [KubernetesMode.MANIFESTS, KubernetesMode.HELM])
+def test_folder_on_pvc(tmp_path, monkeypatch, policy_image, cleanup_stack, mode):
+    """Convert in place and verify recovery over the actual Pod and provider PVC."""
+    from sftpwarden.config.access import SharedFolder
+    from sftpwarden.services.folders import FolderService
+    from sftpwarden.users import SFTPUserKey
+
+    from .shared_client import Channel
+
+    require_kubernetes_cluster()
+    cleanup_stack.add(lambda: shutil.rmtree(tmp_path, ignore_errors=True))
+    monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
+    client = tmp_path / "client"
+    client.mkdir(mode=0o700)
+    server = PolicyRuntime(client, policy_image, sync=False)
+    root = tmp_path / "source"
+    root.mkdir(mode=0o700)
+    config = default_project_config(
+        "folder", deploy_target=DeployTarget.KUBERNETES, kubernetes_mode=mode
+    )
+    config.kubernetes.namespace = "sftpwarden-folder-" + uuid4().hex[:12]
+    config.kubernetes.kube_context = os.environ.get("SFTPWARDEN_RELEASE_KUBE_CONTEXT")
+    config = pin_context(config)
+    config.docker.image = policy_image
+    config.auth.allow_password = False
+    config.shared_folders["acme"] = SharedFolder(upload_dir="upload")
+    config.sync.interval_seconds = 5
+    cleanup_stack.add(
+        lambda: run_external(
+            kubectl_command(
+                config,
+                [
+                    "delete",
+                    "namespace",
+                    config.kubernetes.namespace,
+                    "--ignore-not-found",
+                    "--wait=true",
+                    "--timeout=150s",
+                ],
+            ),
+            timeout=180,
+        )
+    )
+    write_config(root / "sftpwarden.yaml", config)
+    provider_from_config(root, config).write(
+        ProviderUsers(
+            schema_version=3,
+            users=[
+                SFTPUser(
+                    username="alice",
+                    keys=[SFTPUserKey(name="office", public_key=server.alice_public)],
+                )
+            ],
+        )
+    )
+    entry = local_context("folder", root, config.provider.type)
+    apply_kubernetes_deployment(entry, config)
+    tunnel(config, server, cleanup_stack)
+    operator = FolderService(entry)
+    before = Channel(server.port, "alice", server.alice)
+    cleanup_stack.add(before.close)
+    before.put("/upload/private", b"cluster")
+    command = dict(action="convert", folder_id="acme", username="alice")
+    backup = tmp_path / "safety.tar.gz"
+    from .folder_recovery import reject_oversize, verify_fresh
+
+    reject_oversize(
+        kubectl_command(
+            config,
+            ["exec", config.kubernetes.release + "-0", "--"],
+            namespace=config.kubernetes.namespace,
+        ),
+        operator,
+        command,
+        backup,
+        before,
+        "/upload/private",
+        b"cluster",
+    )
+    plan = operator.preview(command, backup)
+    assert operator.apply(command, plan["revision"], backup=backup)["outcome"] == "complete"
+    verify_fresh(backup, policy_image, server.alice, "/upload/private", b"cluster")
+    run_external(
+        kubectl_command(
+            config,
+            ["delete", "pod", config.kubernetes.release + "-0", "--wait=true"],
+            namespace=config.kubernetes.namespace,
+        )
+    )
+    eventually(
+        lambda: (
+            run_external(
+                kubectl_command(
+                    config,
+                    [
+                        "wait",
+                        "--for=condition=Ready",
+                        "pod/" + config.kubernetes.release + "-0",
+                        "--timeout=5s",
+                    ],
+                    namespace=config.kubernetes.namespace,
+                ),
+                check=False,
+            ).returncode
+            == 0
+        ),
+        timeout_seconds=90,
+        description="recreated Pod",
+    )
+    tunnel(config, server, cleanup_stack)
+    after = Channel(server.port, "alice", server.alice)
+    cleanup_stack.add(after.close)
+    assert after.get("/upload/private") == b"cluster"
+    detach = dict(action="detach", folder_id="acme", username="alice")
+    with operator.target.lock():
+        plan = operator.preview(detach)
+        held = operator.target.request(
+            "begin", **detach, revision=plan["revision"], review_scope=operator.review_scope(None)
+        )
+    assert operator.resume("acme", held["operation_id"])["outcome"] == "complete"
+    assert operator.status("acme")["folders"][0]["count"] == 0
+
+    retire = dict(action="retire", folder_id="acme")
+    assert operator.apply(retire, operator.preview(retire)["revision"])["requires_deploy"]
+    apply_kubernetes_deployment(entry, load_config(entry.config))
+    operator = FolderService(entry)
+    destroy = dict(action="destroy", folder_id="acme")
+    preview = operator.preview(destroy)
+    assert operator.apply(destroy, preview["revision"], confirm_id="acme")["outcome"] == "complete"
+    assert not operator.status("acme")["folders"][0]["present"]

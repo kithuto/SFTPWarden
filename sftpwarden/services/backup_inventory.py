@@ -63,7 +63,13 @@ def add_source(
         raise RuntimeError("Refusing duplicate backup member.")
     seen.add(key)
     info = source.lstat()
-    if info.st_mode & 0o7000:
+    inherited = (
+        ownership is not None
+        and name.startswith("data/.shared/")
+        and stat.S_ISDIR(info.st_mode)
+        and stat.S_IMODE(info.st_mode) == 0o2770
+    )
+    if info.st_mode & 0o7000 and not inherited:
         raise RuntimeError("Refusing unsafe backup member permissions.")
     if stat.S_ISDIR(info.st_mode):
         member = archive.gettarinfo(str(source), arcname=path.as_posix())
@@ -71,6 +77,8 @@ def add_source(
             raise RuntimeError("Backup source changed during capture.")
         if ownership is not None:
             member.uid, member.gid = ownership(source, path.as_posix())
+        if inherited:
+            member.mode &= 0o777
         archive.addfile(member)
         inventory[path.as_posix()] = member_metadata(member)
         for child in sorted(source.iterdir()):

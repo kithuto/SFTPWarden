@@ -24,6 +24,7 @@ from sftpwarden.providers.documents import parse_provider_document
 from sftpwarden.providers.schema import require_configured_schema
 from sftpwarden.remote.locking import locked_project_script
 from sftpwarden.remote.ssh import remote_path_expression, ssh_base_command
+from sftpwarden.runtime.folder_delivery import revision
 from sftpwarden.system.commands import command_text
 from sftpwarden.users.policy import canonical_users, runtime_fingerprint
 from sftpwarden.utils.archives import MAX_METADATA_BYTES, check_managed_path
@@ -39,6 +40,7 @@ class ProviderSnapshot:
     content: bytes
     digest: str
     policy: str
+    generation: str = ""
 
 
 def read_snapshot(context: ContextEntry, config: SFTPWardenConfig) -> ProviderSnapshot:
@@ -74,6 +76,7 @@ def read_snapshot(context: ContextEntry, config: SFTPWardenConfig) -> ProviderSn
             content,
             hashlib.sha256(content).hexdigest(),
             runtime_fingerprint(config, canonical_users(users, config)),
+            revision(users),
         )
     with path.open("rb") as stream:
         before = os.fstat(stream.fileno())
@@ -107,6 +110,7 @@ def read_snapshot(context: ContextEntry, config: SFTPWardenConfig) -> ProviderSn
         content,
         hashlib.sha256(content).hexdigest(),
         runtime_fingerprint(config, canonical_users(users, config)),
+        revision(users),
     )
 
 
@@ -133,7 +137,14 @@ def delivery_script(
         "from sftpwarden.runtime.configuration import check_desired_provider; "
         f"check_desired_provider({CONTAINER_CONFIG_PATH!r}, "
         f"desired_provider_fingerprint={provider_digest!r}, "
-        f"desired_config_fingerprint={config_digest!r})"
+        f"desired_config_fingerprint={config_digest!r}); "
+        "from pathlib import Path; "
+        "from importlib import import_module; from importlib.util import find_spec; "
+        "guard='sftpwarden.runtime.folder_delivery'; "
+        f"required={config.provider.user_schema == 3!r}; "
+        "(required or find_spec(guard)) and "
+        "import_module(guard).check_delivery("
+        f"Path({config.server.state_dir!r}), {snapshot.generation!r})"
     )
     check = shlex.join(
         [

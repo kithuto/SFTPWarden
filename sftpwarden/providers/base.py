@@ -41,6 +41,26 @@ class BaseProvider(ABC):
         self.state_dir: Path | None = None
         self.recovery_key: bytes | None = None
         self.sql_reader: SQLCredentials | None = None
+        self._private_assignment: SFTPUser | None = None
+
+    def assign_private(self, expected: ProviderUsers, replacement: SFTPUser) -> None:
+        """Publish a reviewed disabled destination while retaining every credential."""
+        old = service.find_user(expected, replacement.username)
+        if (
+            not old.detached
+            or not replacement.disabled
+            or replacement.detached
+            or replacement.shared_folder
+            or not replacement.upload_dir
+            or old.model_copy(update={"detached": False, "upload_dir": replacement.upload_dir})
+            != replacement
+        ):
+            raise ProviderError("Invalid reviewed private assignment.")
+        self._private_assignment = replacement
+        try:
+            self.mutate_user(expected, replacement.username, replacement)
+        finally:
+            self._private_assignment = None
 
     def sql_credentials(self, cursor: Any) -> SQLCredentials:
         """Bind credential operations to this transaction and its installation."""
@@ -55,11 +75,17 @@ class BaseProvider(ABC):
         self, users: ProviderUsers, previous: ProviderUsers | None = None
     ) -> ProviderUsers:
         """Validate and canonicalize account bindings in the owning project."""
-        return canonical_users(users, self.project, previous=previous)
+        snapshot = canonical_users(users, self.project, previous=previous)
+        if previous is not None and self._private_assignment in users.users:
+            assert self._private_assignment is not None
+            return service.upsert_user(snapshot, self._private_assignment)
+        return snapshot
 
     def checked_replacement(self, user: SFTPUser, expected: ProviderUsers) -> SFTPUser:
         """Keep assignment and scope restrictions across an edit."""
         user.validate_schema(expected.schema_version)
+        if user == self._private_assignment:
+            return user
         previous = next((old for old in expected.users if old.username == user.username), None)
         return canonical_user(user, self.project, previous=previous)
 

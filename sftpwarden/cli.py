@@ -6,6 +6,7 @@ from __future__ import annotations
 from sftpwarden.cli_commands import config as _config  # noqa: F401
 from sftpwarden.cli_commands import context as _context  # noqa: F401
 from sftpwarden.cli_commands import core as _core  # noqa: F401
+from sftpwarden.cli_commands import folders as _folders  # noqa: F401
 from sftpwarden.cli_commands import helm as _helm  # noqa: F401
 from sftpwarden.cli_commands import init as _init  # noqa: F401
 from sftpwarden.cli_commands import kubernetes as _kubernetes  # noqa: F401

@@ -34,6 +34,14 @@ class AccessPolicy:
         return self.ftp_denial is None
 
 
+def folder_id(config: SFTPWardenConfig, reference: str) -> str:
+    """Resolve a current provider binding, never a stale display name."""
+    for name, folder in config.shared_folders.items():
+        if reference == folder.reference(name):
+            return name
+    raise ProviderError("Unknown shared folder or stale generation.")
+
+
 def canonical_user(
     user: SFTPUser, config: SFTPWardenConfig | None, *, previous: SFTPUser | None = None
 ) -> SFTPUser:
@@ -51,9 +59,7 @@ def canonical_user(
         if user.upload_dir is not None:
             raise ProviderError("A project is required to verify a shared path.")
         return user
-    folder = config.shared_folders.get(user.shared_folder)
-    if folder is None:
-        raise ProviderError("Unknown shared folder.")
+    folder = config.shared_folders[folder_id(config, user.shared_folder)]
     if user.upload_dir not in (None, folder.upload_dir):
         raise ProviderError("Conflicting shared upload directory.")
     return user.model_copy(update={"upload_dir": None})
@@ -91,8 +97,9 @@ def resolve_access(
     root = f"private:{user.username}"
     path = user.upload_dir
     if user.shared_folder:
-        root = f"shared:{user.shared_folder}"
-        path = config.shared_folders[user.shared_folder].upload_dir
+        name = folder_id(config, user.shared_folder)
+        root = f"shared:{name}"
+        path = config.shared_folders[name].upload_dir
     valid = root_valid and not user.detached
     groups: tuple[str, ...] = (config.server.group,) if active and valid else ()
     if user.shared_folder and groups:
@@ -140,7 +147,7 @@ def deployed_policy(config: SFTPWardenConfig, user: SFTPUser | None = None) -> s
     folders = {
         k: v.model_dump()
         for k, v in config.shared_folders.items()
-        if user is None or k == user.shared_folder
+        if user is None or v.reference(k) == user.shared_folder
     }
     if not folders and not config.ftp.enable_for_all_users and config.ftp.transport == "off":
         return ""

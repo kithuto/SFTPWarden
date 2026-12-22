@@ -93,7 +93,7 @@ def ssh_delivery_project(tmp_path, monkeypatch, policy_image, cleanup_stack):
 
 
 def build_ssh_delivery_project(
-    tmp_path, monkeypatch, policy_image, cleanup_stack, *, ssh_configurations=None
+    tmp_path, monkeypatch, policy_image, cleanup_stack, *, ssh_configurations=None, shared=False
 ):
     tmp_path.mkdir(exist_ok=True)
     cleanup_stack.add(lambda: shutil.rmtree(tmp_path, ignore_errors=True))
@@ -113,8 +113,13 @@ def build_ssh_delivery_project(
     config.provider.path = f"{CONTAINER_PROVIDER_DATA_DIR}/users.yaml"
     config.healthcheck.interval_seconds = 1
     config.sync.interval_seconds = 5
+    if shared:
+        from sftpwarden.config.access import SharedFolder
+
+        config.provider.user_schema = 3
+        config.shared_folders["acme"] = SharedFolder(upload_dir="upload")
     users = ProviderUsers(
-        schema_version=2,
+        schema_version=config.provider.user_schema,
         users=[
             SFTPUser(
                 username="alice", keys=[SFTPUserKey(name="alice", public_key=server.alice_public)]
@@ -142,6 +147,12 @@ def build_ssh_delivery_project(
         for root in (remote, local):
             write_config(root / "sftpwarden.yaml", config)
         write_compose(config, remote, allow_local_build=False)
+        if shared:
+            model = yaml.safe_load(compose.read_text())
+            model["volumes"] = {"shared-data": {}}
+            runtime = model["services"]["sftpwarden"]
+            runtime["volumes"] = [v.replace("./data:", "shared-data:") for v in runtime["volumes"]]
+            compose.write_text(yaml.safe_dump(model))
         return run_external(
             ["docker", "compose", "-f", str(compose), "up", "-d", "--wait", "--wait-timeout", "90"],
             timeout=120,
@@ -186,7 +197,9 @@ def build_ssh_delivery_project(
         remove_docker_container(exported)
         base = "FROM scratch\nADD rootfs.tar /\n"
     (build / "Dockerfile").write_text(
-        base + "RUN apk add --no-cache docker-cli docker-cli-compose openssh-client rsync\n"
+        # The deployment gateway runs a shell, outside the managed SFTP daemon.
+        base + "RUN apk add --no-cache docker-cli docker-cli-compose openssh-client rsync "
+        "&& apk fix --no-cache --reinstall openssh-server\n"
     )
     cleanup_stack.add(
         lambda: run_external(["docker", "image", "rm", gateway_image], timeout=60, check=False)
@@ -285,6 +298,9 @@ def build_ssh_delivery_project(
         lambda endpoint: shlex.join(isolated_ssh(endpoint, destination=False)),
     )
     monkeypatch.setattr(backup_remote, "ssh_base_command", isolated_ssh)
+    from sftpwarden.services import folder_target
+
+    monkeypatch.setattr(folder_target, "ssh_base_command", isolated_ssh)
     monkeypatch.setattr(restore_remote, "ssh_base_command", isolated_ssh)
     monkeypatch.setattr(backup_remote, "remote_preparation_image", lambda: policy_image)
     monkeypatch.setattr(restore_remote, "remote_preparation_image", lambda: policy_image)
@@ -745,3 +761,73 @@ def test_remote_capture_and_fresh_recovery_preserve_sftp_identity_and_data(
         == "0:0:600"
     )
     assert not list(tmp_path.glob(".sftpwarden-operation.lock"))
+
+
+@pytest.mark.parametrize("only", [False, True], ids=["local-sync", "remote-only"])
+def test_folder_over_ssh(tmp_path, monkeypatch, policy_image, cleanup_stack, only):
+    """Apply one confirmed conversion over the selected SSH deployment connection."""
+    from sftpwarden.config import RemoteStorage
+    from sftpwarden.services.folders import FolderService
+
+    from .shared_client import Channel
+
+    entry, config, server, remote, _ = build_ssh_delivery_project(
+        tmp_path, monkeypatch, policy_image, cleanup_stack, shared=True
+    )
+    if only:
+        entry = entry.model_copy(
+            update={"config": "", "root": "", "storage": RemoteStorage.REMOTE_ONLY}
+        )
+    queued = delivery.read_snapshot(entry, config) if not only else None
+    operator = FolderService(entry)
+    before = Channel(server.port, "alice", server.alice)
+    cleanup_stack.add(before.close)
+    before.put("/upload/private", b"remote")
+    request = dict(action="convert", folder_id="acme", username="alice")
+    backup = tmp_path / "recovery.tgz"
+    from .folder_recovery import reject_oversize, verify_fresh
+
+    reject_oversize(
+        ["docker", "exec", server.name],
+        operator,
+        request,
+        backup,
+        before,
+        "/upload/private",
+        b"remote",
+    )
+    plan = operator.preview(request, backup)
+    result = operator.apply(request, plan["revision"], backup=backup)
+    assert result["outcome"] == "complete"
+    after = Channel(server.port, "alice", server.alice)
+    cleanup_stack.add(after.close)
+    if queued:
+        from sftpwarden.utils.errors import ContextError
+
+        path = entry.remote.remote_root + "/provider/users.yaml"
+        with pytest.raises(ContextError, match="not been acknowledged"):
+            delivery.deliver_snapshot(entry, config, path, queued)
+        delivery.deliver_snapshot(entry, config, path, delivery.read_snapshot(entry, config))
+    assert after.get("/upload/private") == b"remote"
+    verify_fresh(backup, policy_image, server.alice, "/upload/private", b"remote")
+    detach = dict(action="detach", folder_id="acme", username="alice")
+    with operator.target.lock():
+        plan = operator.preview(detach)
+        held = operator.target.request(
+            "begin", **detach, revision=plan["revision"], review_scope=operator.review_scope(None)
+        )
+    assert operator.resume("acme", held["operation_id"])["outcome"] == "complete"
+    assert operator.status("acme")["folders"][0]["count"] == 0
+    assert server.connect("alice").returncode != 0
+
+    retire = dict(action="retire", folder_id="acme")
+    assert operator.apply(retire, operator.preview(retire)["revision"])["requires_deploy"]
+    run_external(
+        ["docker", "compose", "up", "-d", "--force-recreate", "--wait", "--wait-timeout", "60"],
+        cwd=remote,
+    )
+    operator = FolderService(entry)
+    destroy = dict(action="destroy", folder_id="acme")
+    preview = operator.preview(destroy)
+    assert operator.apply(destroy, preview["revision"], confirm_id="acme")["outcome"] == "complete"
+    assert not operator.status("acme")["folders"][0]["present"]

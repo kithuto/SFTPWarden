@@ -600,6 +600,9 @@ class SFTPWardenConfig(BaseModel):
     @model_validator(mode="after")
     def check_access_ports(self) -> SFTPWardenConfig:
         """Reject overlapping published control and data ports."""
+        refs = {folder.reference(name) for name, folder in self.shared_folders.items()}
+        if len(refs) != len(self.shared_folders):
+            raise ValueError("Shared folder generations must be unique.")
         if self.ftp.transport != "off" and (
             self.ftp.port == self.server.port or self.ftp.in_passive_range(self.server.port)
         ):

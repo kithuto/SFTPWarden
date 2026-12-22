@@ -128,6 +128,7 @@ Existing sessions continue. See [key validation](named-keys.md#public-key-valida
 - [sftpwarden health](cli/core.md#sftpwarden-health)
 - [sftpwarden backup](cli/core.md#sftpwarden-backup)
 - [sftpwarden restore](cli/core.md#sftpwarden-restore)
+- [sftpwarden folder](#shared-folder-maintenance)
 - [sftpwarden users](cli/users.md#sftpwarden-users)
 - [sftpwarden user show](cli/users.md#sftpwarden-user-show)
 - [sftpwarden user create](cli/users.md#sftpwarden-user-create)
@@ -186,3 +187,53 @@ Existing sessions continue. See [key validation](named-keys.md#public-key-valida
 - [sftpwarden runtime refresh](cli/runtime.md#sftpwarden-runtime-refresh)
 - [sftpwarden runtime sync](cli/runtime.md#sftpwarden-runtime-sync)
 - [sftpwarden runtime health](cli/runtime.md#sftpwarden-runtime-health)
+
+## Shared folder maintenance
+
+These commands target the active context. Use `--context NAME` to select another
+one. Add `--json` for structured output. Check [storage requirements](security.md#shared-sftp-storage)
+before deploying schema v3. SFTP is the supported transport in this development build.
+
+| Command | Effect |
+| --- | --- |
+| `sftpwarden folder list` | List deployed definitions, remaining members and retained roots, including unassigned data. |
+| `sftpwarden folder show acme` | Show the upload path, generation, presence on disk and current or last operation for this ID. |
+| `sftpwarden folder create acme --shared --upload-dir upload` | Save a definition. Run `deploy` before using it. Existing directories cannot be adopted. |
+| `sftpwarden folder convert alice --shared acme --backup PATH` | Review a project outage, safeguard the complete deployment and move Alice's private root. |
+| `sftpwarden folder member remove acme alice` | Terminate Alice's sessions, disable her account and clear her assignment. Retain all files and credentials. |
+| `sftpwarden folder member add acme alice` | Assign a detached, disabled account. Run `user enable alice` separately. |
+| `sftpwarden folder remove acme` | Retire a folder with zero members. Deploy the definition removal. Data and ownership history remain. |
+| `sftpwarden folder destroy acme --dry-run --json` | Inspect the entire retired generation, including the irreversible deletion scope. |
+| `sftpwarden folder status [acme]` | Show pending work or the latest receipt. Omit the ID for an account-only operation. |
+| `sftpwarden folder resume [acme] --operation-id TOKEN` | Continue verified work. Supply the original `--backup PATH` for conversion. See [interruption recovery](recovery.md#interrupted-folder-maintenance). |
+
+Use `--dry-run` before any change. Conversion requires a deployed, unused
+definition with the same relative upload path as the original account. Pause
+external writers. Use an unused archive path on the administrator's machine,
+outside managed storage. The preview lists every relative name under
+`before`, its ownership, mode and digest, proposed permissions under `after`,
+affected sessions, available capacity and a revision. Treat this inventory as
+sensitive. A new connection or changed file can invalidate approval.
+
+```bash
+sftpwarden folder convert alice --shared acme --backup /secure/alice.tgz --dry-run --json
+sftpwarden folder convert alice --shared acme --backup /secure/alice.tgz --revision REVISION
+```
+
+Replace `REVISION` with the exact current preview value. Reviewed changes
+prompt by default. In JSON mode supply the revision to apply. Conversion
+disconnects **all project sessions** while the archive is captured and verified.
+Alice keeps her credentials, UID, primary GID and client path. Only Alice
+receives the initial assignment. Later members can read, modify and delete
+the listed documents.
+
+Removing the last member retains the data indefinitely. Disabled accounts
+still count until detached. To erase the retired data permanently, run the
+destruction preview after deploying retirement. Then supply both approvals.
+
+```bash
+sftpwarden folder destroy acme --confirm-id acme --revision REVISION
+```
+
+Use a new preview if anything changes. A recreated ID has a new generation.
+Previous assignments and approvals cannot grant access to it.

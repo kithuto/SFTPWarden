@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -18,7 +20,12 @@ from sftpwarden.config import (
 )
 from sftpwarden.render.compose import write_compose
 from sftpwarden.runtime.core import RuntimeState
-from sftpwarden.runtime.recovery import BLOCK_FILE, RECOVERY_FILE, validate_data_owner
+from sftpwarden.runtime.recovery import (
+    BLOCK_FILE,
+    RECOVERY_FILE,
+    shared_metadata,
+    validate_data_owner,
+)
 from sftpwarden.security.environment import dsn_environment_names
 from sftpwarden.services.backup import write_backup_archive
 from sftpwarden.utils.constants import CONTAINER_PROVIDER_DATA_DIR
@@ -33,6 +40,7 @@ def capture(
     include_data: bool,
     topology: str = "compose-runtime",
     container_info: Path | None = None,
+    fenced: bool = False,
 ) -> None:
     """Stream applied config, provider policy and stopped-runtime mounts as one archive."""
     record = json.loads(applied.read_text(encoding="utf-8"))
@@ -42,7 +50,7 @@ def capture(
     # Recovery files describe the captured runtime, not a second deployment hop.
     config.remote.enabled = False
     config.deploy.target = DeployTarget.COMPOSE
-    if config.provider.type not in FILE_PROVIDER_TYPES:
+    if config.provider.type not in FILE_PROVIDER_TYPES and not fenced:
         if container_info is None:
             raise RuntimeError(
                 "Runtime database capture requires its selected connection environment."
@@ -63,6 +71,8 @@ def capture(
             else:
                 os.environ.pop(name, None)
     state_path = Path(config.server.state_dir) / "state.json"
+    if (state_path.parent / "folder-operation.json").exists() and not fenced:
+        raise RuntimeError("Resume folder maintenance before creating a backup.")
     if not state_path.is_file():
         raise RuntimeError("Runtime identity state is missing; capture cannot be complete.")
     if any((state_path.parent / name).exists() for name in (RECOVERY_FILE, BLOCK_FILE)):
@@ -79,6 +89,18 @@ def capture(
 
     def ownership(path: Path, name: str) -> tuple[int, int]:
         parts = name.split("/")
+        if parts[:2] == ["data", ".shared"]:
+            info = path.lstat()
+            shared_metadata(
+                name,
+                info.st_uid,
+                info.st_gid,
+                stat.S_IMODE(info.st_mode),
+                stat.S_ISDIR(info.st_mode),
+                state,
+                capture=True,
+            )
+            return info.st_uid, info.st_gid
         identity = state.users.get(parts[1]) if len(parts) >= 3 and parts[0] == "data" else None
         if identity is not None:
             # Host-backed filesystems can synthesize ownership for the calling UID.
@@ -105,6 +127,22 @@ def capture(
 
     with tempfile.TemporaryDirectory(prefix="sftpwarden-runtime-backup-") as directory:
         root = Path(directory)
+        if fenced:
+            # A conversion captures the last usable generation, without its
+            # temporary hold or the supervisor's changing process records.
+            snapshot = root / "state"
+            shutil.copytree(
+                sources["state"],
+                snapshot,
+                symlinks=True,
+                ignore=shutil.ignore_patterns(
+                    "folder-operation.json",
+                    "lifecycle.json",
+                    "sync-status.json",
+                    ".lifecycle.json.*",
+                ),
+            )
+            sources["state"] = snapshot
         provider_entries = []
         if config.provider.type in FILE_PROVIDER_TYPES:
             original_provider = Path(config.provider.path)
@@ -134,7 +172,9 @@ def capture(
             include_data=include_data,
             sources=sources,
             ownership=ownership,
-            consistency="stopped-runtime; external-writers-paused-by-operator",
+            consistency="fenced-runtime"
+            if fenced
+            else "stopped-runtime; external-writers-paused-by-operator",
             topology=topology,
             applied_fingerprint=state.fingerprint,
         )

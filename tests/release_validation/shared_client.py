@@ -21,6 +21,7 @@ class Channel:
     """One bounded SFTP subsystem over the installed OpenSSH client."""
 
     def __init__(self, port: int, name: str, key: Path) -> None:
+        known = (key.parent / "known_hosts").as_posix().replace('"', '\\"')
         self.socket, child = socket.socketpair()
         self.socket.settimeout(12)
         with child:
@@ -33,7 +34,7 @@ class Channel:
                     "-oConnectTimeout=5",
                     "-oIdentitiesOnly=yes",
                     "-oStrictHostKeyChecking=accept-new",
-                    f"-oUserKnownHostsFile={key.parent / 'known_hosts'}",
+                    f'-oUserKnownHostsFile="{known}"',
                     "-p",
                     str(port),
                     "-i",

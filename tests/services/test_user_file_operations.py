@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-import sftpwarden.services.users as user_services
 from sftpwarden.cli import app
 from sftpwarden.config import ProviderType, default_project_config, write_config
 from sftpwarden.contexts import (
@@ -37,7 +36,7 @@ def test_user_service_delete_file_edges(tmp_path: Path, monkeypatch: pytest.Monk
         service.delete_user_files("../bad")
 
 
-def test_user_service_remote_delete_uses_safe_remote_command(
+def test_user_service_remote_delete_requires_runtime_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
@@ -57,18 +56,8 @@ def test_user_service_remote_delete_uses_safe_remote_command(
         critical=True,
     )
     save_registry(ContextRegistry(default="prod", contexts={"prod": entry}))
-    commands: list[list[str]] = []
-    monkeypatch.setattr(
-        user_services,
-        "run_checked",
-        lambda command, **_kwargs: commands.append(command),
-    )
-
-    message = UserService(context_name="prod").delete_user_files("alice")
-
-    assert message == "Deleted remote data directory for alice: /opt/sftpwarden/data/alice"
-    assert commands
-    assert "rm -rf -- /opt/sftpwarden/data/alice" in commands[0][-1]
+    with pytest.raises(RuntimeError, match="verified private"):
+        UserService(context_name="prod").delete_user_files("alice")
 
 
 def test_user_service_remote_delete_requires_remote_settings(tmp_path: Path) -> None:

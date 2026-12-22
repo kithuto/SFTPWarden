@@ -64,6 +64,7 @@ def test_shared_tree_enforces_history_and_never_chmods_documents(tmp_path, monke
         O_NOFOLLOW=os.O_NOFOLLOW,
     )
     monkeypatch.setattr(storage, "os", fake)
+    monkeypatch.setattr(storage, "managed_group", lambda gid: nullcontext())
     monkeypatch.setattr(storage, "linux", SimpleNamespace(O_PATH=os.O_RDONLY))
     monkeypatch.setattr(storage, "mount_id", lambda fd: 1)
     monkeypatch.setattr(
@@ -130,6 +131,7 @@ def test_shared_tree_enforces_history_and_never_chmods_documents(tmp_path, monke
 
 @pytest.mark.parametrize("failure", [None, "inheritance", "overwrite", "outsider"])
 def test_probe_verifies_both_access_and_denial(monkeypatch, tmp_path, failure):
+    monkeypatch.setattr(storage, "managed_group", lambda gid: nullcontext())
     monkeypatch.setattr(
         storage,
         "tempfile",

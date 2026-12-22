@@ -12,6 +12,16 @@ independently of its number; a major release need not break existing deployments
 
 ## [Unreleased]
 
+### In development
+
+- Review and convert a private SFTP root during a project maintenance window
+  with a verified recovery archive. Detach users, inspect retained folders and
+  resume interrupted work. Permanent deletion requires a separate ID and revision.
+- Explicit account removal revokes live access even with `--no-refresh`.
+  Shared and detached data cannot be erased through account deletion flags.
+- Recovery compares applied access while preserving stored credentials for
+  disabled accounts and expired keys. Legacy FTP listeners remain pending.
+
 ### Planned
 
 The next feature release is v1.5. The main sequence prioritizes complete

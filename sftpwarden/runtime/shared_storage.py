@@ -7,7 +7,8 @@ import stat
 import subprocess
 import sys
 import tempfile
-from contextlib import ExitStack
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import ModuleType
 
@@ -17,6 +18,20 @@ from sftpwarden.utils.errors import RuntimeError
 
 linux: ModuleType = os
 DIRECTORY = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY if os.name == "posix" else 0
+
+
+@contextmanager
+def managed_group(gid: int | None) -> Iterator[None]:
+    """Keep setgid on managed directories without requiring CAP_FSETID."""
+    if gid is None:
+        yield
+        return
+    previous = os.getegid()
+    os.setegid(gid)
+    try:
+        yield
+    finally:
+        os.setegid(previous)
 
 
 def mount_id(fd: int) -> int:
@@ -51,7 +66,8 @@ def open_component(
     if new:
         trusted(fd, mount)
         os.fchown(fd, 0, gid or 0)
-        os.fchmod(fd, 0o2770 if gid else 0o755)
+        with managed_group(gid):
+            os.fchmod(fd, 0o2770 if gid else 0o755)
     if gid is None:
         trusted(fd, mount)
     else:
@@ -98,7 +114,8 @@ def probe_storage(parent: int, gid: int) -> None:
     """Test setgid and real unprivileged access in a disposable sibling of the jails."""
     with tempfile.TemporaryDirectory(dir=f"/proc/self/fd/{parent}", prefix=".probe-") as work:
         os.chown(work, 0, gid)
-        os.chmod(work, 0o2770)  # noqa: S103 - probe the required inherited mode
+        with managed_group(gid):
+            os.chmod(work, 0o2770)  # noqa: S103 - probe the required inherited mode
         # No user-controlled path enters the probe. Each child has only its test groups.
         for uid, groups, script in (
             (65532, [gid], "os.mkdir('d',0o770); open('d/f','xb').write(b'a')"),
@@ -133,6 +150,9 @@ def prepare_shared(root: Path, folders: dict[str, FolderState], *, inspect: bool
     """Prepare a shared root once, independently of account order or activity."""
     if not folders:
         return
+    folders = {name: folder for name, folder in folders.items() if folder.status != "destroyed"}
+    if not folders and not (root / ".shared").exists():
+        return
     with ExitStack() as stack:
         data = open_private_directory(root)
         stack.callback(os.close, data)
@@ -142,7 +162,7 @@ def prepare_shared(root: Path, folders: dict[str, FolderState], *, inspect: bool
         )
         if set(os.listdir(namespace)) - folders.keys():
             raise RuntimeError("Unknown retained shared root.")
-        if inspect:
+        if inspect and folders:
             probe_storage(namespace, next(iter(folders.values())).gid)
         for name, folder in folders.items():
             with ExitStack() as handles:

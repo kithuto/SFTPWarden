@@ -443,8 +443,8 @@ the transition; local provider commands still require a local project.
 ## Schema v3 access policy
 
 The 1.5 development build supports new shared SFTP roots and detached
-accounts. Use disposable environments until conversion and recovery are
-available. Existing private trees require a reviewed conversion. The
+accounts. Use disposable environments during development. Existing
+private trees require a [reviewed conversion](cli-reference.md#shared-folder-maintenance). The
 runtime still rejects active FTP transports. SFTP remains recommended.
 Plain FTP exposes passwords and data in transit.
 
@@ -464,6 +464,12 @@ Folder IDs start with a lowercase ASCII letter and contain up to 63
 lowercase letters, digits, underscores or hyphens. Relative paths belong
 to separate roots. A shared member inherits its folder's path. An explicit
 matching path is removed on write. A conflicting path or unknown ID fails.
+After destruction, creating the same ID again assigns a random 32-character
+hexadecimal `generation` to the new definition. Use the readable ID in CLI
+commands. In provider documents and databases the corresponding `shared_folder`
+value is `@` followed by that generation. Keep the existing field and schema.
+Unversioned definitions use their original ID. Never edit a deployed generation.
+
 A detached account must be disabled and have neither path nor membership.
 Dropping a previous membership disables access even for a read-only source
 that omits the detached flag. Assign the next folder while disabled, refresh,

@@ -137,7 +137,7 @@ def terminate_sessions(uids: set[int], listener: dict[str, Any]) -> None:
                     try:
                         if service_process(pid, uids, listener):
                             stack.callback(os.close, fd)
-                            sessions.append(fd)
+                            sessions.append((pid, fd))
                             fd = -1
                     finally:
                         if fd != -1:
@@ -147,9 +147,24 @@ def terminate_sessions(uids: set[int], listener: dict[str, Any]) -> None:
             if not sessions:
                 return
             # Verify all ancestors while alive before signalling any channel.
-            for fd in reversed(sessions):
+            for pid, fd in reversed(sessions):
                 try:
-                    signals.pidfd_send_signal(fd, signal.SIGKILL)
+                    try:
+                        signals.pidfd_send_signal(fd, signal.SIGKILL)
+                    except PermissionError:
+                        # The published container drops CAP_KILL. Use the verified
+                        # session UID for this pinned process only.
+                        current = process_info(pid)
+                        if current is None:
+                            continue
+                        if current[1] not in uids:
+                            raise RuntimeError("The session owner changed.") from None
+                        original = os.geteuid()
+                        try:
+                            os.seteuid(current[1])
+                            signals.pidfd_send_signal(fd, signal.SIGKILL)
+                        finally:
+                            os.seteuid(original)
                 except ProcessLookupError:
                     continue
         time.sleep(0.01)

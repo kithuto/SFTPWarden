@@ -62,6 +62,25 @@ The isolated 1.4.3 process checks both the ordinary SQL projection and an
 attempt to select encrypted data as an account password. Keep full protocol
 login and downgrade validation separate from this storage test.
 
+## Folder maintenance
+
+Use the candidate runtime image on the selected Docker engine. Cluster tests
+also need that image available to the disposable cluster and a local Docker
+engine for the independent restore. Check both contexts before running.
+
+```bash
+python -m pytest tests/release_validation --run-release-validation \
+  -k 'folder_lifecycle or folder_over_ssh or folder_on_pvc or conversion_fences' -v
+```
+
+The Compose, SSH and cluster cases create a sparse oversized file inside
+private test storage, verify rejection with the same SFTP connection open,
+restore the successful capture on a fresh Linux root and check retirement
+and destruction. The Compose case restarts during a hold. Cluster cases
+replace the Pod before deploying updated provider input. The disposable
+vsftpd probe covers open FTP and explicit TLS transfers during cancellation.
+It does not enable a product FTP listener.
+
 ## Shared SFTP runtime
 
 Run the following on disposable Linux storage for the source and wheel

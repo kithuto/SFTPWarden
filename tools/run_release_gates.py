@@ -13,6 +13,7 @@ EXTERNAL_GROUPS = {
     "policy": {
         "test_auth_policy.py",
         "test_shared_runtime.py",
+        "test_folder_maintenance.py",
         "test_malformed_public_key.py",
         "test_invalid_file_policy.py",
         "test_identity_safety.py",

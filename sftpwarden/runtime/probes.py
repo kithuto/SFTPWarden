@@ -50,6 +50,8 @@ def probe_runtime(
         return False, "OpenSSH is not accepting connections."
     if probe == "liveness":
         return True, "Required runtime processes are responsive."
+    if (directory / "folder-operation.json").exists():
+        return (probe == "startup"), "Folder maintenance requires explicit resume."
     if (
         status.get("version") != 1
         or not lifecycle.get("generation")
