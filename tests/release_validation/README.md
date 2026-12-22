@@ -210,8 +210,11 @@ variables documented in `conftest.py` and the watcher SSH module.
 The package gate also installs the candidate sdist in an isolated environment and
 exercises local user, provider and recovery workflows through that installation.
 
-CI runs these gates when a full candidate needs validation. Documentation-only
-changes run Sphinx instead. Pushes to `dev` and promotion to `main` can reuse a completed,
+Ordinary code PRs targeting `dev` run Linux coverage and quality checks with
+the applicable security checks. They produce no release evidence. CI runs
+the full gates for version changes, unknown diffs and integration of new code
+on `dev`. Documentation-only changes run Sphinx instead.
+Pushes to `dev` and promotion to `main` can reuse a completed,
 successful dev push or manual validation with an identical Git tree, including
 tests and workflows.
 It verifies the full-validation receipt, source run, original artifact hashes
@@ -254,7 +257,9 @@ let one group's cleanup remove another group's dependencies.
 The Ubuntu/Python 3.14 ordinary job also enforces coverage, so CI does not repeat
 that full test run in the quality job. Package validation inspects the candidate
 build used downstream, avoiding a second distribution build solely for CI checks.
-All twelve native OS/Python combinations remain covered.
+Integrations cover all four Python versions on Linux and 3.11 and 3.14 on
+macOS and Windows. Version changes, manual validation and unknown diffs
+require all twelve OS/Python pairs, including for candidate reuse.
 New commits supersede older in-progress validation on the same development branch
 or PR. Production promotion on `main` is never interrupted by this rule.
 
@@ -412,6 +417,15 @@ Every test uses temporary project directories and an isolated
 `SFTPWARDEN_HOME`. External tests register cleanup callbacks to remove generated
 Compose resources, Docker containers, Docker images that were absent before the
 test, Helm releases, and Kubernetes namespaces.
+
+Database tests reuse only the image pinned by digest within one pytest
+session. Each case creates and removes its own container and storage. The
+session removes images it pulled after the last test and leaves pre-existing
+images untouched. Failed image inspection blocks allocation.
+
+Recovery deletes both owned namespaces together and waits for both deletions.
+The manifest ClusterIP case checks Secret retention across its FTP, FTPS
+and disabled revisions without deploying extra revisions just for cleanup.
 
 The Docker runtime test temporarily builds/tags `sftpwarden:local` because that
 is what source checkout Compose deployments use. If that tag existed before the

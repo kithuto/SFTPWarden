@@ -171,14 +171,14 @@ def test_git_diff_handles_renames_deletions_and_large_change_sets(routing, tmp_p
     assert routing.changes(git("rev-parse", "HEAD"), "HEAD") == []
 
 
-def install_api(monkeypatch, routing, runs, *, expired=None, missing=None):
+def install_api(monkeypatch, routing, runs, *, expired=None, missing=None, reports=()):
     def request(repository, path):
         assert repository == "test/repo"
         if "/artifacts?" in path:
             return {
                 "artifacts": [
                     {"name": name, "expired": name == expired}
-                    for name in routing.ARTIFACTS
+                    for name in (*routing.ARTIFACTS, *reports)
                     if name != missing
                 ]
             }
@@ -291,7 +291,7 @@ def test_waits_for_same_candidate_and_does_not_start_duplicate_validation(
 ):
     pending = {**candidate, "status": "in_progress", "conclusion": None}
     responses = iter([None, pending, candidate])
-    monkeypatch.setattr(routing, "reusable_run", lambda *args: next(responses))
+    monkeypatch.setattr(routing, "reusable_run", lambda *args, **kwargs: next(responses))
     monkeypatch.setattr(routing.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(routing.time, "monotonic", lambda: 0)
     assert routing.select_candidate("test/repo", "b" * 40, 99, discovery_seconds=90) == candidate
@@ -299,7 +299,7 @@ def test_waits_for_same_candidate_and_does_not_start_duplicate_validation(
 
 def test_pending_validation_times_out_without_pretending_success(routing, candidate, monkeypatch):
     pending = {**candidate, "status": "in_progress"}
-    monkeypatch.setattr(routing, "reusable_run", lambda *args: pending)
+    monkeypatch.setattr(routing, "reusable_run", lambda *args, **kwargs: pending)
     clock = iter([0, 2200])
     monkeypatch.setattr(routing.time, "monotonic", lambda: next(clock))
     with pytest.raises(RuntimeError, match="still running"):
@@ -327,6 +327,7 @@ def test_pending_validation_times_out_without_pretending_success(routing, candid
         ("workflows", {"release-checks", "version"}),
         ("release-ci", {"release-checks", "version"}),
         ("tooling", {"ordinary", "version"}),
+        ("quick", {"ordinary", "version"}),
     ],
 )
 def test_aggregate_requires_every_job_for_the_selected_route(routing, mode, required):
@@ -436,7 +437,7 @@ def test_downloaded_receipt_matches_the_selected_run(routing, tmp_path):
             "dev",
             "fix",
             ["sftpwarden/cli.py"],
-            "full",
+            "quick",
         ),
         (
             "pull_request",
@@ -455,7 +456,7 @@ def test_downloaded_receipt_matches_the_selected_run(routing, tmp_path):
             "dev",
             "dependabot/pip/dev/python-dependencies",
             ["requirements/build.txt", "requirements/docs.txt", "requirements/runtime.txt"],
-            "full",
+            "quick",
         ),
         ("workflow_dispatch", "refs/heads/dev", None, None, None, None, "full"),
         ("workflow_dispatch", "refs/heads/dev", None, None, None, ["README.md"], "full"),
@@ -514,6 +515,7 @@ def test_event_routing_and_original_candidate_identity(
     assert result["candidate_commit"] == ("a" * 40 if expected == "reuse" else "d" * 40)
     assert result["source_run_id"] == ("40" if expected == "reuse" else "99")
     assert result["changed"] == str(bumped).lower()
+    assert result["extended"] == (bumped or event_name == "workflow_dispatch" or paths is None)
     assert result["publish"] == str(bumped and ref == "refs/heads/main").lower()
 
 
@@ -563,6 +565,71 @@ def test_api_errors_cannot_be_treated_as_valid_evidence(routing, monkeypatch):
     monkeypatch.setattr(routing, "request", failure)
     with pytest.raises(OSError, match="metadata unavailable"):
         routing.select_candidate("test/repo", "b" * 40, 99)
+
+
+@pytest.mark.parametrize(
+    "base_version,mode", [(VERSION, "quick"), ("0.1.0", "full"), (None, "full")]
+)
+def test_dev_pr_uses_full_matrix_if_version_changes_or_cannot_be_read(
+    routing, monkeypatch, base_version, mode
+):
+    monkeypatch.setattr(routing, "changes", lambda *_: ["pyproject.toml"])
+    monkeypatch.setattr(routing, "git", lambda *_: "b" * 40)
+    monkeypatch.setattr(
+        routing.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            [], int(base_version is None), f'[project]\nversion = "{base_version}"\n', ""
+        ),
+    )
+    event = {"pull_request": {"base": {"sha": "c" * 40, "ref": "dev"}}}
+    result = routing.plan(event, "pull_request", "refs/pull/1/merge", "d" * 40, 99, "test/repo")
+    assert result["mode"] == mode
+    assert result["extended"] == (mode == "full")
+    assert result["publish"] == "false"
+    assert result["fuzz"] == "true"
+    assert json.loads(result["codeql"]) == ["python"]
+    monkeypatch.setattr(routing, "changes", lambda *_: None)
+    assert (
+        routing.plan(event, "pull_request", "refs/pull/1/merge", "d" * 40, 99, "test/repo")["mode"]
+        == "full"
+    )
+
+
+def test_quick_uses_the_same_coverage_job_as_the_complete_platform_matrix(routing):
+    full = routing.ordinary_matrix("full", extended=True)
+    assert len(full) == 12
+    integration = routing.ordinary_matrix("full", extended=False)
+    assert len(integration) == 8
+    assert integration == [
+        job
+        for job in full
+        if job["os"] == "ubuntu-latest" or job["python-version"] in {"3.11", "3.14"}
+    ]
+    assert routing.ordinary_matrix("quick", extended=False) == [
+        {"os": "ubuntu-latest", "python-version": "3.14", "tox-env": "coverage"}
+    ]
+    assert {(j["os"], j["python-version"], j["tox-env"]) for j in full} == {
+        (host, version, "coverage" if host == "ubuntu-latest" and version == "3.14" else env)
+        for host in ("ubuntu-latest", "macos-latest", "windows-latest")
+        for version, env in (
+            ("3.11", "py311"),
+            ("3.12", "py312"),
+            ("3.13", "py313"),
+            ("3.14", "py314"),
+        )
+    }
+
+
+def test_version_change_cannot_reuse_integration_only_reports(routing, candidate, monkeypatch):
+    reports = routing.platform_reports()
+    assert len(reports) == 12
+    install_api(
+        monkeypatch, routing, [candidate], reports=reports, missing="unit-windows-latest-py3.12"
+    )
+    assert routing.reusable_run("test/repo", "b" * 40, 99, extended=True) is None
+    install_api(monkeypatch, routing, [candidate], reports=reports)
+    assert routing.reusable_run("test/repo", "b" * 40, 99, extended=True) == candidate
 
 
 def test_workflow_entry_points_with_real_git_and_environment(tmp_path):

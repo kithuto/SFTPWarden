@@ -2,6 +2,10 @@ name: CI
 
 on:
   workflow_call:
+    inputs:
+      test-matrix:
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -14,20 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
-        include:
-          - python-version: "3.11"
-            tox-env: py311
-          - python-version: "3.12"
-            tox-env: py312
-          - python-version: "3.13"
-            tox-env: py313
-          - python-version: "3.14"
-            tox-env: py314
-          - os: ubuntu-latest
-            python-version: "3.14"
-            tox-env: coverage
+        include: ${{ fromJSON(inputs.test-matrix) }}
 
     steps:
       - name: Check out repository

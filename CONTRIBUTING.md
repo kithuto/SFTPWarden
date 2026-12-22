@@ -130,15 +130,22 @@ selects the work from the complete Git diff:
   The contributor guide may accompany these changes.
   The exact list is `RELEASE_CI_FILES` in
   `tools/ci_candidate.py`. This route cannot publish or provide a reusable
-  release candidate. Unknown paths and changes to application code, dependencies,
-  images or charts still require full validation or an identical verified candidate.
-- Updates confined to the CI, quality and security tool locks run the ordinary
-  jobs without building release artifacts. The docs and release-checks locks
-  use the corresponding focused routes. Runtime and build lock changes still
-  require a full candidate.
-- Code changes build candidate packages, chart and native images, record their
-  hashes and validate those artifacts. The matrix covers Linux, macOS and Windows
-  with Python 3.11–3.14, plus the applicable external release gates.
+  release candidate.
+- Other PRs targeting `dev` run the ordinary suite with coverage on Linux and
+  Python 3.14, lint, typing, docs, dependency audit, examples and applicable
+  CodeQL and fuzz checks. A version change in `pyproject.toml`, an unknown
+  diff or an unverifiable base version requires full validation. A quick
+  run cannot issue a candidate receipt.
+- Outside that PR route, updates confined to the CI, quality and security tool
+  locks run the ordinary jobs without building release artifacts. The docs and
+  release-checks locks use the corresponding focused routes.
+- Full runs, including integration of new application code into `dev`,
+  build candidate packages, chart and native images, record their
+  hashes and validate those artifacts. Integrations cover Python 3.11–3.14 on
+  Linux and 3.11 and 3.14 on macOS and Windows, plus the external release
+  gates. Version changes, manual validations and unknown diffs require all
+  twelve OS/Python combinations. A reusable candidate for those cases must
+  retain the twelve original test reports.
 - A push to `dev`, a same-repository `dev` → `main` PR and the subsequent push to `main` can reuse
   a successful `dev` push or manual validation candidate with an identical Git
   tree. This compares

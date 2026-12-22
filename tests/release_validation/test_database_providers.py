@@ -96,14 +96,7 @@ def start_database_container(
     arguments: tuple[str, ...] = (),
 ) -> int:
     """Start one provider database in Docker and register cleanup."""
-    image_existed = (
-        run_external(
-            ["docker", "image", "inspect", case.image],
-            check=False,
-            timeout=30,
-        ).returncode
-        == 0
-    )
+    cleanup_stack.ensure_database_image(case.image)
     command = [
         "docker",
         "run",
@@ -118,10 +111,6 @@ def start_database_container(
         command.extend(["-e", f"{key}={value}"])
     command.append(case.image)
     command.extend(arguments)
-    if not image_existed:
-        cleanup_stack.add(
-            lambda: run_external(["docker", "image", "rm", case.image], check=False, timeout=120)
-        )
     cleanup_stack.add(lambda: remove_docker_container(name))
     run_external(command, timeout=300)
     return int(

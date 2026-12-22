@@ -126,20 +126,15 @@ def test_codeql_uses_the_release_diff_without_running_project_code() -> None:
 def test_ci_runs_all_supported_python_versions_on_each_native_host() -> None:
     job = workflow_data("ci.yml")["jobs"]["test"]
     matrix = job["strategy"]["matrix"]
-    assert set(matrix["os"]) == {"ubuntu-latest", "macos-latest", "windows-latest"}
-    assert set(matrix["python-version"]) == {"3.11", "3.12", "3.13", "3.14"}
-    assert {
-        item["python-version"]: item["tox-env"] for item in matrix["include"] if "os" not in item
-    } == {
-        "3.11": "py311",
-        "3.12": "py312",
-        "3.13": "py313",
-        "3.14": "py314",
-    }
-    assert [item for item in matrix["include"] if "os" in item] == [
-        {"os": "ubuntu-latest", "python-version": "3.14", "tox-env": "coverage"}
-    ]
-    assert "exclude" not in matrix
+    release = workflow_data("release.yml")["jobs"]
+    assert matrix == {"include": "${{ fromJSON(inputs.test-matrix) }}"}
+    assert (
+        release["version"]["outputs"]["ordinary_matrix"]
+        == "${{ steps.version.outputs.ordinary_matrix }}"
+    )
+    assert (
+        release["ordinary"]["with"]["test-matrix"] == "${{ needs.version.outputs.ordinary_matrix }}"
+    )
     assert job["runs-on"] == "${{ matrix.os }}"
     assert job.get("continue-on-error", False) is False
     assert job["strategy"]["fail-fast"] is False
@@ -220,6 +215,7 @@ def test_docs_and_promotion_routes_do_not_repeat_the_full_candidate_graph() -> N
     jobs = workflow_data("release.yml")["jobs"]
     assert jobs["ordinary"]["if"] == (
         "needs.version.outputs.mode == 'full' || needs.version.outputs.mode == 'tooling'"
+        " || needs.version.outputs.mode == 'quick'"
     )
     assert jobs["packages"]["if"] == "needs.version.outputs.mode == 'full'"
     assert all("version" in jobs[name]["needs"] for name in ("ordinary", "packages"))

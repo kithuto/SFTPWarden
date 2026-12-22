@@ -284,35 +284,23 @@ def test_passive_service_delivery(cli, tmp_path, cleanup_stack, unique_name, mod
     )
     assert_ok(result)
     assert json.loads(result.stdout)["ftp"]["admitted"] == 1
-    if service == "ClusterIP" and mode == "kube":
-        from sftpwarden.render.kubernetes import bootstrap_name
-        from sftpwarden.services.kubernetes_identity import get_resource
+    from sftpwarden.render.kubernetes import bootstrap_name
+    from sftpwarden.services.kubernetes_identity import get_resource
 
-        revisions = [bootstrap_name(config, root)]
-        for label in ("first replacement", "second replacement"):
-            users = provider.read()
-            users.users[0].comment = label
-            provider.write(users)
+    revisions = []
+
+    def stage_revision(label=None):
+        if service == "ClusterIP" and mode == "kube":
+            if label:
+                # Exercise retention on the two required transport rollouts.
+                users = provider.read()
+                users.users[0].comment = label
+                provider.write(users)
             revisions.append(bootstrap_name(config, root))
-            assert_ok(
-                cli.run(
-                    "kube",
-                    "apply",
-                    "--context",
-                    unique_name,
-                    "--json",
-                    "--yes",
-                    "--accept-plain-ftp",
-                    timeout=300,
-                )
-            )
-        assert get_resource(config, "secret", revisions[0]) is None
-        for revision in revisions[1:]:
-            assert get_resource(config, "secret", revision)["immutable"]
+
+    stage_revision()
     external = None
     if service == "LoadBalancer":
-        from sftpwarden.services.kubernetes_identity import get_resource
-
         route = get_resource(config, "service", config.kubernetes.release)
         endpoints = route.get("status", {}).get("loadBalancer", {}).get("ingress", [])
         if endpoints:
@@ -436,6 +424,7 @@ with client:
     config.ftp.advertised_address = host
     config.ftp.tls = FTPReferences(certificate_ref="test-tls", private_key_ref="test-tls")
     write_config(path, config)
+    stage_revision("first replacement")
     apply = ("helm", "upgrade") if mode == "helm" else ("kube", "apply")
     assert_ok(cli.run(*apply, "--context", unique_name, "--json", "--yes", timeout=300))
     transfer(tls=True)
@@ -465,9 +454,15 @@ with client:
             pytest.fail("Sensitive input in Helm history.")
     config.ftp = FTPConfig()
     write_config(path, config)
+    stage_revision("second replacement")
     removed = cli.run(*apply, "--context", unique_name, "--json", "--yes", timeout=300)
     assert_ok(removed)
     assert json.loads(removed.stdout)["ftp"]["admitted"] == 0
+    if service == "ClusterIP" and mode == "kube":
+        assert len(set(revisions)) == 3
+        assert get_resource(config, "secret", revisions[0]) is None
+        for revision in revisions[1:]:
+            assert get_resource(config, "secret", revision)["immutable"]
     service_spec = json.loads(
         subprocess.check_output(
             [*command, "get", "service", config.kubernetes.release, "-o", "json"], timeout=30
