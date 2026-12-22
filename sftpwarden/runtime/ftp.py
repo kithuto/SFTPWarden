@@ -163,6 +163,7 @@ def accepting(port: int, v6: bool, tls: bool) -> bool:
                 if not stream.recv(512).startswith(b"234 "):
                     return False
                 context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                context.minimum_version = ssl.TLSVersion.TLSv1_2
                 context.check_hostname = False
                 context.verify_mode = ssl.CERT_NONE  # noqa: S323 - exact leaf pin below
                 with context.wrap_socket(stream) as protected:

@@ -1,5 +1,6 @@
 """Checked writes, interruption recovery and storage policy."""
 
+import hashlib
 import os
 import secrets
 
@@ -57,8 +58,10 @@ def test_checked_local_revisions_and_recovery(tmp_path, test_password_hash):
     with pytest.raises(ProviderError):
         Manager(target, "different")
     saved = snapshot(after)
+    assert saved["format"] == 1
+    assert saved["sha256"] == hashlib.sha256(saved["payload"].encode()).hexdigest()
     assert validate({"manager_required": "enabled", "password_manager": saved}) == after.state
-    for broken in (None, {}, dict(saved, sha256="0")):
+    for broken in (None, {}, dict(saved, sha256="0"), dict(saved, payload=saved["payload"] + " ")):
         with pytest.raises(RuntimeError):
             validate({"manager_required": "enabled", "password_manager": broken})
     with pytest.raises(RuntimeError):

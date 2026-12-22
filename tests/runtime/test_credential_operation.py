@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -49,7 +50,25 @@ def channel(tmp_path, monkeypatch, test_password_hash):
     return cfg, data, user
 
 
-def test_private_worker_contract(channel, monkeypatch, capsys):
+def exchange(monkeypatch, message):
+    reader, writer = os.pipe()
+    with os.fdopen(reader, "rb") as source:
+        with os.fdopen(writer, "w") as reply, monkeypatch.context() as patch:
+            patch.setattr(worker.sys, "stdin", io.StringIO(message))
+            patch.setattr(worker.sys, "stdout", reply)
+            status = worker.main()
+        return status, source.read()
+
+
+def test_private_reply_preserves_account_only_on_pipe(channel, monkeypatch, capsys):
+    _, _, before = channel
+    status, reply = exchange(monkeypatch, json.dumps(dict(action="read", username="alice")))
+    assert status == 0
+    assert SFTPUser.model_validate(json.loads(reply)["user"]) == before
+    assert capsys.readouterr() == ("", "")
+
+
+def test_private_worker_contract(channel, monkeypatch, tmp_path, capsys):
     cfg, data, before = channel
     inventory = worker.dispatch({"action": "inventory"})
     assert inventory == {
@@ -91,16 +110,26 @@ def test_private_worker_contract(channel, monkeypatch, capsys):
         snapshot=worker.revision(data.read()),
         user=dict(request["user"], ftp_enabled=True),
     )
-    monkeypatch.setattr(worker.sys, "stdin", io.StringIO(json.dumps(request)))
-    assert worker.main() == 0
-    assert json.loads(capsys.readouterr().out) == {"changed": True}
+    message = json.dumps(request)
+    output = tmp_path / "output"
+    with output.open("w") as destination, monkeypatch.context() as patch:
+        patch.setattr(worker.sys, "stdin", io.StringIO(message))
+        patch.setattr(worker.sys, "stdout", destination)
+        assert worker.main() == 1
+    assert not output.read_bytes()
+    assert data.read().users[0] == after
+    monkeypatch.setattr(worker.sys, "stdin", io.StringIO(message))
+    assert worker.main() == 1
+    assert data.read().users[0] == after
+    status, reply = exchange(monkeypatch, message)
+    assert status == 0
+    assert json.loads(reply) == {"changed": True}
     assert data.read().users[0].ftp_enabled
     (Path(cfg.server.state_dir) / worker.OPERATION).touch()
     with pytest.raises(RuntimeError):
         worker.dispatch({"action": "inspect"})
-    monkeypatch.setattr(worker.sys, "stdin", io.StringIO("invalid"))
-    assert worker.main() == 1
-    assert capsys.readouterr().out == ""
+    assert exchange(monkeypatch, "invalid") == (1, b"")
+    assert capsys.readouterr() == ("", "")
 
 
 def test_joint_worker_requires_matching_runtime_before_release(channel, monkeypatch):

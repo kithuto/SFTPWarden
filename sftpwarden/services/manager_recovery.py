@@ -17,6 +17,11 @@ from sftpwarden.utils.errors import RuntimeError
 from sftpwarden.utils.persistence import atomic_binary_output
 
 
+def _archive_checksum(payload: bytes) -> str:
+    """Detect corruption of the serialized format-1 state. The vault authenticates its secrets."""
+    return hashlib.sha256(payload).hexdigest()
+
+
 def snapshot(manager: Manager) -> dict[str, Any]:
     """Omit device grants and reject unfinished publication."""
     state = manager.state.model_copy(deep=True)
@@ -24,7 +29,7 @@ def snapshot(manager: Manager) -> dict[str, Any]:
         raise RuntimeError("Resume the pending password change before taking a backup.")
     state.devices.clear()
     payload = state.model_dump_json()
-    return dict(format=1, sha256=hashlib.sha256(payload.encode()).hexdigest(), payload=payload)
+    return dict(format=1, sha256=_archive_checksum(payload.encode()), payload=payload)
 
 
 def validate(document: dict[str, Any]) -> State | None:
@@ -38,10 +43,12 @@ def validate(document: dict[str, Any]) -> State | None:
         not isinstance(data, dict)
         or data.get("format") != 1
         or not isinstance(data.get("payload"), str)
-        or hashlib.sha256(data["payload"].encode()).hexdigest() != data.get("sha256")
     ):
         raise RuntimeError("Incomplete password manager recovery material.")
-    state = State.parse(data["payload"].encode())
+    payload = data["payload"].encode()
+    if _archive_checksum(payload) != data.get("sha256"):
+        raise RuntimeError("Incomplete password manager recovery material.")
+    state = State.parse(payload)
     if (
         state.devices
         or state.pending

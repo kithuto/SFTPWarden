@@ -184,6 +184,7 @@ def test_credential_free_control_probe(monkeypatch, material):
         TimeoutError(),
     ]
     ctx = MagicMock()
+    ctx.return_value.minimum_version = None
     monkeypatch.setattr(ftp.ssl, "SSLContext", ctx)
     secure = ctx.return_value.wrap_socket.return_value.__enter__.return_value
     secure.getpeercert.side_effect = [leaf, b"wrong"]
@@ -192,6 +193,7 @@ def test_credential_free_control_probe(monkeypatch, material):
     dial.assert_called_with(("::1", 2121), timeout=1)
     for success in (False, True, False, False):
         assert ftp.accepting(2121, False, True) is success
+    assert ctx.return_value.minimum_version == ftp.ssl.TLSVersion.TLSv1_2
     assert [c.args for c in stream.sendall.call_args_list] == [(b"AUTH TLS\r\n",)] * 3
 
 

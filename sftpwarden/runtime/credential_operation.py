@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 from typing import Any
@@ -154,7 +155,15 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
 def main() -> int:
     """Use only the private administrative channel for request and response."""
     try:
-        print(json.dumps(dispatch(json.load(sys.stdin))))
+        # A reply may include provider verifiers. Check the non-TTY exec
+        # channel before dispatch, including for requests that mutate state.
+        mode = os.fstat(sys.stdout.fileno()).st_mode
+        if not (stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)):
+            return 1
+        response = dispatch(json.load(sys.stdin))
+        json.dump(response, sys.stdout)
+        sys.stdout.write("\n")
+        sys.stdout.flush()
         return 0
     except Exception:
         return 1
