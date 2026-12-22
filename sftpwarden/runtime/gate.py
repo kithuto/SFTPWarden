@@ -240,17 +240,27 @@ def expire(live: dict[str, Any]) -> None:
         live["next_sweep"] = time.monotonic() + 15
 
 
-def verify_accounts(grants: list[Grant]) -> None:
-    """Verify actual Linux identities, group isolation and chroots before admitting."""
+def supplementary_groups() -> dict[str, set[str]]:
+    """Collect one snapshot after group mutations, never across admission phases."""
     from sftpwarden.runtime import core
 
-    if core.pwd is None or core.grp is None:
+    if core.grp is None:
         raise RuntimeError("Linux account inspection unavailable.")
-    accounts = {p.pw_name: p for p in core.pwd.getpwall()}
     groups: dict[str, set[str]] = {}
     for group in core.grp.getgrall():
         for user in group.gr_mem:
             groups.setdefault(user, set()).add(group.gr_name)
+    return groups
+
+
+def verify_accounts(grants: list[Grant]) -> None:
+    """Verify actual Linux identities, group isolation and chroots before admitting."""
+    from sftpwarden.runtime import core
+
+    if core.pwd is None:
+        raise RuntimeError("Linux account inspection unavailable.")
+    accounts = {p.pw_name: p for p in core.pwd.getpwall()}
+    groups = supplementary_groups()
     for grant in {g.user: g for g in grants}.values():
         account = accounts.get(grant.user)
         expected = {grant.group}

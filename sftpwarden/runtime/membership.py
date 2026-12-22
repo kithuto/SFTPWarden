@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from time import sleep
@@ -66,37 +67,41 @@ def change_login_group(group: str, names: set[str], *, grant: bool) -> None:
             raise RuntimeError("Admission group update failed.")
 
 
-def stage_account(
+def stage_accounts(
     config: SFTPWardenConfig,
-    resolved: core.ResolvedUser,
+    target: dict[str, core.ResolvedUser],
     folders: dict[str, FolderState],
-    *,
-    new: bool,
+    new_names: set[str],
 ) -> None:
-    """Verify the new home and supplementary groups before publishing credentials."""
-    user = resolved.spec
-    name = user.username
-    group = (
-        folders[folder_id(config, user.shared_folder)].group
-        if user.shared_folder and not user.disabled
-        else ""
-    )
-    home = managed_home(config, user)
-    if not new:
-        core.run_command(
-            ["usermod", "-G", group, "-d", home, "-s", "/sbin/nologin", "-p", "!", name]
-        )
-    if core.pwd is None or core.grp is None:
+    """Finish Linux mutations, then verify every account before writing any keys."""
+    if core.pwd is None:
         raise RuntimeError("Cannot verify managed account.")
-    account = core.pwd.getpwnam(name)
-    memberships = {g.gr_name for g in core.grp.getgrall() if name in g.gr_mem}
-    if (account.pw_dir, account.pw_uid, account.pw_gid) != (
-        home,
-        resolved.uid,
-        resolved.gid,
-    ) or memberships != ({group} if group else set()):
-        raise RuntimeError("Account isolation verification failed.")
-    core.write_authorized_keys(config, resolved)
+    expected = {}
+    for name, item in target.items():
+        user = item.spec
+        group = (
+            folders[folder_id(config, user.shared_folder)].group
+            if user.shared_folder and not user.disabled
+            else ""
+        )
+        home = managed_home(config, user)
+        expected[name] = (home, group)
+        if name not in new_names:
+            core.run_command(
+                ["usermod", "-G", group, "-d", home, "-s", "/sbin/nologin", "-p", "!", name]
+            )
+    memberships = gate.supplementary_groups()
+    for name, item in target.items():
+        home, group = expected[name]
+        account = core.pwd.getpwnam(name)
+        if (account.pw_dir, account.pw_uid, account.pw_gid) != (
+            home,
+            item.uid,
+            item.gid,
+        ) or memberships.get(name, set()) != ({group} if group else set()):
+            raise RuntimeError("Account isolation verification failed.")
+    for item in target.values():
+        core.write_authorized_keys(config, item)
 
 
 def publish(config: SFTPWardenConfig, changed: list[core.ResolvedUser]) -> None:
@@ -118,6 +123,10 @@ def publish(config: SFTPWardenConfig, changed: list[core.ResolvedUser]) -> None:
     # the barrier and remove it before the supervisor can inspect the next batch.
     group = config.server.group
     active = [item.spec for item in changed if not item.spec.disabled]
+
+    def verify(user: SFTPUser) -> None:
+        verify_command(core.SSHD_CONFIG_PATH, user.username, bool(user.shared_folder), group)
+
     for offset in range(0, len(active), VERIFY_BATCH_SIZE):
         if offset:
             # A nonblocking flock waiter polls. Immediate reacquisition can
@@ -128,10 +137,12 @@ def publish(config: SFTPWardenConfig, changed: list[core.ResolvedUser]) -> None:
         with admission_barrier():
             try:
                 change_login_group(group, names, grant=True)
-                for user in batch:
-                    verify_command(
-                        core.SSHD_CONFIG_PATH, user.username, bool(user.shared_folder), group
-                    )
+                if len(batch) == 1:
+                    verify(batch[0])
+                else:
+                    # Join both readers before rolling back even on a failed check.
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        list(pool.map(verify, batch))
             finally:
                 change_login_group(group, names, grant=False)
     with admission_barrier():
@@ -222,8 +233,7 @@ def apply_membership(
                 additions.setdefault(group, set()).add(item.spec.username)
         for group, members in additions.items():
             change_login_group(group, members, grant=True)
-    for item in target.values():
-        stage_account(config, item, folders, new=item.spec.username in new_names)
+    stage_accounts(config, target, folders, new_names)
     publish(config, list(target.values()))
     for name, item in target.items():
         pending.users[name] = replace(

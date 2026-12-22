@@ -6,6 +6,7 @@ import hashlib
 import json
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from threading import Barrier, Lock
 from types import SimpleNamespace
 
 import pytest
@@ -525,8 +526,69 @@ def test_bulk_admission_releases_barrier_without_partial_grants(settings, monkey
     monkeypatch.setattr(core, "account_password", lambda *a: "!")
     with pytest.raises(RuntimeError, match=failure) if failure else nullcontext():
         membership.publish(settings, changed)
-    assert checked == [user.username for user in users]
+    assert sorted(checked) == sorted(enabled)
     assert [n for n, _ in releases[:3]] == [32, 64, 65]
     assert yields == [32, 64]
     assert not any(names for _, names in releases[:-1])
     assert visible == (set() if failure else enabled)
+
+
+def test_parallel_checks_finish_before_failed_batch_is_withdrawn(settings, monkeypatch):
+    users = inventory("alice", "bob").users
+    changed = [core.ResolvedUser(user, 12000 + n, 12000 + n) for n, user in enumerate(users)]
+    visible = set()
+    finished = set()
+    ready = Barrier(2, timeout=3)
+    lock = Lock()
+
+    def verify(path, name, shared, group):
+        ready.wait()
+        with lock:
+            assert name in visible
+            finished.add(name)
+        if name == "alice":
+            raise RuntimeError("mismatch")
+
+    def change(group, names, *, grant):
+        if grant:
+            visible.update(names)
+        else:
+            assert finished == {"alice", "bob"}
+            visible.difference_update(names)
+
+    monkeypatch.setattr(membership, "admission_barrier", nullcontext)
+    monkeypatch.setattr(membership, "change_login_group", change)
+    monkeypatch.setattr(membership, "verify_command", verify)
+    monkeypatch.setattr(membership, "run_checked", lambda *a, **kw: None)
+    monkeypatch.setattr(core, "account_password", lambda *a: "!")
+    with pytest.raises(RuntimeError, match="mismatch"):
+        membership.publish(settings, changed)
+    assert not visible
+
+
+def test_staged_groups_read_once_after_updates_and_reject_foreign_member(settings, monkeypatch):
+    users = inventory("alice", "bob").users
+    for user in users:
+        user.shared_folder = None
+    changed = {
+        user.username: core.ResolvedUser(user, 12000 + n, 12000 + n) for n, user in enumerate(users)
+    }
+    events = []
+
+    def read_groups():
+        events.append("groups")
+        return [SimpleNamespace(gr_name="foreign", gr_mem=["bob"])]
+
+    def account(name):
+        item = changed[name]
+        return SimpleNamespace(
+            pw_dir=membership.managed_home(settings, item.spec), pw_uid=item.uid, pw_gid=item.gid
+        )
+
+    monkeypatch.setattr(core, "grp", SimpleNamespace(getgrall=read_groups))
+    monkeypatch.setattr(core, "pwd", SimpleNamespace(getpwnam=account))
+    monkeypatch.setattr(core, "run_command", lambda args: events.append(args[-1]))
+    monkeypatch.setattr(core, "write_authorized_keys", lambda *_: events.append("keys"))
+    with pytest.raises(RuntimeError, match="isolation"):
+        membership.stage_accounts(settings, changed, {}, {"bob"})
+    assert events == ["alice", "groups"]
