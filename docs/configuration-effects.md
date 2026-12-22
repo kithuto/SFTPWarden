@@ -19,6 +19,13 @@ in this release. Follow the alternative stated in its row.
 
 ## Project settings
 
+The 1.5 development setting `ftp.enable_for_all_users` defaults to false.
+Review the [global preflight](cli/users.md#optional-legacy-ftp-preparation)
+before saving a change. Individual preferences survive toggles. A deployment
+with a live FTP transport is blocked until joint admission is supported.
+Password manager settings belong to the administrative destination.
+Enrollment, sealing, recovery and reset do not change running accounts.
+
 ### Runtime and access policy
 
 | Project field(s) | Owner / target | Activation and check |

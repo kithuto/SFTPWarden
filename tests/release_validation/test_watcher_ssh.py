@@ -298,9 +298,10 @@ def build_ssh_delivery_project(
         lambda endpoint: shlex.join(isolated_ssh(endpoint, destination=False)),
     )
     monkeypatch.setattr(backup_remote, "ssh_base_command", isolated_ssh)
-    from sftpwarden.services import folder_target
+    from sftpwarden.services import folder_target, manager_storage
 
     monkeypatch.setattr(folder_target, "ssh_base_command", isolated_ssh)
+    monkeypatch.setattr(manager_storage, "ssh_base_command", isolated_ssh)
     monkeypatch.setattr(restore_remote, "ssh_base_command", isolated_ssh)
     monkeypatch.setattr(backup_remote, "remote_preparation_image", lambda: policy_image)
     monkeypatch.setattr(restore_remote, "remote_preparation_image", lambda: policy_image)
@@ -317,6 +318,61 @@ def build_ssh_delivery_project(
     server.gateway = gateway
     server.gateway_known_hosts = known
     return context, config, server, remote, local
+
+
+def test_legacy_yaml_upgrade_over_ssh(ssh_delivery_project):
+    """Wait for a capable deployment before adding identity fields to legacy YAML."""
+    from sftpwarden.config import RemoteStorage
+    from sftpwarden.services.identity_upgrade import attempt
+    from sftpwarden.services.manager_storage import manager_for
+    from sftpwarden.users.service import users_fingerprint
+
+    entry, config, server, remote, _ = ssh_delivery_project
+    entry.storage = RemoteStorage.REMOTE_ONLY
+    entry.root = entry.config = ""
+    provider = provider_from_config(remote, config)
+    before = provider.read()
+    manager_for(entry).disable()
+    assert attempt(entry) == "deploy_required"
+    assert provider.read() == before
+    assert attempt(entry, deployed=True) == "prepared"
+    after = provider.read()
+    assert after.schema_version == 2 and all(u.account_id for u in after.users)
+    assert users_fingerprint(after) == users_fingerprint(before)
+    assert attempt(entry) == "current"
+    assert server.connect("alice").returncode == 0
+
+
+def test_context_vault_over_ssh(tmp_path, monkeypatch, policy_image, cleanup_stack):
+    """Keep the live store on the SSH authority across remote access modes."""
+    import secrets
+
+    from sftpwarden.config import RemoteStorage
+    from sftpwarden.security.passwords import hash_password
+    from sftpwarden.security.vault import Vault
+    from sftpwarden.services.credential_target import Account
+    from sftpwarden.services.credentials import Issuance, credential
+    from sftpwarden.services.manager_storage import manager_for
+
+    entry, _, server, _, local = build_ssh_delivery_project(
+        tmp_path, monkeypatch, policy_image, cleanup_stack, shared=True
+    )
+    m = manager_for(entry)
+    master = secrets.token_urlsafe(24)
+    vault, _, _ = Vault.create(m.state.context, master)
+    m.install(vault, "setup")
+    assert not (local / ".sftpwarden-manager").exists()
+    only = entry.model_copy(update={"config": "", "root": "", "storage": RemoteStorage.REMOTE_ONLY})
+    save_registry(ContextRegistry(default=entry.name, contexts={entry.name: only}))
+    second = manager_for(only)
+    key = second.unlock(master)
+    account = Account(entry.name, "alice")
+    value = secrets.token_urlsafe(24)
+    updated = credential(account.user, hash_password(value), ftp=True)
+    account.publish(updated, Issuance(second, key, value, account.users))
+    first = manager_for(entry)
+    assert first.disclose(first.unlock(master), updated) == value
+    assert server.connect("alice").returncode == 0
 
 
 def test_unavailable_ssh_target_does_not_acknowledge_or_block_an_independent_target(
@@ -679,7 +735,18 @@ def test_remote_capture_and_fresh_recovery_preserve_sftp_identity_and_data(
     from .test_fresh_recovery import transfer
 
     context, config, server, remote, local = ssh_delivery_project
-    context.storage = storage
+    import secrets
+
+    from sftpwarden.security.vault import Vault
+    from sftpwarden.services.manager_storage import manager_for
+
+    manager = manager_for(context)
+    master = secrets.token_urlsafe(24)
+    vault, key, _ = Vault.create(manager.state.context, master)
+    manager.install(vault, "setup")
+    from sftpwarden.config import RemoteStorage
+
+    context.storage = RemoteStorage(storage)
     if storage == "remote-only":
         context.root = context.config = ""
     else:
@@ -731,6 +798,9 @@ def test_remote_capture_and_fresh_recovery_preserve_sftp_identity_and_data(
     save_registry(ContextRegistry(default=context.name, contexts={context.name: context}))
     result = restore_backup(context_name=context.name, backup_path=str(archive), include_data=True)
     assert result.target_state == "empty" and result.safety_backup is None
+    restored = manager_for(context)
+    assert restored.state.context == manager.state.context
+    assert restored.unlock(master) == key
     assert not provider_from_config(remote, config).path.exists()
     command = (
         f"cd {delivery.remote_path_expression(context.remote.remote_root)} && "

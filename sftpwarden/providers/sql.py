@@ -43,6 +43,7 @@ SQL_V3_ACCESS = (
     "password_scope varchar(8)",
     "ftp_password_hash text",
     "account_disabled boolean",
+    "account_id varchar(32) unique",
 )
 SQL_V3_COLUMNS = (*SQL_USER_COLUMNS, *(col.split()[0] for col in SQL_V3_ACCESS))
 SQL_V3_CHECK = (
@@ -54,9 +55,24 @@ SQL_V3_CHECK = (
 )
 
 
-def sql_columns(version: int) -> tuple[str, ...]:
+def sql_columns(version: int, identity: bool = False) -> tuple[str, ...]:
     """Return the ordered projection shared by reads and writes."""
-    return SQL_V3_COLUMNS if version == 3 else SQL_USER_COLUMNS
+    if version == 3:
+        return SQL_V3_COLUMNS
+    return (*SQL_USER_COLUMNS, "account_id") if identity else SQL_USER_COLUMNS
+
+
+def has_identity(cursor: Any, table: str) -> bool:
+    """Discover the optional column in the current transaction without reading rows."""
+    validate_sql_table(table)
+    cursor.execute(f"select * from {table} where 1=0")  # noqa: S608
+    return any(col[0] == "account_id" for col in cursor.description)
+
+
+def prepare_identity_column(cursor: Any, table: str) -> None:
+    """Keep preparation explicit and idempotent on existing SQL installations."""
+    if not has_identity(cursor, table):
+        cursor.execute(f"alter table {table} add column account_id varchar(32) unique")
 
 
 def sql_v3_layout(cursor: Any, table: str) -> bool:
@@ -64,7 +80,7 @@ def sql_v3_layout(cursor: Any, table: str) -> bool:
     validate_sql_table(table)
     cursor.execute(f"select * from {table} where 1=0")  # noqa: S608
     names = {col[0] for col in cursor.description}
-    if not names.intersection(set(SQL_V3_COLUMNS) - set(SQL_USER_COLUMNS)):
+    if not names.intersection(set(SQL_V3_COLUMNS) - set(sql_columns(1, True))):
         return False
     if not set(SQL_V3_COLUMNS).issubset(names):
         raise ProviderError("Incomplete SQL v3 storage.")
@@ -112,7 +128,8 @@ def prepare_sql_v3(cursor: Any, table: str, *, dialect: str) -> None:
         if dialect == "mysql"
         else "alter column upload_dir drop not null, alter column upload_dir drop default"
     )
-    additions = ", ".join(f"add column {col}" for col in SQL_V3_ACCESS)
+    fields = SQL_V3_ACCESS[:-1] if has_identity(cursor, table) else SQL_V3_ACCESS
+    additions = ", ".join(f"add column {col}" for col in fields)
     cursor.execute(f"alter table {table} {change}, {additions}, add {SQL_V3_CHECK}")
 
 
@@ -121,7 +138,9 @@ def validate_projection(cursor: Any, schema_version: int) -> None:
     names = [col[0] for col in cursor.description]
     if len(set(names)) != len(names) or (schema_version == 3 and set(names) != set(SQL_V3_COLUMNS)):
         raise ProviderError("Invalid SQL policy projection.")
-    if schema_version < 3 and set(names).intersection(set(SQL_V3_COLUMNS) - set(SQL_USER_COLUMNS)):
+    if schema_version < 3 and set(names).intersection(
+        set(SQL_V3_COLUMNS) - set(sql_columns(1, True))
+    ):
         raise ProviderError("A legacy projection contains v3 policy columns.")
 
 
@@ -197,7 +216,9 @@ def validate_sql_read_query(query: str) -> None:
         raise ProviderError("SQL provider query must be read-only.")
 
 
-def sql_select_users_query(table: str = DEFAULT_SQL_USERS_TABLE, schema_version: int = 1) -> str:
+def sql_select_users_query(
+    table: str = DEFAULT_SQL_USERS_TABLE, schema_version: int = 1, *, identity: bool = False
+) -> str:
     """Build the default SQL users query.
 
     Parameters
@@ -211,7 +232,9 @@ def sql_select_users_query(table: str = DEFAULT_SQL_USERS_TABLE, schema_version:
         SQL select query.
     """
     validate_sql_table(table)
-    return f"select {', '.join(sql_columns(schema_version))} from {table} order by username"  # noqa: S608
+    return (
+        f"select {', '.join(sql_columns(schema_version, identity))} from {table} order by username"  # noqa: S608
+    )
 
 
 def sql_user_keys_table(table: str = DEFAULT_SQL_USERS_TABLE) -> str:
@@ -278,6 +301,8 @@ def create_sql_users_table_statement(
             + ", "
             + ", ".join((*SQL_V3_ACCESS, SQL_V3_CHECK))
         )
+    else:
+        columns += ", account_id varchar(32) unique"
     return f"create table {table} ({columns})"  # noqa: S608
 
 
@@ -382,7 +407,7 @@ def _users_from_sql_rows(
             keys_by_username.setdefault(username, []).append(key)
     users: list[SFTPUser] = []
     for row in rows:
-        policy: dict[str, Any] = {}
+        policy: dict[str, Any] = {"account_id": row.get("account_id")}
         disabled = parse_sql_bool(row.get("disabled", False))
         if schema_version == 3:
             if not set(SQL_V3_COLUMNS).issubset(row):
@@ -397,6 +422,7 @@ def _users_from_sql_rows(
                 raise ProviderError("Missing SQL credential store.")
             policy = dict(
                 shared_folder=row["shared_folder"],
+                account_id=row["account_id"],
                 detached=detached,
                 ftp_enabled=parse_sql_bool(row["ftp_enabled"]),
                 password_scope=row["password_scope"],
@@ -404,7 +430,7 @@ def _users_from_sql_rows(
                 if credentials and encrypted is not None
                 else None,
             )
-        elif set(row).intersection(set(SQL_V3_COLUMNS) - set(SQL_USER_COLUMNS)):
+        elif set(row).intersection(set(SQL_V3_COLUMNS) - set(sql_columns(1, True))):
             raise ProviderError("Unexpected v3 fields.")
         users.append(
             SFTPUser(
@@ -456,7 +482,11 @@ def parse_sql_bool(value: Any) -> bool:
 
 
 def sql_user_row(
-    user: SFTPUser, schema_version: int = 1, credentials: SQLCredentials | None = None
+    user: SFTPUser,
+    schema_version: int = 1,
+    credentials: SQLCredentials | None = None,
+    *,
+    identity: bool = False,
 ) -> tuple[Any, ...]:
     """Convert a user to a SQL parameter row.
 
@@ -471,7 +501,7 @@ def sql_user_row(
         Row values matching ``SQL_USER_COLUMNS``.
     """
     user.validate_schema(schema_version)
-    policy: tuple[Any, ...] = ()
+    policy: tuple[Any, ...] = (user.account_id,) if identity or user.account_id else ()
     if schema_version == 3:
         if user.ftp_password_hash is not None and credentials is None:
             raise ProviderError("A managed key is required for SQL FTP credentials.")
@@ -487,6 +517,7 @@ def sql_user_row(
             user.password_scope,
             encrypted,
             user.disabled,
+            user.account_id,
         )
     return (
         user.username,
@@ -570,13 +601,13 @@ def upsert_sql_users(
         if uses_key_table:
             replace_sql_user_keys(cursor, table, users, dialect=dialect)
         return
-    columns = ", ".join(sql_columns(schema_version))
-    placeholders = ", ".join(["%s"] * len(sql_columns(schema_version)))
+    identity = any(u.account_id for u in users.users)
+    selected = sql_columns(schema_version, identity)
+    columns = ", ".join(selected)
+    placeholders = ", ".join(["%s"] * len(selected))
     if dialect == "mysql":
         updates = ", ".join(
-            f"{column}=values({column})"
-            for column in sql_columns(schema_version)
-            if column != "username"
+            f"{column}=values({column})" for column in selected if column != "username"
         )
         statement = (
             f"insert into {table} ({columns}) values ({placeholders}) "  # noqa: S608
@@ -584,9 +615,7 @@ def upsert_sql_users(
         )
     elif dialect == "postgres":
         updates = ", ".join(
-            f"{column}=excluded.{column}"
-            for column in sql_columns(schema_version)
-            if column != "username"
+            f"{column}=excluded.{column}" for column in selected if column != "username"
         )
         statement = (
             f"insert into {table} ({columns}) values ({placeholders}) "  # noqa: S608
@@ -595,7 +624,11 @@ def upsert_sql_users(
     else:
         raise ProviderError(f"Unsupported SQL dialect: {dialect}")
     cursor.executemany(
-        statement, [sql_user_row(user, schema_version, credentials) for user in users.users]
+        statement,
+        [
+            sql_user_row(user, schema_version, credentials, identity=identity)
+            for user in users.users
+        ],
     )
     if uses_key_table:
         replace_sql_user_keys(cursor, table, users, dialect=dialect)

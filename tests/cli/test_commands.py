@@ -67,7 +67,9 @@ def test_init_named_context_creates_project_name(tmp_path: Path, monkeypatch) ->
     root = tmp_path / "dev-project"
     runner = CliRunner()
 
-    result = runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    result = runner.invoke(
+        app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"]
+    )
 
     assert result.exit_code == 0, result.output
     config = load_config(root / "sftpwarden.yaml")
@@ -87,10 +89,29 @@ def test_init_user_schema_option_and_command_first_key_flow(tmp_path: Path, monk
 
     v1_result = runner.invoke(
         app,
-        ["init", "simple", "--root", str(v1_root), "--user-schema", "1", "--yes"],
+        [
+            "init",
+            "--no-password-manager",
+            "simple",
+            "--root",
+            str(v1_root),
+            "--user-schema",
+            "1",
+            "--yes",
+        ],
     )
     v2_result = runner.invoke(
-        app, ["init", "dev", "--root", str(v2_root), "--user-schema", "2", "--yes"]
+        app,
+        [
+            "init",
+            "--no-password-manager",
+            "dev",
+            "--root",
+            str(v2_root),
+            "--user-schema",
+            "2",
+            "--yes",
+        ],
     )
     create_result = runner.invoke(
         app,
@@ -150,7 +171,9 @@ def test_user_and_named_key_cli_lifecycle(tmp_path: Path, monkeypatch) -> None:
     )
     runner = CliRunner()
 
-    init = runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    init = runner.invoke(
+        app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"]
+    )
     create = runner.invoke(
         app,
         [
@@ -267,7 +290,9 @@ def test_user_and_key_cli_error_paths_are_reported(tmp_path: Path, monkeypatch) 
     empty_import_dir.mkdir()
     runner = CliRunner()
 
-    init = runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    init = runner.invoke(
+        app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"]
+    )
     create = runner.invoke(
         app,
         [
@@ -356,7 +381,7 @@ def test_init_without_root_uses_current_directory_and_sets_active_context(
     monkeypatch.chdir(root)
     runner = CliRunner()
 
-    result = runner.invoke(app, ["init", "dev", "--yes"])
+    result = runner.invoke(app, ["init", "--no-password-manager", "dev", "--yes"])
     current = runner.invoke(app, ["context", "current"])
 
     assert result.exit_code == 0, result.output
@@ -395,7 +420,7 @@ def test_deploy_uses_active_local_context_and_builds_compose(tmp_path: Path, mon
     root.mkdir()
     monkeypatch.chdir(root)
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--yes"])
 
     result = runner.invoke(app, ["deploy", "--dry-run"])
     output = " ".join(result.output.split())
@@ -409,7 +434,7 @@ def test_plan_explains_detected_changes_will_be_applied(tmp_path: Path, monkeypa
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
     runner.invoke(
         app,
         [
@@ -436,7 +461,7 @@ def test_plan_explains_detected_config_changes_require_deploy(tmp_path: Path, mo
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
     runner.invoke(app, ["config", "server.port", "2200"])
 
     result = runner.invoke(app, ["plan"])
@@ -453,7 +478,7 @@ def test_plan_json_reports_detected_config_changes(tmp_path: Path, monkeypatch) 
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
     runner.invoke(app, ["config", "server.port", "2200"])
 
     result = runner.invoke(app, ["plan", "--json"])
@@ -470,7 +495,7 @@ def test_config_command_reads_and_updates_project_config(tmp_path: Path, monkeyp
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
 
     read_result = runner.invoke(app, ["config", "server.port"])
     null_result = runner.invoke(app, ["config", "provider.dsn"])
@@ -497,7 +522,7 @@ def test_config_string_fields_keep_numeric_cli_values_as_strings(
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
 
     root_update = runner.invoke(app, ["config", "isolation.root_permissions", "755"])
     upload_update = runner.invoke(app, ["config", "isolation.upload_permissions", "750"])
@@ -513,7 +538,7 @@ def test_config_project_name_renames_active_context(tmp_path: Path, monkeypatch)
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
 
     result = runner.invoke(app, ["config", "project.name", "dev2"])
     current = runner.invoke(app, ["context", "current"])
@@ -531,7 +556,7 @@ def test_context_name_updates_registry_and_project_config(tmp_path: Path, monkey
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
 
     result = runner.invoke(app, ["context", "name", "dev2"])
     registry = load_registry()
@@ -548,7 +573,7 @@ def test_context_root_migrates_project_files(tmp_path: Path, monkeypatch) -> Non
     old_root = tmp_path / "old-project"
     new_root = tmp_path / "new-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(old_root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(old_root), "--yes"])
 
     result = runner.invoke(
         app,
@@ -569,7 +594,7 @@ def test_context_type_converts_between_local_and_remote(tmp_path: Path, monkeypa
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
 
     remote_result = runner.invoke(
         app,
@@ -602,6 +627,7 @@ def test_context_type_warns_when_installed_watcher_has_no_local_sync_targets(
         app,
         [
             "init",
+            "--no-password-manager",
             "prod",
             "--remote",
             "deploy@example.com:/opt/sftpwarden",
@@ -627,7 +653,7 @@ def test_manual_project_name_change_reconciles_registered_context(
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
     config = load_config(root / "sftpwarden.yaml")
     config.project.name = "manual"
     write_config(root / "sftpwarden.yaml", config)
@@ -679,6 +705,7 @@ def test_init_sql_provider_can_create_missing_table(tmp_path: Path, monkeypatch)
         app,
         [
             "init",
+            "--no-password-manager",
             "sql-dev",
             "--root",
             str(root),
@@ -719,6 +746,7 @@ def test_init_sql_provider_can_abort_when_table_is_missing(tmp_path: Path, monke
         app,
         [
             "init",
+            "--no-password-manager",
             "sql-dev",
             "--root",
             str(root),
@@ -836,7 +864,16 @@ def test_provider_schema_cli_show_migrate_keys_alias_and_errors(
 
     init = runner.invoke(
         app,
-        ["init", "simple", "--root", str(root), "--user-schema", "1", "--yes"],
+        [
+            "init",
+            "--no-password-manager",
+            "simple",
+            "--root",
+            str(root),
+            "--user-schema",
+            "1",
+            "--yes",
+        ],
     )
     create = runner.invoke(
         app,
@@ -908,7 +945,16 @@ def test_config_user_schema_change_requires_confirmation_and_defers_migration(
 
     init = runner.invoke(
         app,
-        ["init", "simple", "--root", str(root), "--user-schema", "1", "--yes"],
+        [
+            "init",
+            "--no-password-manager",
+            "simple",
+            "--root",
+            str(root),
+            "--user-schema",
+            "1",
+            "--yes",
+        ],
     )
     create = runner.invoke(
         app,
@@ -951,7 +997,9 @@ def test_config_user_schema_change_without_migration_does_not_prompt(
     root = tmp_path / "v2-project"
     runner = CliRunner()
 
-    init = runner.invoke(app, ["init", "advanced", "--root", str(root), "--yes"])
+    init = runner.invoke(
+        app, ["init", "--no-password-manager", "advanced", "--root", str(root), "--yes"]
+    )
     update = runner.invoke(app, ["config", "provider.user_schema", "3", "--context", "advanced"])
 
     assert init.exit_code == 0, init.output
@@ -974,7 +1022,16 @@ def test_deploy_applies_manual_user_schema_change_before_deployment(
 
     init = runner.invoke(
         app,
-        ["init", "simple", "--root", str(root), "--user-schema", "1", "--yes"],
+        [
+            "init",
+            "--no-password-manager",
+            "simple",
+            "--root",
+            str(root),
+            "--user-schema",
+            "1",
+            "--yes",
+        ],
     )
     create = runner.invoke(
         app,
@@ -1019,7 +1076,19 @@ def test_deploy_can_cancel_pending_user_schema_migration(
         lambda *_args, **_kwargs: pytest.fail("deploy should not run"),
     )
 
-    runner.invoke(app, ["init", "simple", "--root", str(root), "--user-schema", "1", "--yes"])
+    runner.invoke(
+        app,
+        [
+            "init",
+            "--no-password-manager",
+            "simple",
+            "--root",
+            str(root),
+            "--user-schema",
+            "1",
+            "--yes",
+        ],
+    )
     runner.invoke(
         app,
         [
@@ -1061,7 +1130,19 @@ def test_deploy_equivalent_dry_runs_report_pending_user_schema_migration(
     root = tmp_path / "v1-project"
     runner = CliRunner()
 
-    runner.invoke(app, ["init", "simple", "--root", str(root), "--user-schema", "1", "--yes"])
+    runner.invoke(
+        app,
+        [
+            "init",
+            "--no-password-manager",
+            "simple",
+            "--root",
+            str(root),
+            "--user-schema",
+            "1",
+            "--yes",
+        ],
+    )
     runner.invoke(
         app,
         [
@@ -1148,7 +1229,17 @@ def test_deploy_equivalents_apply_pending_user_schema_migration_with_backup(
 
     kube_root = tmp_path / "kube-project"
     runner.invoke(
-        app, ["init", "kube-schema", "--root", str(kube_root), "--user-schema", "1", "--yes"]
+        app,
+        [
+            "init",
+            "--no-password-manager",
+            "kube-schema",
+            "--root",
+            str(kube_root),
+            "--user-schema",
+            "1",
+            "--yes",
+        ],
     )
     kube_config = load_config(kube_root / "sftpwarden.yaml")
     write_config(
@@ -1168,7 +1259,17 @@ def test_deploy_equivalents_apply_pending_user_schema_migration_with_backup(
 
     helm_root = tmp_path / "helm-project"
     runner.invoke(
-        app, ["init", "helm-schema", "--root", str(helm_root), "--user-schema", "1", "--yes"]
+        app,
+        [
+            "init",
+            "--no-password-manager",
+            "helm-schema",
+            "--root",
+            str(helm_root),
+            "--user-schema",
+            "1",
+            "--yes",
+        ],
     )
     helm_config = load_config(helm_root / "sftpwarden.yaml")
     write_config(
@@ -1248,7 +1349,7 @@ def test_validate_json_reports_config_and_provider(tmp_path: Path, monkeypatch) 
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
 
     result = runner.invoke(app, ["validate", "--config", str(root / "sftpwarden.yaml"), "--json"])
     data = json.loads(result.output)
@@ -1300,9 +1401,11 @@ def test_context_registry_commands_cover_show_list_default_clear_and_remove(
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
 
-    add_result = runner.invoke(app, ["context", "add", "qa", "--root", str(root), "--yes"])
+    add_result = runner.invoke(
+        app, ["context", "add", "--no-password-manager", "qa", "--root", str(root), "--yes"]
+    )
     list_result = runner.invoke(app, ["context", "ls", "--json"])
     show_result = runner.invoke(app, ["context", "show", "--name", "qa"])
     default_result = runner.invoke(app, ["context", "default", "qa"])
@@ -1330,8 +1433,18 @@ def test_context_ls_prunes_manually_deleted_context_folder(
     stale_root = tmp_path / "stale-project"
     live_root = tmp_path / "live-project"
     runner = CliRunner()
-    assert runner.invoke(app, ["init", "stale", "--root", str(stale_root), "--yes"]).exit_code == 0
-    assert runner.invoke(app, ["init", "live", "--root", str(live_root), "--yes"]).exit_code == 0
+    assert (
+        runner.invoke(
+            app, ["init", "--no-password-manager", "stale", "--root", str(stale_root), "--yes"]
+        ).exit_code
+        == 0
+    )
+    assert (
+        runner.invoke(
+            app, ["init", "--no-password-manager", "live", "--root", str(live_root), "--yes"]
+        ).exit_code
+        == 0
+    )
     shutil.rmtree(stale_root)
 
     result = runner.invoke(app, ["context", "ls", "--json"])
@@ -1402,7 +1515,7 @@ def test_info_compose_refresh_and_sync_json_commands(tmp_path: Path, monkeypatch
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
 
     def fake_refresh_context(entry, *, dry_run=False):
         return f"{entry.name} dry_run={dry_run}"
@@ -1483,7 +1596,7 @@ def test_user_add_hashes_plaintext_password(tmp_path: Path, monkeypatch) -> None
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
 
     result = runner.invoke(
         app,
@@ -1512,7 +1625,7 @@ def test_user_add_public_key_does_not_prompt_for_password(tmp_path: Path, monkey
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
 
     result = runner.invoke(
         app,
@@ -1540,7 +1653,7 @@ def test_user_add_accepts_existing_password_hash(tmp_path: Path, monkeypatch) ->
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
     password_hash = VALID_HASH
 
     result = runner.invoke(
@@ -1567,7 +1680,7 @@ def test_user_add_stores_comment(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
 
     result = runner.invoke(
         app,
@@ -1595,7 +1708,7 @@ def test_user_show_accepts_config_path(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
     runner.invoke(
         app,
         [
@@ -1624,7 +1737,7 @@ def test_user_add_runs_real_refresh_by_default(tmp_path: Path, monkeypatch) -> N
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
     calls: list[bool] = []
 
     def fake_refresh_context(entry, *, dry_run=False):
@@ -1655,7 +1768,7 @@ def test_user_update_changes_uid_gid_and_upload_dir(tmp_path: Path, monkeypatch)
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
     password_hash = VALID_HASH
     runner.invoke(
         app,
@@ -1702,7 +1815,7 @@ def test_user_update_comment_only_does_not_refresh(tmp_path: Path, monkeypatch) 
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
     runner.invoke(
         app,
         [
@@ -1748,7 +1861,7 @@ def test_user_add_rejects_password_and_hash_together(tmp_path: Path, monkeypatch
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
 
     result = runner.invoke(
         app,
@@ -1774,7 +1887,7 @@ def test_user_remove_can_delete_user_files(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "dev-project"
     runner = CliRunner()
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"])
     runner.invoke(
         app,
         [

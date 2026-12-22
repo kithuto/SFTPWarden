@@ -71,7 +71,9 @@ sftpwarden context current
 remembers which project you are administering. The final command should identify
 `demo` as the active context.
 
-`--yes` accepts initialization defaults. YAML is the built-in user provider,
+In the 1.5 development CLI, answer the [password manager prompt](cli/init.md)
+even with `--yes`. Keep the master separate from Alice's password and save
+the recovery code when it appears. YAML is the built-in user provider,
 so a fresh installation needs no provider option. This tutorial assumes that
 default has not been changed.
 

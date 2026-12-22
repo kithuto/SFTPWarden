@@ -112,7 +112,7 @@ class UserSchemaV2(UserSchema):
 
     def csv_fieldnames(self) -> list[str]:
         """Return schema v2 CSV fieldnames."""
-        return list(CSV_V2_FIELDNAMES)
+        return [*CSV_V2_FIELDNAMES, "account_id"]
 
     def detect_csv(self, fieldnames: list[str]) -> bool:
         """Return whether CSV fieldnames appear to be schema v2."""
@@ -129,6 +129,7 @@ class UserSchemaV2(UserSchema):
         keys = [SFTPUserKey.model_validate(raw_key) for raw_key in raw_keys]
         return SFTPUser(
             username=row["username"],
+            account_id=row.get("account_id") or None,
             public_keys=[],
             keys=keys,
             password_hash=row.get("password_hash") or None,

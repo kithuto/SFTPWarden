@@ -15,6 +15,7 @@ from sftpwarden.providers.sql import (
     SQL_USER_KEY_COLUMNS,
     create_sql_user_keys_table_if_missing_statement,
     create_sql_users_table_statement,
+    has_identity,
     schema_uses_key_table,
     sql_columns,
     sql_select_user_keys_query,
@@ -72,9 +73,34 @@ class SQLiteProvider(FileProvider):
                     ),
                 ) from exc
 
+    def prepare_identity(self) -> None:
+        """Add a nullable column to an existing table without rewriting user records."""
+        self.require_writable()
+        table = self.config.table
+        validate_sql_table(table)
+        with (
+            self.writer_lock(),
+            closing(self._connect(self.ensure_exists(), write=True)) as connection,
+        ):
+            try:
+                connection.execute("begin immediate")
+                if not has_identity(connection.cursor(), table):
+                    connection.execute(f"alter table {table} add column account_id text")
+                    connection.execute(
+                        f"create unique index {table}_account_id on {table}(account_id)"
+                    )
+                connection.commit()
+            except sqlite3.DatabaseError:
+                raise ProviderError("Unable to prepare SQLite account identities.") from None
+
     def _read_users(self, connection: sqlite3.Connection, schema_version: int) -> ProviderUsers:
+        self.identity_supported = schema_version == 3 or has_identity(
+            connection.cursor(), self.config.table
+        )
         rows = connection.execute(
-            sql_select_users_query(self.config.table, schema_version)
+            sql_select_users_query(
+                self.config.table, schema_version, identity=self.identity_supported
+            )
         ).fetchall()
         self.sql_reader = self.sql_credentials(connection.cursor())
         keys = None
@@ -306,7 +332,7 @@ class SQLiteProvider(FileProvider):
 
 def _sqlite_v3(connection: sqlite3.Connection, table: str) -> bool:
     columns = {row[1] for row in connection.execute(f"pragma table_info({table})")}
-    if not columns.intersection(set(sql_columns(3)) - set(SQL_USER_COLUMNS)):
+    if not columns.intersection(set(sql_columns(3)) - set(sql_columns(1, True))):
         return False
     if not set(sql_columns(3)).issubset(columns):
         raise ProviderError("Incomplete SQLite v3 storage.")
@@ -319,10 +345,10 @@ def _rebuild_sqlite_users(connection: sqlite3.Connection, table: str) -> None:
     columns = tuple(row[1] for row in connection.execute(f"pragma table_info({table})"))
     extra = connection.execute(
         "select 1 from sqlite_master where tbl_name=? and type in ('index','trigger') "
-        "and sql is not null",
-        (table,),
+        "and sql is not null and sql<>?",
+        (table, f"CREATE UNIQUE INDEX {table}_account_id on {table}(account_id)"),
     ).fetchone()
-    if columns != SQL_USER_COLUMNS or extra:
+    if columns not in (SQL_USER_COLUMNS, sql_columns(1, True)) or extra:
         raise ProviderError("Custom SQLite storage requires an upstream migration.")
     # All rows are republished from the locked snapshot. DDL rolls back with the data.
     connection.execute(f"drop table {table}")
@@ -386,17 +412,20 @@ def upsert_sqlite_users(
         if uses_key_table:
             replace_sqlite_user_keys(connection, table, users)
         return
-    columns = ", ".join(sql_columns(schema_version))
-    placeholders = ", ".join(["?"] * len(sql_columns(schema_version)))
+    identity = any(u.account_id for u in users.users)
+    selected = sql_columns(schema_version, identity)
+    columns = ", ".join(selected)
+    placeholders = ", ".join(["?"] * len(selected))
     updates = ", ".join(
-        f"{column}=excluded.{column}"
-        for column in sql_columns(schema_version)
-        if column != "username"
+        f"{column}=excluded.{column}" for column in selected if column != "username"
     )
     connection.executemany(
         f"insert into {table} ({columns}) values ({placeholders}) "  # noqa: S608
         f"on conflict(username) do update set {updates}",
-        [sqlite_user_row(user, schema_version, credentials) for user in users.users],
+        [
+            sqlite_user_row(user, schema_version, credentials, identity=identity)
+            for user in users.users
+        ],
     )
     if uses_key_table:
         replace_sqlite_user_keys(connection, table, users)
@@ -455,7 +484,11 @@ def delete_missing_sqlite_users(
 
 
 def sqlite_user_row(
-    user: SFTPUser, schema_version: int = 1, credentials: SQLCredentials | None = None
+    user: SFTPUser,
+    schema_version: int = 1,
+    credentials: SQLCredentials | None = None,
+    *,
+    identity: bool = False,
 ) -> tuple[Any, ...]:
     """Convert a user to SQLite row values.
 
@@ -469,7 +502,7 @@ def sqlite_user_row(
     tuple[Any, ...]
         SQLite-compatible row values.
     """
-    row = list(sql_user_row(user, schema_version, credentials))
+    row = list(sql_user_row(user, schema_version, credentials, identity=identity))
     row[7] = int(row[7])
     return tuple(row)
 

@@ -106,6 +106,20 @@ def remove_context_with_cleanup(
         ) from exc
 
     local_root_shared = _local_root_shared(registry, name, entry)
+    from sftpwarden.services.manager_storage import LocalStore, manager_for
+    from sftpwarden.services.password_manager import Manager
+
+    stores = []
+    if not local_root_shared and entry.root:
+        root = Path(entry.root).resolve()
+        stores.append(Manager(LocalStore(root), str(root)))
+    if delete_remote and entry.remote:
+        stores.append(manager_for(entry))
+    if any(store.state.vault or store.state.batch for store in stores):
+        raise ContextError(
+            "The project contains protected password material. Back it up and review "
+            "'context password-manager delete --dry-run' or cancel staged FTP before removal."
+        )
     remote_messages = cleanup_remote_project(entry, runner=runner) if delete_remote else []
     local_runtime_messages: list[str] = []
     removed_local_root: Path | None = None

@@ -79,9 +79,10 @@ class FolderTarget:
         deployed = kubernetes_runtime_config(config) if self.cluster else config
         self.deployment = runtime_config_fingerprints(deployed)[1]
 
-    def command(self) -> list[str]:
+    def command(self, *, credentials: bool = False, writer: bool = False) -> list[str]:
         """Select a non-interactive runtime over Compose, SSH or kubectl."""
-        worker = ["python", "-m", "sftpwarden.runtime.folder_operation"]
+        module = "credential_operation" if credentials else "folder_operation"
+        worker = ["python", "-m", "sftpwarden.runtime." + module]
         if self.cluster:
             name = kubernetes_resource_name(self.config.kubernetes.release) + "-0"
             return kubectl_command(
@@ -92,6 +93,27 @@ class FolderTarget:
         remote = self.entry.remote
         compose = remote.compose_file if remote else self.config.docker.compose_file
         command = ["docker", "compose", "-f", compose, "exec", "-T", "sftpwarden", *worker]
+        if writer and remote:
+            from sftpwarden.config import FILE_PROVIDER_TYPES
+            from sftpwarden.utils.constants import CONTAINER_PROVIDER_DATA_DIR
+
+            command = [
+                "docker",
+                "compose",
+                "-f",
+                compose,
+                "run",
+                "--rm",
+                "--no-deps",
+                "-T",
+                "--entrypoint",
+                "python",
+            ]
+            if self.config.provider.type in FILE_PROVIDER_TYPES:
+                if str(Path(self.config.provider.path).parent) != CONTAINER_PROVIDER_DATA_DIR:
+                    raise RuntimeError("Deploy the dedicated provider directory before editing.")
+                command.extend(["-v", f"./provider:{CONTAINER_PROVIDER_DATA_DIR}:rw"])
+            command.extend(["sftpwarden", *worker[1:], "--writer"])
         if remote:
             return [
                 *ssh_base_command(remote),

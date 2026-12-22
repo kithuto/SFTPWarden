@@ -11,6 +11,7 @@ from sftpwarden.providers.sql import (
     create_sql_user_keys_table_if_missing_statement,
     delete_missing_sql_users,
     delete_sql_user,
+    has_identity,
     prepare_sql_v3,
     publish_sql_v3,
     replace_sql_user_keys_for_user,
@@ -39,8 +40,9 @@ def read_locked_users(
     validate_sql_table(table)
     where = " where username = %s" if username is not None else ""
     params = [username] if username is not None else None
+    columns = sql_columns(schema_version, schema_version < 3 and has_identity(cursor, table))
     cursor.execute(
-        f"select {', '.join(sql_columns(schema_version))} from {table}{where} "  # noqa: S608
+        f"select {', '.join(columns)} from {table}{where} "  # noqa: S608
         "order by username for update",
         params,
     )
@@ -99,9 +101,10 @@ def mutate_sql_user(
         delete_sql_user(cursor, table, username, schema_version=current.schema_version)
     elif not any(user.username == username for user in current.users):
         # A concurrent insert must conflict, never become an unconditional UPSERT.
+        columns = sql_columns(current.schema_version, replacement.account_id is not None)
         cursor.execute(
-            f"insert into {table} ({', '.join(sql_columns(current.schema_version))}) "  # noqa: S608
-            f"values ({', '.join(['%s'] * len(sql_columns(current.schema_version)))})",
+            f"insert into {table} ({', '.join(columns)}) "  # noqa: S608
+            f"values ({', '.join(['%s'] * len(columns))})",
             sql_user_row(replacement, current.schema_version, credentials),
         )
         if schema_uses_key_table(current.schema_version):

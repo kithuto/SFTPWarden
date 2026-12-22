@@ -142,11 +142,21 @@ def unique_mounts(mounts: list[DockerComposeMount]) -> list[DockerComposeMount]:
 
 def docker_watcher_project_volumes() -> list[DockerComposeMount]:
     """Return Docker bind mounts for watched local project roots."""
-    return [
-        docker_bind_mount(expand_path(context.root), docker_context_root(context))
-        for context in docker_watcher_remote_contexts()
-        if context.root
-    ]
+    from sftpwarden.services.manager_storage import DIRECTORY
+
+    mounts = []
+    for context in docker_watcher_remote_contexts():
+        if not context.root:
+            continue
+        root = expand_path(context.root)
+        store = root / DIRECTORY
+        if store.is_symlink() or store.exists():
+            raise ContextError(
+                f"Cannot mount a local password manager in the Docker watcher for {context.name}.",
+                suggestion="Use a separate local-sync root or the native watcher.",
+            )
+        mounts.append(docker_bind_mount(root, docker_context_root(context)))
+    return mounts
 
 
 def docker_watcher_ssh_volumes() -> list[DockerComposeMount]:

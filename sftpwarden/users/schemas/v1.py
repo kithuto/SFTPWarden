@@ -75,7 +75,7 @@ class UserSchemaV1(UserSchema):
 
     def csv_fieldnames(self) -> list[str]:
         """Return schema v1 CSV fieldnames."""
-        return list(CSV_V1_FIELDNAMES)
+        return [*CSV_V1_FIELDNAMES, "account_id"]
 
     def detect_csv(self, fieldnames: list[str]) -> bool:
         """Return whether CSV fieldnames appear to be schema v1."""
@@ -88,6 +88,7 @@ class UserSchemaV1(UserSchema):
         ]
         return SFTPUser(
             username=row["username"],
+            account_id=row.get("account_id") or None,
             public_keys=public_keys,
             password_hash=row.get("password_hash") or None,
             uid=int(row["uid"]) if row.get("uid") else None,

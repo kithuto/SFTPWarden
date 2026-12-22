@@ -8,10 +8,47 @@ For a first local trial, use the password setup in
 [Getting Started](getting-started.md). Before sharing a server, test SSH keys,
 restrict the networks that can reach it and make a verified backup.
 
+## Administrator password storage
+
+The 1.5 management CLI keeps a separate encrypted store per destination.
+Local and SSH administrators share the private `.sftpwarden-manager/context.json`
+under the managed project root. Use a private project root and the same
+administrative OS account. The directory uses mode 0700 and the file 0600.
+Keep both outside data, provider and watcher mounts. In Kubernetes and Helm
+the CLI uses a separate `<release>-password-manager` Secret and checks its
+resource version before replacement. Reserve get, create and update rights
+for trusted administrators. The decoded payload must fit within 1 MiB.
+Keep this Secret across redeployments. Never grant the runtime those rights.
+
+The Docker watcher rejects a local-sync root containing a retained local
+password manager. Use a separate working directory or a native watcher.
+Keep master, recovery and account password files outside watched roots.
+
+Destination administrators can reset or delete the live store after review.
+Reading one current password also requires the master or a live authorized
+device. Anyone with a copy can try guesses offline. Prefer a unique, long
+passphrase and store the recovery code independently. A weak value requires
+explicit confirmation. An empty value is invalid.
+
+Envelope v1 uses the management installation's cryptography library with
+Argon2id support. A random 16-byte salt, 64 MiB of memory, three passes and
+four lanes derive each wrapping key. The master and recovery code separately
+wrap the random 256-bit data key. AES-256-GCM uses random 96-bit nonces and
+binds entries to their context, generation, account ID, name, scope and
+credential revision. The encrypted store authenticates its record index.
+The CLI rejects unknown envelope versions. A new cost profile requires a
+versioned reader and explicit re-encryption. See the OWASP guidance on
+[password derivation](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+and [secret management](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html).
+
 ## Defaults
 
 - Users and secrets are not baked into Docker images.
 - Plaintext passwords are rejected in provider data.
+- The 1.5 development [password manager](cli/users.md#administrator-password-manager)
+  holds a separate recoverable copy for administrator-issued passwords.
+  The provider verifier remains the login authority. Protect the management
+  host, its SSH credentials and cluster permissions independently.
 - `sftpwarden user create alice` prompts privately and stores a password hash.
 - Host keys, user data and UID/GID state are persisted outside the image.
 - Removed users are disabled; their data is not deleted.

@@ -389,6 +389,21 @@ def deploy(
     """
     try:
         entry = resolve_context(context_name=context, reconcile_config=True, read_only=dry_run)
+        from sftpwarden.cli_commands.ftp_activation import deploy_check
+        from sftpwarden.cli_commands.manager_input import terminal
+
+        if (
+            not dry_run
+            and not yes
+            and not json_output
+            and terminal()
+            and not entry.manager_opt_out_pending
+        ):
+            from sftpwarden.cli_commands.manager import upgrade_contexts
+
+            upgrade_contexts(True)
+
+        ftp_plan = deploy_check(entry, dry_run=dry_run, unattended=yes or json_output)
         upgrade = prepare_upgrade(entry, dry_run=dry_run, yes=yes, json_output=json_output)
         if not dry_run:
             begin_upgrade(entry, upgrade)
@@ -405,6 +420,7 @@ def deploy(
                     {
                         "dry_run": True,
                         "plan": plan_data.as_dict(),
+                        **({"ftp": ftp_plan} if ftp_plan else {}),
                         "upgrade": upgrade.as_dict(),
                         "provider_schema": (
                             schema_result.as_dict() if schema_result is not None else None
@@ -423,13 +439,24 @@ def deploy(
                 console.print(f"Backup: {schema_result.backup_path}")
         with terminal_status(f"Deploying context {entry.name}"):
             output = deploy_context(entry)
+            if entry.manager_opt_out_pending:
+                from sftpwarden.cli_commands.manager_input import Enrollment, enroll_existing
+                from sftpwarden.contexts import register_context
+
+                enroll_existing(entry, Enrollment(off=True))
+                entry.manager_opt_out_pending = False
+                register_context(entry)
             upgraded = complete_upgrade(entry, upgrade)
+        from sftpwarden.services.identity_upgrade import attempt
+
+        identities = attempt(entry, deployed=True)
         if json_output:
             print_json(
                 {
                     "dry_run": False,
                     "result": output,
                     "upgrade": upgraded,
+                    **({"account_id_upgrade": identities} if identities != "current" else {}),
                     "plan": plan_data.as_dict(),
                     "provider_schema": (
                         schema_result.as_dict() if schema_result is not None else None
@@ -438,6 +465,8 @@ def deploy(
             )
             return
         print_success(output)
+        if identities != "current":
+            typer.echo(f"Account IDs for {entry.name}: {identities}.")
         notify_update()
     except SFTPWardenError as exc:
         handle_error(exc)

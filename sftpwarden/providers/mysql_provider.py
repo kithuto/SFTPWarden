@@ -15,6 +15,8 @@ from sftpwarden.providers.sql import (
     delete_missing_sql_users,
     delete_sql_user,
     execute_validated_sql,
+    has_identity,
+    prepare_identity_column,
     prepare_key_table,
     prepare_sql_v3,
     publish_sql_v3,
@@ -71,8 +73,10 @@ class PyMySQLProvider(BaseProvider):
             with connection.cursor() as cursor:
                 cursor.execute("set transaction isolation level repeatable read")
                 cursor.execute("start transaction with consistent snapshot, read only")
+                if self.config.user_schema < 3 and not self.config.query:
+                    self.identity_supported = has_identity(cursor, self.config.table)
                 query = self.config.query or sql_select_users_query(
-                    self.config.table, self.config.user_schema
+                    self.config.table, self.config.user_schema, identity=self.identity_supported
                 )
                 if self.config.query:
                     validate_sql_read_query(query)
@@ -227,6 +231,12 @@ class PyMySQLProvider(BaseProvider):
             raise
         finally:
             connection.close()
+
+    @private_database_errors
+    def prepare_identity(self) -> None:
+        """Add nullable IDs without upgrading the configured provider schema."""
+        self.require_writable()
+        self._checked_mutation(lambda cursor: prepare_identity_column(cursor, self.config.table))
 
     @private_database_errors
     def mutate_user(

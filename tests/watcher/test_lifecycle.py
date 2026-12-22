@@ -74,7 +74,9 @@ def test_watcher_install_is_idempotent_and_can_replace(
 ) -> None:
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     runner = CliRunner()
-    init = runner.invoke(app, ["init", "dev", "--root", str(tmp_path / "project"), "--yes"])
+    init = runner.invoke(
+        app, ["init", "--no-password-manager", "dev", "--root", str(tmp_path / "project"), "--yes"]
+    )
     assert init.exit_code == 0, init.output
 
     first = runner.invoke(
@@ -510,7 +512,9 @@ def test_watcher_status_json_reports_state_and_targets(
 ) -> None:
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     runner = CliRunner()
-    init = runner.invoke(app, ["init", "dev", "--root", str(tmp_path / "project"), "--yes"])
+    init = runner.invoke(
+        app, ["init", "--no-password-manager", "dev", "--root", str(tmp_path / "project"), "--yes"]
+    )
     assert init.exit_code == 0, init.output
     runner.invoke(app, ["watcher", "install", "--watcher", "systemd", "--yes", "--no-activate"])
 
@@ -528,7 +532,9 @@ def test_watcher_uninstall_clears_global_metadata(
 ) -> None:
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     runner = CliRunner()
-    init = runner.invoke(app, ["init", "dev", "--root", str(tmp_path / "project"), "--yes"])
+    init = runner.invoke(
+        app, ["init", "--no-password-manager", "dev", "--root", str(tmp_path / "project"), "--yes"]
+    )
     assert init.exit_code == 0, init.output
     runner.invoke(app, ["watcher", "install", "--watcher", "systemd", "--yes", "--no-activate"])
 
@@ -543,7 +549,9 @@ def test_systemd_watcher_install_plan_uses_sudo(
 ) -> None:
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     runner = CliRunner()
-    init = runner.invoke(app, ["init", "dev", "--root", str(tmp_path / "project"), "--yes"])
+    init = runner.invoke(
+        app, ["init", "--no-password-manager", "dev", "--root", str(tmp_path / "project"), "--yes"]
+    )
     assert init.exit_code == 0, init.output
 
     result = runner.invoke(
@@ -577,6 +585,7 @@ def test_context_add_remote_local_sync_auto_installs_watcher(
         [
             "context",
             "add",
+            "--no-password-manager",
             "prod",
             "deploy@example.com:/opt/sftpwarden",
             "--root",
@@ -731,6 +740,17 @@ def test_sync_target_uses_native_ssh_on_windows(
     assert rendered.startswith("ssh ")
     assert " -p 22 " in rendered
     assert "rsync" not in rendered
+
+
+def test_docker_watcher_protects_retained_local_store(tmp_path, monkeypatch):
+    from sftpwarden.services.manager_storage import DIRECTORY
+
+    entry = local_context("retained", tmp_path, ProviderType.YAML, critical=False)
+    monkeypatch.setattr(docker_backend, "docker_watcher_remote_contexts", lambda: [entry])
+    assert docker_backend.docker_watcher_project_volumes()
+    (tmp_path / DIRECTORY).mkdir(mode=0o700)
+    with pytest.raises(ContextError, match="password manager"):
+        docker_backend.docker_watcher_project_volumes()
 
 
 def test_docker_watcher_ignores_context_without_remote(

@@ -16,6 +16,8 @@ from sftpwarden.config import (
 from sftpwarden.providers import provider_from_config
 from sftpwarden.providers.schema import SQL_PROVIDERS, require_configured_schema
 from sftpwarden.services.backup_inventory import Inventory, validate_inventory
+from sftpwarden.services.manager_recovery import validate as validate_manager
+from sftpwarden.services.password_manager import State
 from sftpwarden.services.provider_transfer import deserialize_users
 from sftpwarden.users import ProviderUsers
 from sftpwarden.users.policy import canonical_users
@@ -33,6 +35,7 @@ class ValidatedBackup:
     users: ProviderUsers
     members: Inventory
     provider_destination: str | None = None
+    manager: State | None = None
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -147,4 +150,5 @@ def validate_backup_manifest(
         users=users,
         members=manifest["members"] if manifest["schema_version"] == 2 else {},
         provider_destination=destination,
+        manager=validate_manager(manifest),
     )

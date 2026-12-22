@@ -78,6 +78,17 @@ def test_folder_lifecycle(policy_image, tmp_path, cleanup_stack, unique_name):  
         )
     )
     entry = local_context(unique_name, root, config.provider.type)
+    import json
+    import secrets
+    import tarfile
+
+    from sftpwarden.security.vault import Vault
+    from sftpwarden.services.manager_recovery import validate
+    from sftpwarden.services.manager_storage import manager_for
+
+    manager = manager_for(entry)
+    vault, _, _ = Vault.create(manager.state.context, secrets.token_urlsafe(24))
+    manager.install(vault, "setup")
     start()
     service = FolderService(entry)
     backup = root / "safety.tar.gz"
@@ -138,6 +149,8 @@ def test_folder_lifecycle(policy_image, tmp_path, cleanup_stack, unique_name):  
     result = service.resume("acme", held["operation_id"], backup=backup)
     assert service.resume("acme", held["operation_id"])["outcome"] == "complete"
     verify_fresh(backup, policy_image, key, document, b"updated")
+    with tarfile.open(backup) as archive:
+        assert validate(json.load(archive.extractfile("manifest.json"))).vault == vault
     assert backup.exists() and result["outcome"] == "complete"
     with pytest.raises((EOFError, ConnectionError)):
         alice.get(document)

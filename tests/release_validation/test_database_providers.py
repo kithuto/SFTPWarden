@@ -146,6 +146,7 @@ def init_when_database_is_ready(
     while time.monotonic() < deadline:
         last = cli.run(
             "init",
+            "--no-password-manager",
             case.provider,
             "--root",
             root,
@@ -289,6 +290,7 @@ def test_external_database_init_without_dsn_is_actionable(cli: ReleaseCli, tmp_p
     assert_failed(
         cli.run(
             "init",
+            "--no-password-manager",
             "pg",
             "--provider",
             "postgresql",

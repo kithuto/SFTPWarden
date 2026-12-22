@@ -36,6 +36,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+devices = ["keyring>=25"]
 dev = [
   "build",
   "mypy>=1.15",

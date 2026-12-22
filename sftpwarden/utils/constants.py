@@ -34,6 +34,7 @@ PROJECT_CONFIG_PATHS = [
     "auth.allow_password",
     "auth.recommended",
     "auth.password_hash_scheme",
+    "ftp.enable_for_all_users",
     "isolation.mode",
     "isolation.upload_dir",
     "isolation.root_owner",

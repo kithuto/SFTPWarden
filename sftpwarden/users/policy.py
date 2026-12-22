@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -47,6 +48,8 @@ def canonical_user(
 ) -> SFTPUser:
     """Resolve inheritance before applying private defaults or writing a provider."""
     if previous:
+        if previous.account_id and previous.account_id != user.account_id:
+            raise ProviderError("An existing account identity cannot be removed or replaced.")
         if previous.password_scope == "ftp_only" and user.password_scope != "ftp_only":
             raise ProviderError("Changing FTP-only scope requires explicit credential replacement.")
         if previous.detached and user.shared_folder and not user.disabled:
@@ -69,15 +72,34 @@ def canonical_users(
     users: ProviderUsers, config: SFTPWardenConfig | None, *, previous: ProviderUsers | None = None
 ) -> ProviderUsers:
     """Resolve all bindings before validating or publishing a replacement."""
+    if previous:
+        names = {u.account_id: u.username for u in previous.users if u.account_id}
+        if any(u.account_id in names and names[u.account_id] != u.username for u in users.users):
+            raise ProviderError("An account identity cannot be transferred to another username.")
     if users.schema_version < 3:
         if previous and previous.schema_version == 3:
             raise ProviderError("Cannot downgrade schema v3.")
+        if previous:
+            ids = {u.username: u.account_id for u in previous.users if u.account_id}
+            if any(u.username in ids and ids[u.username] != u.account_id for u in users.users):
+                raise ProviderError("An existing account identity cannot be removed or replaced.")
         return users
     old = {u.username: u for u in previous.users} if previous else {}
     return ProviderUsers(
         schema_version=3,
         users=[canonical_user(u, config, previous=old.get(u.username)) for u in users.users],
     )
+
+
+def ftp_verifier(user: SFTPUser) -> str | None:
+    """Accept only complete, unlocked records qualified with the Alpine PAM service."""
+    value = user.ftp_password_hash if user.password_scope == "ftp_only" else user.password_hash
+    if value and re.fullmatch(
+        r"\$6\$(?:rounds=[1-9][0-9]{3,8}\$)?[./a-zA-Z0-9]{0,16}\$[./a-zA-Z0-9]{86}",
+        value,
+    ):
+        return value
+    return None
 
 
 def resolve_access(
@@ -116,7 +138,7 @@ def resolve_access(
         denial = "invalid_root"
     elif source == "none":
         denial = "not_selected"
-    elif not usable:
+    elif not ftp_verifier(user):
         denial = "no_password"
     elif config.ftp.transport == "off":
         denial = "transport_off"

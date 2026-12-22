@@ -35,8 +35,8 @@ def test_context_remove_command_removes_local_project_root_and_registry_entry(
     stale_root = tmp_path / "remove-me"
     live_root = tmp_path / "keep-me"
 
-    assert_ok(cli.run("init", "stale", "--root", stale_root, "--yes"))
-    assert_ok(cli.run("init", "live", "--root", live_root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "stale", "--root", stale_root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "live", "--root", live_root, "--yes"))
 
     removed = cli.run("context", "remove", "stale", "--yes")
     listed = cli.run("context", "ls", "--json")
@@ -57,10 +57,11 @@ def test_manual_remote_local_sync_folder_deletion_prunes_only_local_state(
     stale_root = tmp_path / "deleted-remote-local"
     live_root = tmp_path / "keep-local"
 
-    assert_ok(cli.run("init", "live", "--root", live_root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "live", "--root", live_root, "--yes"))
     assert_ok(
         cli.run(
             "init",
+            "--no-password-manager",
             "stale-remote",
             "--remote",
             "deploy@unreachable.invalid:/srv/sftpwarden-stale",
@@ -113,8 +114,8 @@ def test_manual_local_folder_deletion_removes_real_orphaned_docker_resources(
         encoding="utf-8",
     )
 
-    assert_ok(cli.run("init", "stale", "--root", stale_root, "--yes"))
-    assert_ok(cli.run("init", "live", "--root", live_root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "stale", "--root", stale_root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "live", "--root", live_root, "--yes"))
     label = f"{COMPOSE_WORKING_DIR_LABEL}={stale_root.resolve(strict=False)}"
 
     cleanup_stack.add(lambda: run_external(["docker", "image", "rm", "-f", image], check=False))

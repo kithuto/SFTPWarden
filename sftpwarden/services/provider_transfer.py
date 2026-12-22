@@ -31,7 +31,7 @@ from sftpwarden.users.policy import canonical_users
 from sftpwarden.users.schemas import migrate_provider_users
 from sftpwarden.users.schemas import user_schema as user_schema_for
 from sftpwarden.users.service import upsert_user
-from sftpwarden.utils.errors import ProviderError
+from sftpwarden.utils.errors import ProviderError, SFTPWardenError
 from sftpwarden.utils.files import write_private_text
 from sftpwarden.utils.state_transactions import state_transaction
 from sftpwarden.watcher import editable_sync_target, sync_target
@@ -300,6 +300,34 @@ def copy_provider_users(
     )
 
 
+def retire_imported_credentials(
+    entry: ContextEntry, before: ProviderUsers, after: ProviderUsers
+) -> str | None:
+    """Retire changed or reintroduced identities without delaying revocation."""
+    from sftpwarden.security.vault import revision
+    from sftpwarden.services.manager_storage import manager_for
+
+    old = {u.username: revision(u) for u in before.users if u.account_id}
+    new = {u.username: revision(u) for u in after.users if u.account_id}
+    changed = {name for name in old.keys() | new.keys() if old.get(name) != new.get(name)}
+    if not changed:
+        return None
+    try:
+        manager = manager_for(entry)
+        if manager.state.vault:
+            retired = {
+                name: record.revision
+                for name, record in manager.state.vault.records.items()
+                if name in changed and record.revision in (old.get(name), new.get(name))
+            }
+            if retired:
+                manager.state.withdrawn.update(retired)
+                manager.commit("import-withdraw")
+    except (SFTPWardenError, OSError):
+        return "Check password manager withdrawals before restoring any previous credentials."
+    return None
+
+
 def write_provider_users(
     *,
     entry: ContextEntry,
@@ -366,6 +394,17 @@ def write_provider_users(
                 or live.ftp != config.ftp
             ):
                 raise ProviderError("Provider configuration changed before import.")
+            if config.provider.type == ProviderType.YAML and target_schema < 3:
+                from sftpwarden.services.manager_storage import manager_for
+
+                known = {u.account_id for u in current.users if u.account_id}
+                if (
+                    any(u.account_id and u.account_id not in known for u in next_users.users)
+                    and not manager_for(entry).state.yaml_ready
+                ):
+                    raise ProviderError(
+                        "Deploy an identity-aware runtime before importing YAML IDs."
+                    )
             if schema_changed:
                 backup = write_provider_schema_backup(entry.root, current)
                 publish_schema_transition(
@@ -378,6 +417,7 @@ def write_provider_users(
                 )
             else:
                 provider.replace_if_unchanged(current, next_users)
+            withdrawal = retire_imported_credentials(entry, current, next_users)
         if not schema_changed:
             sync_output = sync_provider_file_if_needed(entry, config)
         if schema_changed:
@@ -401,6 +441,8 @@ def write_provider_users(
             )
         elif runtime_changed and not no_refresh:
             refresh_output = refresh_context(entry)
+        if withdrawal:
+            manual_action = " ".join(filter(None, (manual_action, withdrawal)))
     return ProviderMutationResult(
         source_count=len(source_users.users),
         destination_count=len(next_users.users),

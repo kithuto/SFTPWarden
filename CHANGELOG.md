@@ -14,6 +14,15 @@ independently of its number; a major release need not break existing deployments
 
 ### In development
 
+- Enable a context password manager during setup or upgrade, with encrypted
+  recovery, optional short-lived device grants and individually confirmed
+  password retrieval. Unattended setup requires protected inputs or explicit
+  opt-out. Permanent account IDs support recovery and rotation on v1, v2
+  and v3. Upgrades back up legacy providers and add missing IDs, including
+  SQL storage. Existing YAML projects wait for a compatible deployment.
+- Prepare optional FTP access per user or project, with independent SSH
+  password authorization on v3. The FTP listener remains unavailable in this build.
+
 - Review and convert a private SFTP root during a project maintenance window
   with a verified recovery archive. Detach users, inspect retained folders and
   resume interrupted work. Permanent deletion requires a separate ID and revision.

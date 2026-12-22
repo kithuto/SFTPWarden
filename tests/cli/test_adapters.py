@@ -51,7 +51,9 @@ def init_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[CliRu
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "project"
     runner = CliRunner()
-    result = runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    result = runner.invoke(
+        app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"]
+    )
     assert result.exit_code == 0, result.output
     return runner, root
 
@@ -256,7 +258,7 @@ def test_context_callback_show_and_add_error_paths(
     with pytest.raises(typer.Exit) as show_missing:
         context_commands.context_show("missing")
     add_missing_root = runner.invoke(
-        app, ["context", "add", "qa", "--root", str(tmp_path / "missing")]
+        app, ["context", "add", "--no-password-manager", "qa", "--root", str(tmp_path / "missing")]
     )
 
     assert invalid_error.value.exit_code == 1
@@ -274,6 +276,7 @@ def test_context_field_aliases_and_remote_root_update(
         app,
         [
             "init",
+            "--no-password-manager",
             "prod",
             "--remote",
             "deploy@example.com:/opt/sftpwarden",
@@ -367,6 +370,7 @@ def test_context_dynamic_field_commands_read_update_and_report_errors(
         app,
         [
             "init",
+            "--no-password-manager",
             "prod",
             "--remote",
             "deploy@example.com:/opt/sftpwarden",
@@ -418,12 +422,15 @@ def test_context_add_local_remote_and_confirmation_paths(
         lambda remote: checked_hosts.append(remote.host),
     )
 
-    local_result = runner.invoke(app, ["context", "add", "qa", "--root", str(other_root)])
+    local_result = runner.invoke(
+        app, ["context", "add", "--no-password-manager", "qa", "--root", str(other_root)]
+    )
     remote_result = runner.invoke(
         app,
         [
             "context",
             "add",
+            "--no-password-manager",
             "staging",
             "deploy@example.com:/opt/sftpwarden",
             "--root",
@@ -434,8 +441,12 @@ def test_context_add_local_remote_and_confirmation_paths(
             "--yes",
         ],
     )
-    production_cancelled = runner.invoke(app, ["context", "add", "prod"], input="n\n")
-    invalid_provider = runner.invoke(app, ["context", "add", "bad", "--provider", "unknown"])
+    production_cancelled = runner.invoke(
+        app, ["context", "add", "--no-password-manager", "prod"], input="n\n"
+    )
+    invalid_provider = runner.invoke(
+        app, ["context", "add", "--no-password-manager", "bad", "--provider", "unknown"]
+    )
 
     assert local_result.exit_code == 0, local_result.output
     assert remote_result.exit_code == 0, remote_result.output
@@ -710,7 +721,9 @@ def test_core_deploy_critical_confirmation_can_cancel(
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "project"
     runner = CliRunner()
-    init_result = runner.invoke(app, ["init", "prod", "--root", str(root), "--critical", "--yes"])
+    init_result = runner.invoke(
+        app, ["init", "--no-password-manager", "prod", "--root", str(root), "--critical", "--yes"]
+    )
     assert init_result.exit_code == 0, init_result.output
 
     result = runner.invoke(app, ["deploy"], input="n\n")
@@ -772,6 +785,7 @@ def test_init_command_prompt_and_error_paths(
         app,
         [
             "init",
+            "--no-password-manager",
             "prod",
             "--remote",
             "deploy@example.com:/opt/sftpwarden",
@@ -779,12 +793,18 @@ def test_init_command_prompt_and_error_paths(
             "deploy@example.com:/srv/sftpwarden",
         ],
     )
-    production_cancelled = runner.invoke(app, ["init", "prod"], input="n\n")
+    production_cancelled = runner.invoke(
+        app, ["init", "--no-password-manager", "prod"], input="n\n"
+    )
 
-    first = runner.invoke(app, ["init", "dev", "--root", str(tmp_path / "dev"), "--yes"])
-    second = runner.invoke(app, ["init", "qa", "--root", str(tmp_path / "qa"), "--yes"])
+    first = runner.invoke(
+        app, ["init", "--no-password-manager", "dev", "--root", str(tmp_path / "dev"), "--yes"]
+    )
+    second = runner.invoke(
+        app, ["init", "--no-password-manager", "qa", "--root", str(tmp_path / "qa"), "--yes"]
+    )
     overwrite_cancelled = runner.invoke(
-        app, ["init", "dev", "--root", str(tmp_path / "dev")], input="n\n"
+        app, ["init", "--no-password-manager", "dev", "--root", str(tmp_path / "dev")], input="n\n"
     )
 
     assert conflict.exit_code == 1
@@ -882,6 +902,7 @@ def test_init_direct_helpers_cover_prompts_sql_and_remote_checks(
     monkeypatch.setattr(init_commands.Confirm, "ask", lambda *_args, **_kwargs: False)
 
     init_commands.init(
+        no_password_manager=True,
         context_name=None,
         context=None,
         provider=None,
@@ -915,6 +936,7 @@ def test_init_direct_helpers_cover_prompts_sql_and_remote_checks(
         lambda remote: checked_hosts.append(remote.host),
     )
     init_commands.init_remote_context(
+        enrollment=init_commands.Enrollment(off=True),
         name="staging",
         provider=None,
         root=None,
@@ -941,6 +963,7 @@ def test_init_direct_helpers_cover_prompts_sql_and_remote_checks(
 
     with pytest.raises(typer.Exit):
         init_commands.init_remote_context(
+            enrollment=init_commands.Enrollment(off=True),
             name="prod",
             provider=None,
             root=str(tmp_path / "prod"),

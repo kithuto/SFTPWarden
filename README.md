@@ -101,8 +101,11 @@ helps you find commands and options as you type.
 ## Quick Start
 
 This example creates a local server accessible only from your own machine.
-Use a new directory and context name. Choose and confirm Alice's password when
-prompted:
+Use a new directory and context name. In the 1.5 development CLI, choose
+whether to enable the [context password manager](docs/cli/init.md) and save
+its recovery code if enabled. Choose Alice's login password separately.
+The manager supports account passwords on v1, v2 and v3. For an existing
+database, check [identity storage](docs/providers.md#account-identity-in-all-user-schemas).
 
 ```bash
 mkdir ~/sftpwarden-demo

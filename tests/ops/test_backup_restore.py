@@ -130,7 +130,19 @@ def test_backup_restore_sqlite_round_trip(
     root = tmp_path / "project"
     backup = tmp_path / "backup.tar.gz"
 
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--provider", "sqlite", "--yes"])
+    runner.invoke(
+        app,
+        [
+            "init",
+            "--no-password-manager",
+            "dev",
+            "--root",
+            str(root),
+            "--provider",
+            "sqlite",
+            "--yes",
+        ],
+    )
     runner.invoke(
         app,
         [

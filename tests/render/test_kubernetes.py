@@ -323,11 +323,26 @@ def test_init_deploy_flag_persists_compose_kube_and_helm(
     compose_root = tmp_path / "compose"
     kube_root = tmp_path / "kube"
     helm_root = tmp_path / "helm"
-    compose = runner.invoke(app, ["init", "compose", "--root", str(compose_root), "--yes"])
-    kube = runner.invoke(
-        app, ["init", "kube", "--root", str(kube_root), "--deploy", "kube", "--yes"]
+    compose = runner.invoke(
+        app, ["init", "--no-password-manager", "compose", "--root", str(compose_root), "--yes"]
     )
-    helm = runner.invoke(app, ["init", "helm", "--root", str(helm_root), "-d", "helm", "--yes"])
+    kube = runner.invoke(
+        app,
+        [
+            "init",
+            "--no-password-manager",
+            "kube",
+            "--root",
+            str(kube_root),
+            "--deploy",
+            "kube",
+            "--yes",
+        ],
+    )
+    helm = runner.invoke(
+        app,
+        ["init", "--no-password-manager", "helm", "--root", str(helm_root), "-d", "helm", "--yes"],
+    )
 
     assert compose.exit_code == 0, compose.output
     assert kube.exit_code == 0, kube.output
@@ -360,6 +375,7 @@ def test_init_kubernetes_namespace_option_uses_existing_namespace(
         app,
         [
             "init",
+            "--no-password-manager",
             "kube",
             "--root",
             str(root),
@@ -393,6 +409,7 @@ def test_init_helm_namespace_option_uses_existing_namespace(
         app,
         [
             "init",
+            "--no-password-manager",
             "helm",
             "--root",
             str(root),
@@ -429,6 +446,7 @@ def test_init_kubernetes_namespace_creation_when_missing(
         app,
         [
             "init",
+            "--no-password-manager",
             "kube",
             "--root",
             str(tmp_path / "kube"),
@@ -462,7 +480,7 @@ def test_init_default_kubernetes_namespace_is_created_with_yes(
     root = tmp_path / "kube"
     result = CliRunner().invoke(
         app,
-        ["init", "kube", "--root", str(root), "--deploy", "kube", "--yes"],
+        ["init", "--no-password-manager", "kube", "--root", str(root), "--deploy", "kube", "--yes"],
     )
 
     assert result.exit_code == 0, result.output
@@ -480,7 +498,10 @@ def test_kubernetes_user_mutation_reports_deploy_instead_of_refresh(
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "kube"
     runner = CliRunner()
-    init = runner.invoke(app, ["init", "kube", "--root", str(root), "--deploy", "kube", "--yes"])
+    init = runner.invoke(
+        app,
+        ["init", "--no-password-manager", "kube", "--root", str(root), "--deploy", "kube", "--yes"],
+    )
     refresh_calls: list[object] = []
     monkeypatch.setattr(
         cli_workflows,
@@ -524,6 +545,7 @@ def test_init_kubernetes_namespace_refusal_is_actionable(
         app,
         [
             "init",
+            "--no-password-manager",
             "kube",
             "--root",
             str(tmp_path / "kube"),
@@ -795,7 +817,9 @@ def test_config_error_conversion_and_init_deploy_validation() -> None:
 
     assert "Kubernetes replicas > 1 are not supported yet" in converted.message
     assert converted.suggestion == "Set kubernetes.replicas to 1."
-    invalid = CliRunner().invoke(app, ["init", "dev", "--deploy", "nomad", "--yes"])
+    invalid = CliRunner().invoke(
+        app, ["init", "--no-password-manager", "dev", "--deploy", "nomad", "--yes"]
+    )
     assert invalid.exit_code == 1
     assert "Unsupported deploy method" in invalid.output
 

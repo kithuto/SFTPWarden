@@ -1,5 +1,27 @@
 # Recovery and upgrades
 
+## Password manager recovery
+
+In the 1.5 development CLI, use `sftpwarden backup` to include the encrypted
+management state alongside the provider snapshot. Keep the master and the
+one-time recovery code outside ordinary backups. Device unlock grants are
+excluded. A copied archive can still be attacked offline. Protect it like
+the original installation and retain the secrets for its generation.
+
+Restore into a clean destination, register it with `context add`, then use
+`context password-manager unlock` or `context password-manager recover`.
+Verify a known account's status, delivery and actual login. An existing
+different vault blocks replacement. For an independent project initialize
+a separate manager and enroll or rotate its accounts. Older archives have
+no recoverable originals.
+
+If both unlock methods are lost, preview `context password-manager reset`.
+Check the context and revision before confirming. Issue a new master and
+store the new code, then rotate only the accounts you want to manage.
+Existing client passwords continue working until changed. An old archive
+retains its own unlock methods. After suspected exposure change the master
+and rotate affected client passwords. See the [command guide](cli/users.md#administrator-password-manager).
+
 Use this guide to preserve an existing installation, restore it to a verified
 destination or upgrade from 1.3.0. A recovery includes account access, server
 identity and file ownership as well as file contents.

@@ -33,6 +33,7 @@ def test_remote_local_sync_init_creates_sqlite_provider_file(
     root = tmp_path / "sqlite-remote"
 
     init_commands.init_remote_context(
+        enrollment=init_commands.Enrollment(off=True),
         name="prod",
         provider="sqlite",
         root=str(root),

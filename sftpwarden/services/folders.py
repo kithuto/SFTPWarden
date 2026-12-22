@@ -147,10 +147,22 @@ class FolderService:
         entry = self.target.entry
         if entry.root and any(
             (Path(entry.root) / part).resolve() in backup.resolve().parents
-            for part in ("data", "state", "provider", "host_keys")
+            for part in ("data", "state", "provider", "host_keys", ".sftpwarden-manager")
         ):
             raise RuntimeError("Keep the recovery archive outside managed storage.")
-        plan["administrator_capacity"] = administrator_capacity(backup.parent, plan["scope"])
+        from sftpwarden.services.manager_recovery import snapshot
+        from sftpwarden.services.manager_storage import manager_for
+        from sftpwarden.services.recovery_capacity import archive_limits
+
+        manager = manager_for(entry, self.target.config)
+        scope = plan["scope"].copy()
+        if manager.raw:
+            overhead = len(json.dumps(snapshot(manager)).encode()) + 128
+            scope["metadata"] += overhead
+            scope["expanded"] += overhead
+            archive_limits(scope["entries"], scope["expanded"], scope["metadata"])
+            scope["expanded"] *= 2
+        plan["administrator_capacity"] = administrator_capacity(backup.parent, scope)
 
     def apply(
         self, request: Payload, approval: str, *, backup: Path | None = None, confirm_id: str = ""
@@ -197,10 +209,16 @@ class FolderService:
             fd, name = tempfile.mkstemp(dir=backup.parent, prefix=".sftpwarden-safety-")
             temp = Path(name)
             try:
+                from sftpwarden.services.manager_recovery import rewrite
+                from sftpwarden.services.manager_storage import manager_for
+
                 with os.fdopen(fd, "wb") as stream:
+                    manager = manager_for(self.target.entry, self.target.config)
                     self.target.request("capture", output=stream, operation_id=operation_id)
                     stream.flush()
                     os.fsync(stream.fileno())
+                if manager.raw:
+                    rewrite(temp, temp, manager)
                 checksum = verify_conversion_archive(temp, plan)
                 os.link(temp, backup)
                 sync_directory(backup.parent)

@@ -12,7 +12,13 @@ from sftpwarden.users.public_keys import PUBLIC_KEY_PREFIXES as PUBLIC_KEY_PREFI
 from sftpwarden.users.public_keys import normalize_public_key as normalize_public_key
 from sftpwarden.utils.validation import validate_relative_safe_path
 
-V3_FIELDS = ("shared_folder", "ftp_enabled", "detached", "password_scope", "ftp_password_hash")
+V3_FIELDS = (
+    "shared_folder",
+    "ftp_enabled",
+    "detached",
+    "password_scope",
+    "ftp_password_hash",
+)
 USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 KEY_NAME_RE = re.compile(r"^[a-z][a-z0-9._-]{0,63}$")
 
@@ -115,6 +121,9 @@ class SFTPUser(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     username: str
+    account_id: str | None = Field(
+        default=None, pattern=r"^[a-f0-9]{32}$", exclude_if=lambda v: v is None
+    )
     public_keys: list[str] = Field(default_factory=list)
     keys: list[SFTPUserKey] = Field(default_factory=list)
     password_hash: str | None = Field(default=None, repr=False)
@@ -287,6 +296,9 @@ class ProviderUsers(BaseModel):
         names = [user.username for user in self.users]
         if len(names) != len(set(names)):
             raise ValueError("Provider contains duplicate usernames.")
+        identities = [user.account_id for user in self.users if user.account_id]
+        if len(identities) != len(set(identities)):
+            raise ValueError("Provider contains duplicate account identities.")
         explicit_uids = [user.uid for user in self.users if user.uid is not None]
         if len(explicit_uids) != len(set(explicit_uids)):
             raise ValueError("Provider contains duplicate explicit UIDs.")

@@ -66,6 +66,7 @@ def config_value(
             )
         loaded = load_config(entry.config)
         data = loaded.model_dump(mode="json")
+        data.setdefault("ftp", loaded.ftp.model_dump())
         if value is None:
             console.print(format_value(get_dotted(data, path)))
             raise typer.Exit()
@@ -137,6 +138,7 @@ def update_project_config_value(
         )
     loaded = load_config(entry.config)
     data = loaded.model_dump(mode="json")
+    data.setdefault("ftp", loaded.ftp.model_dump())
     if value is None:
         console.print(format_value(get_dotted(data, path)))
         return
@@ -164,6 +166,11 @@ def update_project_config_data(
     old_name = loaded.project.name
     set_dotted(data, path, parse_project_config_cli_value(data, path, value))
     updated = SFTPWardenConfig.model_validate(data)
+    if path == "ftp" or path.startswith("ftp."):
+        from sftpwarden.cli_commands.ftp_activation import configure
+
+        configure(entry, loaded, updated, yes=yes)
+        return
     confirm_provider_schema_config_change(entry, updated, yes=yes, path=path)
     rename = path == "project.name" and updated.project.name != old_name and not context_config_path
     with state_transaction(contexts_path()) if rename else nullcontext():
@@ -236,7 +243,41 @@ def register_project_config_path(path: str) -> None:
 
 
 for _path in PROJECT_CONFIG_PATHS:
-    register_project_config_path(_path)
+    if _path != "ftp.enable_for_all_users":
+        register_project_config_path(_path)
+
+
+@config_app.command("ftp.enable_for_all_users")
+def global_ftp(
+    value: Annotated[str | None, typer.Argument()] = None,
+    context: Annotated[str | None, typer.Option("--context", "-c")] = None,
+    config: Annotated[str | None, typer.Option("--config")] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
+) -> None:
+    """Review eligible accounts or stage a global FTP selection for explicit deployment."""
+    from sftpwarden.cli_commands.ftp_activation import configure
+
+    entry = resolve_context(context_name=context, config_path=config, read_only=True)
+    if not entry.config:
+        raise SFTPWardenError("Global activation requires the authoritative project configuration.")
+    original = load_config(entry.config)
+    if value is None and not dry_run:
+        typer.echo(str(original.ftp.enable_for_all_users).lower())
+        return
+    desired = original.model_copy(deep=True)
+    if value is not None:
+        if value.lower() not in ("true", "false"):
+            raise SFTPWardenError("Use true or false.")
+        desired.ftp.enable_for_all_users = value.lower() == "true"
+    result = configure(
+        entry, original, desired, yes=yes or json_output, dry=dry_run, quiet=json_output
+    )
+    if json_output:
+        print_json(result)
+    elif dry_run:
+        typer.echo(result)
 
 
 @config_app.command("show")

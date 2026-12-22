@@ -20,6 +20,46 @@ from .conftest import (
 )
 
 
+@pytest.mark.release_validation
+@pytest.mark.release_external
+@pytest.mark.release_kubernetes
+@pytest.mark.parametrize("target", ["helm", "kube"])
+def test_cluster_password_manager(cli, tmp_path, cleanup_stack, unique_name, target):
+    """Exercise the standalone Secret without releasing unlock material to a chart."""
+    import secrets
+    import shutil
+
+    cleanup_stack.add(lambda: shutil.rmtree(tmp_path, ignore_errors=True))
+    require_kubernetes_cluster()
+    namespace = "sftpwarden-" + unique_name
+    cleanup_stack.add(lambda: cleanup_kubernetes_namespace(namespace))
+    master = tmp_path / "master"
+    master.touch(mode=0o600)
+    master.write_text(secrets.token_urlsafe(32))
+    root = tmp_path / "context"
+    result = cli.run(
+        "init",
+        unique_name,
+        "--root",
+        root,
+        "--deploy",
+        target,
+        "--namespace",
+        namespace,
+        "--master-file",
+        master,
+        "--recovery-out",
+        tmp_path / "code",
+        "--yes",
+    )
+    assert_ok(result)
+    assert_ok(cli.run("context", "password-manager", "unlock", "--master-file", master))
+    assert_ok(cli.run("context", "password-manager", "disable", "--master-file", master))
+    assert_ok(cli.run("context", "password-manager", "enable", "--master-file", master))
+    assert_ok(cli.run("context", "password-manager", "status", "--json"))
+    assert master.read_text() not in result.output
+
+
 def require_kubernetes_cluster() -> None:
     """Fail clearly when kubectl cannot reach a cluster."""
     require_executable("kubectl")
@@ -86,7 +126,7 @@ def test_kube_doctor_identity_against_real_cluster(
     run_external([*kubectl, "create", "namespace", namespace])
     context_name = f"doctor-{unique_name}"
     root = tmp_path / "doctor-project"
-    assert_ok(cli.run("init", context_name, "--root", root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", context_name, "--root", root, "--yes"))
     config = load_config(root / "sftpwarden.yaml")
     config.deploy.target = DeployTarget.KUBERNETES
     config.kubernetes.namespace = namespace
@@ -152,6 +192,7 @@ def test_kubernetes_manifest_release_flow_against_real_cluster(
     assert_ok(
         cli.run(
             "init",
+            "--no-password-manager",
             context_name,
             "--root",
             root,
@@ -215,6 +256,7 @@ def test_helm_release_flow_against_real_cluster(
     assert_ok(
         cli.run(
             "init",
+            "--no-password-manager",
             context_name,
             "--root",
             root,

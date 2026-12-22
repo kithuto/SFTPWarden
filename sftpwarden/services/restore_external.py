@@ -196,6 +196,9 @@ def rebind_archive(
     write_config(source / manifest.config_path, config)
     write_compose(config, source, allow_local_build=False)
     document = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
+    # This copy goes to a runtime helper. The CLI restores the manager separately.
+    document.pop("password_manager", None)
+    document.pop("manager_required", None)
     members = dict(manifest.members)
     if config.docker.compose_file not in members:
         members[config.docker.compose_file] = {"type": "file", "mode": 0o600, "uid": 0, "gid": 0}

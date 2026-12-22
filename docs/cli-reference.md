@@ -85,6 +85,7 @@ sftpwarden --show-completion
 | Deploy, inspect, refresh or back up | [Core](cli/core.md) |
 | Check schema v3 access settings | [Provider formats](providers.md#schema-v3-access-policy) |
 | Manage SFTP accounts | [Users](cli/users.md) |
+| Manage issued passwords and legacy FTP preferences | [Administrator password manager](cli/users.md#administrator-password-manager) |
 | Manage one account's keys | [User keys](cli/user-keys.md) |
 | Transfer accounts or migrate schemas | [Providers](cli/providers.md) |
 | Select an installation | [Contexts](cli/contexts.md) |
@@ -150,6 +151,7 @@ Existing sessions continue. See [key validation](named-keys.md#public-key-valida
 - [sftpwarden provider import](cli/providers.md#sftpwarden-provider-import)
 - [sftpwarden provider copy](cli/providers.md#sftpwarden-provider-copy)
 - [sftpwarden provider schema show](cli/providers.md#sftpwarden-provider-schema-show)
+- [sftpwarden provider schema prepare-identity](providers.md#account-identity-in-all-user-schemas)
 - [sftpwarden provider schema migrate](cli/providers.md#sftpwarden-provider-schema-migrate)
 - [sftpwarden provider keys migrate](cli/providers.md#sftpwarden-provider-keys-migrate)
 - [sftpwarden context ls](cli/contexts.md#sftpwarden-context-ls)

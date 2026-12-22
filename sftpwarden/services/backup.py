@@ -27,8 +27,11 @@ from sftpwarden.providers.schema import require_configured_schema
 from sftpwarden.runtime.core import RuntimeState, effective_users
 from sftpwarden.runtime.folders import resolve_history
 from sftpwarden.security.sql_credentials import KEY_FILE
+from sftpwarden.services import manager_recovery
 from sftpwarden.services.backup_inventory import Inventory, OwnershipReader, add_payload, add_source
 from sftpwarden.services.backup_manifest import validate_backup_manifest
+from sftpwarden.services.manager_storage import LocalStore, manager_for
+from sftpwarden.services.password_manager import Manager
 from sftpwarden.services.provider_transfer import serialize_users
 from sftpwarden.services.recovery_capacity import ArchiveLimits, archive_limits
 from sftpwarden.services.restore_target import inspect_empty_target, publish_fresh_files
@@ -90,6 +93,35 @@ def create_backup(
         Backup result.
     """
     entry = resolve_context(context_name=context_name, read_only=dry_run)
+    if dry_run:
+        return _capture(entry, output, include_data, dry_run, maintenance)
+    manager = manager_for(entry)
+    target = Path(output) if output else default_backup_path(entry.name)
+    if not manager.raw:
+        return _capture(entry, output, include_data, dry_run, maintenance)
+    if entry.config:
+        selected = load_config(entry.config)
+        paths = [Path(entry.config), Path(entry.root) / selected.docker.compose_file]
+        if selected.provider.type in FILE_PROVIDER_TYPES:
+            paths.append(provider_local_path(Path(entry.root), selected))
+        if target.resolve() in {file.resolve() for file in paths}:
+            raise RuntimeError("Backup output conflicts with a required source file.")
+    if entry.root and any(
+        (Path(entry.root) / part).resolve() in target.resolve().parents
+        for part in ("data", "state", "host_keys", "provider", ".sftpwarden-manager")
+    ):
+        raise RuntimeError("Backup output must be outside managed storage.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".sftpwarden-capture-") as work:
+        staged = Path(work) / "capture.tar.gz"
+        result = _capture(entry, str(staged), include_data, False, maintenance)
+        manager_recovery.rewrite(staged, target, manager)
+    return BackupResult(path=target, entries=result.entries)
+
+
+def _capture(
+    entry: ContextEntry, output: str | None, include_data: bool, dry_run: bool, maintenance: bool
+) -> BackupResult:
     if entry.type == ContextType.REMOTE:
         from sftpwarden.services.backup_remote import create_remote_runtime_backup
 
@@ -198,6 +230,12 @@ def restore_backup(
         with tarfile.open(archive_path, "r:gz") as archive:
             headers = safe_extract(archive, tmp_path, private_staging=True)
         manifest = validate_backup_manifest(tmp_path, headers)
+        if manifest.manager:
+            clean = tmp_path / "runtime-only.tar.gz"
+            manager_recovery.rewrite(archive_path, clean, None)
+            runtime_archive = clean
+        else:
+            runtime_archive = archive_path
         entries = [
             entry
             for entry in manifest.entries
@@ -215,6 +253,12 @@ def restore_backup(
                     entries,
                     dry_run=dry_run,
                 )
+                if manifest.manager and not dry_run:
+                    manager_recovery.restore(
+                        Manager(LocalStore(fresh_root), str(fresh_root.resolve())),
+                        manifest.manager,
+                        dry=False,
+                    )
                 if manifest.config.docker.compose_file not in entries:
                     entries.append(manifest.config.docker.compose_file)
                 return BackupResult(
@@ -232,6 +276,12 @@ def restore_backup(
             )
             if not dry_run:
                 publish_fresh_files(fresh_root, tmp_path, entries, manifest)
+                if manifest.manager:
+                    manager_recovery.restore(
+                        Manager(LocalStore(fresh_root), str(fresh_root.resolve())),
+                        manifest.manager,
+                        dry=False,
+                    )
             return BackupResult(
                 path=archive_path,
                 entries=entries,
@@ -239,6 +289,8 @@ def restore_backup(
                 target_state="empty",
             )
         entry = resolve_context(context_name=context_name, read_only=True)
+        destination = manager_for(entry)
+        manager_recovery.restore(destination, manifest.manager, dry=True)
         if entry.type == ContextType.REMOTE:
             from sftpwarden.services.restore_remote import restore_fresh_remote
 
@@ -247,7 +299,7 @@ def restore_backup(
                 or entry.remote.compose_file != manifest.config.docker.compose_file
             ):
                 raise RuntimeError("Recovery Compose filename differs from the remote context.")
-            remote_archive = archive_path
+            remote_archive = runtime_archive
             if manifest.config.provider.type not in FILE_PROVIDER_TYPES:
                 from sftpwarden.services.restore_external import protected_provider, rebind_archive
 
@@ -269,6 +321,7 @@ def restore_backup(
                 dry_run=dry_run,
                 protected_external=provider_context is not None,
             )
+            manager_recovery.restore(destination, manifest.manager, dry=dry_run)
             return BackupResult(path=archive_path, entries=entries, target_state="empty")
         if provider_context is not None:
             raise RuntimeError(
@@ -286,12 +339,13 @@ def restore_backup(
                 restore_new_cluster(
                     entry,
                     selected,
-                    archive_path,
+                    runtime_archive,
                     tmp_path,
                     manifest,
                     include_data=include_data,
                     dry_run=dry_run,
                 )
+                manager_recovery.restore(destination, manifest.manager, dry=dry_run)
                 return BackupResult(path=archive_path, entries=entries, target_state="empty")
             from sftpwarden.services.preserve_damaged import (
                 DamagedTargetError,
@@ -328,6 +382,7 @@ def restore_backup(
                         "Restore the validated input into a separate empty --root."
                     ),
                 ) from None
+            manager_recovery.restore(manager_for(entry), manifest.manager, dry=dry_run)
             return BackupResult(
                 path=archive_path,
                 entries=entries,
@@ -521,6 +576,7 @@ def _write_prepared_archive(
     manifest = {
         "schema_version": BACKUP_SCHEMA_VERSION,
         "created_at": datetime.now(UTC).isoformat(),
+        "manager_required": "absent",
         "sftpwarden_version": get_version(),
         "context": context_name,
         "provider": provider_type,

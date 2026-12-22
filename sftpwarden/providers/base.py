@@ -41,7 +41,34 @@ class BaseProvider(ABC):
         self.state_dir: Path | None = None
         self.recovery_key: bytes | None = None
         self.sql_reader: SQLCredentials | None = None
+        self.identity_supported = True
         self._private_assignment: SFTPUser | None = None
+        self._promotion: SFTPUser | None = None
+
+    def promote_password(self, expected: ProviderUsers, replacement: SFTPUser) -> None:
+        """Publish only a reviewed, exact scope change under the provider's guard."""
+        from sftpwarden.users.policy import ftp_verifier
+
+        old = service.find_user(expected, replacement.username)
+        if (
+            expected.schema_version != 3
+            or old.password_scope != "ftp_only"
+            or not ftp_verifier(old)
+            or replacement
+            != old.model_copy(
+                update={
+                    "password_scope": "account",
+                    "password_hash": old.ftp_password_hash,
+                    "ftp_password_hash": None,
+                }
+            )
+        ):
+            raise ProviderError("Invalid password scope promotion.")
+        self._promotion = replacement
+        try:
+            self.mutate_user(expected, replacement.username, replacement)
+        finally:
+            self._promotion = None
 
     def assign_private(self, expected: ProviderUsers, replacement: SFTPUser) -> None:
         """Publish a reviewed disabled destination while retaining every credential."""
@@ -66,6 +93,10 @@ class BaseProvider(ABC):
         """Bind credential operations to this transaction and its installation."""
         return SQLCredentials(self.config, cursor, self.state_dir, self.recovery_key)
 
+    def prepare_identity(self) -> None:
+        """Only SQL providers require a separate physical storage change."""
+        raise ProviderError("This provider does not require account identity preparation.")
+
     def require_writable(self) -> None:
         """Block custom projections before prompting or writing."""
         if self.config.query:
@@ -75,6 +106,8 @@ class BaseProvider(ABC):
         self, users: ProviderUsers, previous: ProviderUsers | None = None
     ) -> ProviderUsers:
         """Validate and canonicalize account bindings in the owning project."""
+        if previous is not None and self._promotion is not None and self._promotion in users.users:
+            previous = service.upsert_user(previous, self._promotion)
         snapshot = canonical_users(users, self.project, previous=previous)
         if previous is not None and self._private_assignment in users.users:
             assert self._private_assignment is not None
@@ -84,7 +117,7 @@ class BaseProvider(ABC):
     def checked_replacement(self, user: SFTPUser, expected: ProviderUsers) -> SFTPUser:
         """Keep assignment and scope restrictions across an edit."""
         user.validate_schema(expected.schema_version)
-        if user == self._private_assignment:
+        if user == self._private_assignment or user == self._promotion:
             return user
         previous = next((old for old in expected.users if old.username == user.username), None)
         return canonical_user(user, self.project, previous=previous)

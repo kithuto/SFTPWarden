@@ -39,6 +39,22 @@ def isolated_upgrade_inspection(request: pytest.FixtureRequest, monkeypatch: pyt
         return selected
 
     monkeypatch.setattr(deployment_upgrade, "pin_context", pin)
+    # Fast CLI fixtures have no SSH endpoint or cluster. Keep real local CAS semantics.
+    from sftpwarden.services import manager_storage
+
+    def isolated_destination(destination):
+        import hashlib
+
+        key = hashlib.sha256(destination.model_dump_json().encode()).hexdigest()[:16]
+        root = request.getfixturevalue("tmp_path") / f"administrative-destination-{key}"
+        root.mkdir(exist_ok=True)
+        store = manager_storage.LocalStore(root)
+        store.name = "isolated"
+        return store
+
+    if "manager_storage" not in request.node.nodeid:
+        monkeypatch.setattr(manager_storage, "SSHStore", isolated_destination)
+        monkeypatch.setattr(manager_storage, "ClusterStore", isolated_destination)
 
     def inspect(command, **_kwargs):
         parts = command if command[0] != "ssh" else command[-1].split()

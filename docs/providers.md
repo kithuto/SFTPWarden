@@ -440,6 +440,38 @@ using the preparation image that matches the CLI version. The remote host needs
 Docker Compose and access to that image. Review `deploy --dry-run` before applying
 the transition; local provider commands still require a local project.
 
+## Account identity in all user schemas
+
+SFTPWarden 1.5 supports the [administrator password manager](cli/users.md#administrator-password-manager)
+in v1, v2 and v3. Each managed account has a permanent random `account_id`
+of 32 lowercase hexadecimal characters. New v3 accounts always receive IDs.
+Existing accounts keep working. Enrolling or rotating a managed password
+assigns an ID where absent. Preserve IDs on edits, migration and restore.
+Use a new ID after deletion even when reusing the username. A read-only
+projection must provide the ID upstream. Older tools that drop IDs cannot
+maintain access to those entries. Update writers before enabling capture.
+
+On an existing v1 or v2 YAML project, deploy a compatible runtime before
+importing new IDs. Removing an account or replacing its verifier through
+import retires the saved password. Importing the old row again does not
+re-enroll it. Verify the known value or rotate the password. If the manager
+is unavailable during withdrawal, check it before restoring older data.
+
+New SQL tables include a nullable unique `account_id`. The [1.5 upgrade](cli/upgrade.md)
+prepares existing v1 and v2 tables automatically. To prepare the column
+separately, back up the database, review the target and use a
+connection with ALTER privileges. MySQL and MariaDB commit DDL independently.
+The operation preserves the schema version, credentials and keys.
+
+```bash
+sftpwarden provider schema prepare-identity --context partner --dry-run
+sftpwarden provider schema prepare-identity --context partner
+```
+
+For an early development v3 SQL table missing the column, add a nullable
+unique `account_id varchar(32)` before using this build. YAML, CSV and
+MongoDB gain the optional field through normal managed edits.
+
 ## Schema v3 access policy
 
 The 1.5 development build supports new shared SFTP roots and detached

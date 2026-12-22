@@ -34,6 +34,8 @@ TEST_HASH = "$6$rounds=500000$saltstring$hashvalue"
 
 
 class FakeCursor:
+    description: list[tuple[str]] = []
+
     def __init__(
         self,
         rows: list[dict[str, Any]] | None = None,
@@ -227,6 +229,7 @@ def test_mysql_provider_reads_users_with_default_query(monkeypatch: pytest.Monke
     assert cursor.executed == [
         ("set transaction isolation level repeatable read", None),
         ("start transaction with consistent snapshot, read only", None),
+        ("select * from sftp_users where 1=0", None),
         (
             "select username, public_keys, password_hash, uid, gid, upload_dir, "
             "comment, disabled from sftp_users order by username",
@@ -251,7 +254,7 @@ def test_mysql_provider_reads_schema_v2_key_rows(monkeypatch: pytest.MonkeyPatch
 
     assert users.schema_version == 2
     assert users.users[0].keys[0].name == "prod"
-    assert cursor.executed[3][0].startswith("select username, name, public_key")
+    assert cursor.executed[4][0].startswith("select username, name, public_key")
 
 
 def test_sql_provider_empty_text_is_empty() -> None:
@@ -564,7 +567,8 @@ def test_mariadb_provider_reuses_pymysql_database_logic(
     provider.write(ProviderUsers(users=[sample_user("bob")]))
 
     assert connection.kwargs["database"] == "sftp"  # type: ignore[attr-defined]
-    assert cursor.executed[2][0].startswith("select username")
+    assert cursor.executed[2][0] == "select * from sftp_users where 1=0"
+    assert cursor.executed[3][0].startswith("select username")
     assert any("on duplicate key update" in statement for statement, _ in cursor.executed_many)
 
 
@@ -625,7 +629,7 @@ def test_postgres_provider_reads_users_with_default_query(monkeypatch: pytest.Mo
         "set transaction isolation level repeatable read, read only",
         None,
     )
-    assert cursor.executed[1][0].startswith("select username, public_keys")
+    assert cursor.executed[2][0].startswith("select username, public_keys")
     assert connection.dsn == "postgresql://user:pass@db.example.com:5432/sftp"  # type: ignore[attr-defined]
     assert "row_factory" in connection.kwargs  # type: ignore[attr-defined]
 
@@ -644,7 +648,7 @@ def test_postgres_provider_reads_schema_v2_key_rows(monkeypatch: pytest.MonkeyPa
 
     assert users.schema_version == 2
     assert users.users[0].keys[0].name == "prod"
-    assert cursor.executed[2][0].startswith("select username, name, public_key")
+    assert cursor.executed[3][0].startswith("select username, name, public_key")
 
 
 def test_postgres_provider_validates_and_executes_custom_read_query(

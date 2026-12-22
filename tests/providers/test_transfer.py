@@ -270,8 +270,10 @@ def test_provider_transfer_copy_import_export_and_comment_only_refresh(
     runner = CliRunner()
     source = tmp_path / "source"
     destination = tmp_path / "destination"
-    runner.invoke(app, ["init", "source", "--root", str(source), "--yes"])
-    runner.invoke(app, ["init", "destination", "--root", str(destination), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "source", "--root", str(source), "--yes"])
+    runner.invoke(
+        app, ["init", "--no-password-manager", "destination", "--root", str(destination), "--yes"]
+    )
     runner.invoke(
         app,
         [

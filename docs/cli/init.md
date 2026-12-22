@@ -8,6 +8,26 @@ overrides the environment or global default for this project.
 
 ## `sftpwarden init`
 
+In the 1.5 development CLI, accept the default to enable the context
+password manager. Enter the master twice and save the one-time recovery
+code outside project backups. Weak masters trigger a separate confirmation.
+Decline to use verifiers alone. Registering an existing project through
+`context add` preserves its choice.
+
+For unattended setup use private files supplied by your secret manager.
+Choose an unused recovery destination. Never place either file in project
+data, runtime state, source control or a watched directory.
+
+```bash
+sftpwarden init partner --yes --master-file /private/partner.master --recovery-out /private/partner.recovery
+sftpwarden init isolated --yes --no-password-manager
+```
+
+`--yes` cannot choose a password policy or accept a weak master.
+Unattended weak masters require `--accept-weak-master`. Empty values are
+rejected. With `--skip-checks --no-password-manager`, offline SSH and cluster
+preparation defers the destination check until connected deployment.
+
 Creates a SFTPWarden project and registers it in the local context registry. It
 can create local Compose projects, remote local-sync projects, remote-only
 context entries, Kubernetes manifest projects and Helm projects.

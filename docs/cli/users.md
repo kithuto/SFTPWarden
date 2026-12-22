@@ -249,3 +249,71 @@ removal closes admission and terminates the user's sessions even when
 recover connectivity before retrying. Undeployed private projects can remove
 their local files. To erase retained shared data, use the separate
 [folder retirement procedure](../cli-reference.md#shared-folder-maintenance).
+
+## Administrator password manager
+
+The 1.5 development CLI offers a separate manager for each context. Use
+`--context NAME` on the commands below. The destination administrator needs
+access to the private store and a valid unlock method. An SFTP login or
+database password alone grants no access. Each user has one password scope.
+An account password can also serve FTP when selected. An FTP-only password
+cannot authenticate SFTP. All [account management operations](../providers.md#account-identity-in-all-user-schemas)
+work with v1 and v2 account passwords. Only v3 supports FTP-only scope.
+
+| Command | Effect |
+| --- | --- |
+| `sftpwarden context password-manager status --json` | Read the destination, enrollment, retained entry count, revision and pending operations. |
+| `sftpwarden context password-manager enable` | Create the store or reopen a sealed one with its existing master. |
+| `sftpwarden context password-manager disable` | Seal encrypted entries and withdraw device grants. Password updates continue through the provider. |
+| `sftpwarden context password-manager unlock` | Check the master for this operation. Add `--remember` for 15 minutes using the optional `devices` extra and a supported OS keyring. |
+| `sftpwarden context password-manager devices` | List live grant IDs and expiration timestamps. |
+| `sftpwarden context password-manager revoke-device ID` | Withdraw one grant at the destination. |
+| `sftpwarden context password-manager lock` | Withdraw this workstation's grants. |
+| `sftpwarden context password-manager change-master` | Confirm a new master twice, re-encrypt the entries and replace the recovery code. |
+| `sftpwarden context password-manager replace-code` | Use the current master to replace a lost code and re-encrypt the store. |
+| `sftpwarden context password-manager recover` | Use the current code once to set a new master and issue a new code. |
+| `sftpwarden context password-manager reset --dry-run` | Preview irreversible replacement with an empty manager after losing both secrets. |
+| `sftpwarden context password-manager delete --dry-run` | Preview removal of the live store. This leaves the manager off. |
+
+Reset and delete require a fresh preview followed by the same command without
+`--dry-run` and with `--confirm-context NAME --revision REVISION`. They preserve
+existing logins. Review the [recovery procedures](../recovery.md#password-manager-recovery)
+before either operation.
+
+| Account command | Effect |
+| --- | --- |
+| `sftpwarden user password status alice --json` | Inspect availability, scope, last managed change and separate delivery state. |
+| `sftpwarden user password show alice` | Unlock and confirm one account on a private terminal. Avoid recorded terminals. Pipes, redirection and batch output are refused. |
+| `sftpwarden user password enroll alice` | Verify a known SHA-512 crypt password and store it without rotating it. |
+| `sftpwarden user password generate alice` | Assign a first randomly generated account password. Retrieve it with a separate confirmed show operation. |
+| `sftpwarden user password rotate alice` | Review replacement and enter the new password twice. Use `--generate` for a random replacement. Coordinate reconnection with the client. |
+| `sftpwarden user password resume alice` | Reconcile interrupted publication against the original and expected provider revisions. Resolve a divergent edit before retrying. |
+
+For `user create` and `user update`, prefer interactive collection or a
+private `--password-file PATH`. Use a separate `--master-file PATH` for
+unattended unlock. Legacy `--password` and `--password-hash` arguments may be
+visible in process listings and shell history. A supplied hash alone cannot
+populate the manager. A verifier change outside the manager, including while
+sealed, makes any prior value unavailable. Follow the normal refresh or
+deployment workflow after a password change. Check delivery before relying
+on the new value.
+
+## Optional legacy FTP preparation
+
+SFTP remains recommended. The W4 development build prepares credentials
+and selection only. The FTP listener and joint grant admission are pending
+in W5. A saved preference cannot establish a working FTP connection.
+
+| Command | Effect |
+| --- | --- |
+| `sftpwarden user ftp show alice` | Inspect desired selection and the deployed global choice when available. |
+| `sftpwarden user ftp enable alice` | Reuse a supported verifier or collect a hidden FTP-only password twice. |
+| `sftpwarden user ftp disable alice` | Clear the individual flag. An enabled global selection still applies. |
+| `sftpwarden config ftp.enable_for_all_users true --dry-run --json` | Review active accounts, missing credentials, transport and blockers without writing. |
+| `sftpwarden user update alice --allow-sftp-password` | Explicitly promote an FTP-only password after review. Deployed SSH policy must also permit password login. |
+
+Remove `--dry-run --json` to prepare a global request interactively.
+Unpublished passwords stay outside the active provider. Set the global
+value to `false` to cancel the batch while preserving individual choices.
+The selection never enables plaintext transport implicitly. Plain FTP
+exposes credentials and data in transit.

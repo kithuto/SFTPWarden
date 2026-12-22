@@ -1,0 +1,120 @@
+"""Short-lived administrator process. No vault, master or plaintext input."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+from sftpwarden.config import load_config, runtime_config_fingerprints
+from sftpwarden.providers import provider_for_config
+from sftpwarden.providers.schema import require_configured_schema
+from sftpwarden.runtime import core
+from sftpwarden.runtime.configuration import load_runtime_config
+from sftpwarden.runtime.folder_delivery import OPERATION, revision
+from sftpwarden.runtime.lifecycle import runtime_lock
+from sftpwarden.users import SFTPUser
+from sftpwarden.users.service import find_user
+from sftpwarden.utils.constants import CONTAINER_CONFIG_PATH
+from sftpwarden.utils.errors import RuntimeError
+
+
+def dispatch(request: dict[str, Any]) -> dict[str, Any]:
+    """Permit checked credential edits and private inspection of a named account."""
+    path = os.environ.get("SFTPWARDEN_CONFIG", CONTAINER_CONFIG_PATH)
+    writer = sys.argv[1:] == ["--writer"]
+    config = load_config(path) if writer else load_runtime_config(path)
+    directory = Path(config.server.state_dir)
+    with runtime_lock(directory):
+        if writer:
+            source = provider_for_config(config.provider, Path(config.provider.path))
+            source.project = config
+            source.state_dir = directory
+            users = require_configured_schema(source)
+            state = core.RuntimeState.load(core.state_path(config))
+        else:
+            config, users, state = core.load_runtime_inputs(path)
+        if (directory / OPERATION).exists():
+            raise RuntimeError("Folder maintenance in progress.")
+        result = dict(
+            identity_version=1,
+            ftp=config.ftp.model_dump(),
+            snapshot=revision(users),
+            schema=users.schema_version,
+            applied=not writer
+            and not state.pending
+            and not core.build_runtime_plan(config, users, state).changed,
+        )
+        if request["action"] == "inspect":
+            return result
+        if request["action"] in ("identity-snapshot", "assign-ids"):
+            from sftpwarden.providers.identities import assign_missing
+
+            if (
+                users.schema_version >= 3
+                or runtime_config_fingerprints(config)[1] != request["deployment"]
+            ):
+                raise RuntimeError("Legacy identity preparation does not match the deployment.")
+            if request["action"] == "identity-snapshot":
+                if config.provider.query:
+                    raise RuntimeError("Provision identities upstream.")
+                return {"users": users.model_dump(mode="json")}
+            if not writer or revision(users) != request["snapshot"]:
+                raise RuntimeError("Identity preparation requires a checked writer.")
+            return {"snapshot": revision(assign_missing(source, users))}
+        if request["action"] == "inventory":
+            return {
+                "accounts": [
+                    {
+                        "username": u.username,
+                        "scope": u.password_scope or "account",
+                        "disabled": u.disabled or u.detached,
+                    }
+                    for u in users.users
+                    if u.password_hash or u.ftp_password_hash
+                ]
+            }
+        user = find_user(users, request["username"])
+        if request["action"] == "read":
+            return dict(result, user=user.model_dump(mode="json"))
+        if (
+            not writer
+            or request["action"] not in ("write", "promote")
+            or runtime_config_fingerprints(config)[1] != request["deployment"]
+            or revision(users) != request["snapshot"]
+        ):
+            raise RuntimeError("Deployment or provider revision changed.")
+        updated = SFTPUser.model_validate(request["user"])
+        allowed = {
+            "account_id",
+            "ftp_password_hash",
+            "password_hash",
+            "password_scope",
+            "ftp_enabled",
+        }
+        if user.model_dump(exclude=allowed) != updated.model_dump(exclude=allowed):
+            raise RuntimeError("Unexpected account edit.")
+        provider = provider_for_config(config.provider, Path(config.provider.path))
+        provider.project = config
+        provider.state_dir = directory
+        provider.require_writable()
+        if request["action"] == "promote":
+            provider.promote_password(users, updated)
+        else:
+            provider.mutate_user(users, user.username, updated)
+        return {"changed": True}
+
+
+def main() -> int:
+    """Use only the private administrative channel for request and response."""
+    try:
+        print(json.dumps(dispatch(json.load(sys.stdin))))
+        return 0
+    except Exception:
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

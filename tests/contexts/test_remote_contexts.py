@@ -411,6 +411,7 @@ def test_init_remote_creates_local_sync_context(
         app,
         [
             "init",
+            "--no-password-manager",
             "remote",
             "--context",
             "prod",
@@ -453,6 +454,7 @@ def test_init_remote_shortcut_creates_local_sync_context_from_current_directory(
         app,
         [
             "init",
+            "--no-password-manager",
             "prod",
             "--remote",
             "deploy@example.com:/opt/sftpwarden",
@@ -489,6 +491,7 @@ def test_init_remote_only_does_not_install_watcher(
         app,
         [
             "init",
+            "--no-password-manager",
             "remote",
             "--context",
             "archive",

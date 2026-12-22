@@ -31,13 +31,16 @@ class UserSchemaV3(UserSchemaV2):
     def csv_fieldnames(self) -> list[str]:
         """Return a header that earlier CSV consumers cannot interpret."""
         # A legacy reader requires "username". Reject the entire snapshot there.
-        return ["username_v3", *CSV_V2_FIELDNAMES[1:], *V3_FIELDS]
+        return ["username_v3", *CSV_V2_FIELDNAMES[1:], *V3_FIELDS, "account_id"]
 
     def detect_csv(self, fieldnames: list[str]) -> bool:
         """Reject incomplete policy columns before reading the first row."""
         if not set(fieldnames).intersection(("username_v3", *V3_FIELDS)):
             return False
-        if sorted(fieldnames) != sorted(self.csv_fieldnames()):
+        if sorted(fieldnames) not in (
+            sorted(self.csv_fieldnames()),
+            sorted(self.csv_fieldnames()[:-1]),
+        ):
             raise ProviderError("Incomplete or ambiguous v3 CSV header.")
         return True
 
@@ -45,7 +48,7 @@ class UserSchemaV3(UserSchemaV2):
         """Restore absent paths before validating member and detached records."""
         legacy = super().user_from_csv_row({**row, "username": row["username_v3"]})
         data = legacy.model_dump()
-        data.update({field: row[field] or None for field in V3_FIELDS})
+        data.update({field: row.get(field) or None for field in V3_FIELDS})
         data.update(
             upload_dir=row["upload_dir"] or None,
             ftp_enabled=parse_csv_disabled(row["ftp_enabled"]),

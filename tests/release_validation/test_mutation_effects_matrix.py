@@ -31,6 +31,7 @@ CONFIG_MUTATION_VALUES: dict[str, tuple[str, Any]] = {
     "auth.allow_password": ("false", False),
     "auth.recommended": ("public_key", "public_key"),
     "auth.password_hash_scheme": ("sha512crypt", "sha512crypt"),
+    "ftp.enable_for_all_users": ("true", True),
     "isolation.mode": ("chroot", "chroot"),
     "isolation.upload_dir": ("incoming", "incoming"),
     "isolation.root_owner": ("root", "root"),
@@ -124,7 +125,14 @@ def test_config_dynamic_commands_persist_real_file_changes(
 ) -> None:
     """Each dynamic config command should persist the promised value in YAML."""
     root = tmp_path / path.replace(".", "_")
-    init_args: list[str | Path] = ["init", f"cfg-{path.replace('.', '-')}", "--root", root, "--yes"]
+    init_args: list[str | Path] = [
+        "init",
+        "--no-password-manager",
+        f"cfg-{path.replace('.', '-')}",
+        "--root",
+        root,
+        "--yes",
+    ]
     if path == "provider.user_schema":
         init_args.extend(["--user-schema", "1"])
     assert_ok(cli.run(*init_args))
@@ -155,9 +163,9 @@ def test_context_registry_mutations_persist_and_remove_real_entries(
     beta_root = tmp_path / "beta"
     gamma_root = tmp_path / "gamma"
 
-    assert_ok(cli.run("init", "alpha", "--root", alpha_root, "--yes"))
-    assert_ok(cli.run("init", "beta", "--root", beta_root, "--yes"))
-    assert_ok(cli.run("init", "gamma-seed", "--root", gamma_root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "alpha", "--root", alpha_root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "beta", "--root", beta_root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "gamma-seed", "--root", gamma_root, "--yes"))
     assert_ok(cli.run("context", "remove", "gamma-seed", "--yes"))
     assert not gamma_root.exists()
     assert_ok(cli.run("context", "default", "alpha"))
@@ -186,7 +194,9 @@ def test_context_registry_mutations_persist_and_remove_real_entries(
     )
     (gamma_root / "users.yaml").write_text("schema_version: 2\nusers: []\n", encoding="utf-8")
     assert gamma_root.exists()
-    assert_ok(cli.run("context", "add", "gamma", "--root", gamma_root, "--yes"))
+    assert_ok(
+        cli.run("context", "add", "--no-password-manager", "gamma", "--root", gamma_root, "--yes")
+    )
     registry = json.loads(cli.run("context", "ls", "--json").stdout)
     assert registry["contexts"]["gamma"]["root"] == str(gamma_root)
 
@@ -216,6 +226,7 @@ def test_context_dynamic_field_commands_persist_registry_changes(
         assert_ok(
             cli.run(
                 "init",
+                "--no-password-manager",
                 context_name,
                 "--remote",
                 "deploy@example.com:/srv/base",
@@ -228,7 +239,7 @@ def test_context_dynamic_field_commands_persist_registry_changes(
             )
         )
     else:
-        assert_ok(cli.run("init", context_name, "--root", root, "--yes"))
+        assert_ok(cli.run("init", "--no-password-manager", context_name, "--root", root, "--yes"))
 
     value, expected_context, expected_path, expected_value, extra_args = _context_field_mutation(
         context_name, field, tmp_path

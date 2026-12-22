@@ -41,6 +41,7 @@ users.csv
 version-*.md
 implementation-*.md
 .sftpwarden/
+.sftpwarden-manager/
 .runtime/
 .*.lock
 .*.migrated

@@ -22,7 +22,9 @@ def test_user_service_delete_file_edges(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "project"
     runner = CliRunner()
-    result = runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    result = runner.invoke(
+        app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"]
+    )
     assert result.exit_code == 0, result.output
     service = UserService(context_name="dev")
 

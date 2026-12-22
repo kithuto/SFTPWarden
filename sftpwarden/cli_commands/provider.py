@@ -187,6 +187,33 @@ def provider_schema_show(
         handle_error(exc)
 
 
+@provider_schema_app.command("prepare-identity")
+def prepare_identity(
+    context: Annotated[str | None, typer.Option("--context", "-c")] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
+) -> None:
+    """Prepare optional account IDs on legacy SQL storage without changing schemas."""
+    from sftpwarden.services.users import UserService
+
+    service = UserService(context_name=context)
+    service.provider.require_writable()
+    users = service.list_users()
+    if service.provider.identity_supported:
+        typer.echo("Account identity storage is already available.")
+        return
+    typer.echo(
+        f"{service.entry.name}: add nullable account_id to {service.config.provider.table} "
+        f"while retaining schema v{users.schema_version}. Back up the database first."
+    )
+    if dry_run:
+        return
+    if not yes and not typer.confirm("Prepare the SQL column?", default=False):
+        raise typer.Abort()
+    service.prepare_identity()
+    typer.echo("Account identity storage is ready.")
+
+
 @provider_schema_app.command("migrate")
 def provider_schema_migrate(
     to_schema: Annotated[int, typer.Option("--to")] = 2,

@@ -14,8 +14,9 @@ from rich.table import Table
 
 from sftpwarden.cli_commands.app import app, user_app, user_key_app
 from sftpwarden.cli_commands.errors import handle_error
+from sftpwarden.cli_commands.manager_input import Master
 from sftpwarden.cli_commands.output import print_json
-from sftpwarden.cli_commands.prompts import prompt_password_hash
+from sftpwarden.cli_commands.passwords import Input, account_input, promote
 from sftpwarden.cli_commands.workflows import print_refresh_after_user_change
 from sftpwarden.services.users import UserKeyMutationResult, UserService
 from sftpwarden.users.policy import resolve_access
@@ -114,6 +115,8 @@ def user_show(
 @user_app.command("add", hidden=True)
 def user_add(
     username: str,
+    password_file: Input = None,
+    master_file: Master = None,
     public_key: Annotated[list[str] | None, typer.Option("--public-key")] = None,
     password: Annotated[
         str | None,
@@ -156,10 +159,14 @@ def user_add(
     try:
         service = UserService(context_name=context)
         service.provider.require_writable()
-        resolved_password_hash = prompt_password_hash(
-            password=password,
-            password_hash=password_hash,
-            prompt_if_missing=service.config.auth.allow_password and not public_key,
+        resolved_password_hash = account_input(
+            service,
+            username,
+            password,
+            password_hash,
+            password_file,
+            master_file,
+            prompt=service.config.auth.allow_password and not public_key,
         )
         service.add_user(
             username=username,
@@ -181,6 +188,9 @@ def user_add(
 @user_app.command("update")
 def user_update(
     username: str,
+    password_file: Input = None,
+    master_file: Master = None,
+    allow_sftp_password: Annotated[bool, typer.Option("--allow-sftp-password")] = False,
     private_folder: Annotated[bool, typer.Option("--private-folder")] = False,
     dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
     revision: Annotated[str | None, typer.Option("--revision")] = None,
@@ -227,13 +237,46 @@ def user_update(
         Whether to skip automatic refresh after runtime-affecting mutation.
     """
     try:
+        if allow_sftp_password:
+            if (
+                private_folder
+                or dry_run
+                or json_output
+                or revision
+                or any(
+                    v is not None
+                    for v in (
+                        comment,
+                        uid,
+                        gid,
+                        public_key,
+                        password,
+                        password_file,
+                        password_hash,
+                        disabled,
+                        upload_dir,
+                    )
+                )
+            ):
+                raise typer.BadParameter("Review password promotion separately.")
+            promote(username, context, master_file, no_refresh)
+            return
         if private_folder:
             from sftpwarden.cli_commands.folders import review
             from sftpwarden.utils.errors import RuntimeError
 
             if no_refresh or any(
                 v is not None
-                for v in (comment, uid, gid, public_key, password, password_hash, disabled)
+                for v in (
+                    comment,
+                    uid,
+                    gid,
+                    public_key,
+                    password,
+                    password_file,
+                    password_hash,
+                    disabled,
+                )
             ):
                 raise RuntimeError("Apply private assignment separately from other user changes.")
             review(
@@ -251,9 +294,14 @@ def user_update(
             raise typer.BadParameter("Review options require --private-folder.")
         service = UserService(context_name=context)
         service.provider.require_writable()
-        resolved_password_hash = prompt_password_hash(
-            password=password,
-            password_hash=password_hash,
+        resolved_password_hash = account_input(
+            service,
+            username,
+            password,
+            password_hash,
+            password_file,
+            master_file,
+            disabled=disabled,
         )
         result = service.update_user(
             username,
@@ -298,6 +346,7 @@ def user_enable(
     """Enable a provider user."""
     try:
         service = UserService(context_name=context)
+        account_input(service, username, None, None, None, None, disabled=False)
         result = service.set_user_disabled(username, disabled=False)
         print_success(f"Enabled user [bold]{username}[/bold].")
         if not no_refresh and result.runtime_changed:
