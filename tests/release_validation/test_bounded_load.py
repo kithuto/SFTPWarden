@@ -101,6 +101,67 @@ async def concurrent_transfers(server, root):
             await asyncio.wait_for(process.wait(), timeout=10)
 
 
+def wait_for_inventory(server, started, count, converged):
+    """Use one end-to-end budget and report only aggregate progress on timeout."""
+    try:
+        eventually(
+            converged,
+            timeout_seconds=max(0, CONVERGENCE_SECONDS - (time.monotonic() - started)),
+            interval_seconds=0.25,
+            description=f"{count}-user inventory convergence",
+        )
+        elapsed = time.monotonic() - started
+        if elapsed <= CONVERGENCE_SECONDS:
+            return elapsed
+    except pytest.fail.Exception:
+        pass
+
+    diagnostics = run_external(
+        [
+            "docker",
+            "exec",
+            server.name,
+            "python",
+            "-c",
+            """
+import grp, json, os, pathlib, pwd, time, yaml
+root = pathlib.Path('/var/lib/sftpwarden')
+state = json.loads((root / 'state.json').read_text())
+status = json.loads((root / 'sync-status.json').read_text())
+users = set(state['users'])
+groups = {g.gr_name for g in grp.getgrall()}
+keys = pathlib.Path('/etc/sftpwarden/authorized_keys')
+pid = status.get('attempt_pid')
+programs = []
+if pid:
+    for task in pathlib.Path(f'/proc/{pid}/task').glob('*/children'):
+        try:
+            for child in task.read_text().split():
+                program = pathlib.Path(f'/proc/{child}/comm').read_text().strip()
+                programs.append(program if program in {
+                    'sshd', 'groupadd', 'newusers', 'groupmod', 'chpasswd', 'usermod'
+                } else 'other')
+        except FileNotFoundError:
+            pass
+print(json.dumps({
+    'reserved': len(users),
+    'pending': state.get('pending'),
+    'failure': status.get('failure'),
+    'created_groups': sum(f'{name}_sftp' in groups for name in users),
+    'created_accounts': sum(p.pw_name in users for p in pwd.getpwall()),
+    'key_files': sum(p.name in users for p in keys.iterdir()),
+    'attempt_seconds': round(time.monotonic() - status['attempt_monotonic'], 3),
+    'child_programs': programs,
+    'libyaml': yaml.__with_libyaml__,
+    'cpu_count': os.cpu_count(),
+}))
+""",
+        ],
+        timeout=10,
+    ).stdout.strip()
+    pytest.fail(f"{count} users did not converge within {CONVERGENCE_SECONDS}s. {diagnostics}")
+
+
 def test_reference_inventory_transfers_and_bounded_recovery(
     tmp_path,
     policy_image,
@@ -148,63 +209,7 @@ def test_reference_inventory_transfers_and_bounded_recovery(
             actual = state()
             return actual.get("fingerprint") == fingerprint and not actual.get("pending")
 
-        try:
-            eventually(
-                converged,
-                timeout_seconds=max(0, CONVERGENCE_SECONDS - (time.monotonic() - started)),
-                interval_seconds=0.25,
-                description=f"{len(users.users)}-user reference inventory convergence",
-            )
-        except pytest.fail.Exception:
-            actual = state()
-            status = json.loads(
-                run_external(
-                    ["docker", "exec", server.name, "cat", "/var/lib/sftpwarden/sync-status.json"]
-                ).stdout
-            )
-            diagnostics = run_external(
-                [
-                    "docker",
-                    "exec",
-                    server.name,
-                    "python",
-                    "-c",
-                    """
-import json, os, pathlib, pwd, time, yaml
-root = pathlib.Path('/var/lib/sftpwarden')
-state = json.loads((root / 'state.json').read_text())
-status = json.loads((root / 'sync-status.json').read_text())
-accounts = {account.pw_name for account in pwd.getpwall()}
-pid = status.get('attempt_pid')
-children = pathlib.Path(f'/proc/{pid}/task/{pid}/children')
-programs = []
-if children.exists():
-    for child in children.read_text().split():
-        try:
-            command = pathlib.Path(f'/proc/{child}/cmdline').read_bytes().split(b'\\0')[0]
-            programs.append(pathlib.Path(os.fsdecode(command)).name)
-        except FileNotFoundError:
-            pass
-print(json.dumps({
-    'created_accounts': len(accounts.intersection(state['users'])),
-    'attempt_seconds': round(time.monotonic() - status['attempt_monotonic'], 3),
-    'child_programs': programs,
-    'libyaml': yaml.__with_libyaml__,
-    'cpu_count': os.cpu_count(),
-}))
-""",
-                ],
-                timeout=10,
-            ).stdout.strip()
-            pytest.fail(
-                f"{len(users.users)} users did not converge within {CONVERGENCE_SECONDS}s; "
-                f"reserved={len(actual['users'])}, pending={actual.get('pending')}, "
-                f"failure={status.get('failure')}, elapsed={time.monotonic() - started:.2f}s; "
-                f"runtime={diagnostics}"
-            )
-        elapsed = time.monotonic() - started
-        assert elapsed <= CONVERGENCE_SECONDS
-        return elapsed
+        return wait_for_inventory(server, started, len(users.users), converged)
 
     records = []
     for count in (100, 1000):
@@ -491,15 +496,7 @@ def test_mixed_inventory_and_recovery(
                 and state["users"]["dave"]["disabled"] == server.users["dave"]["disabled"]
             )
 
-        eventually(
-            converged,
-            timeout_seconds=CONVERGENCE_SECONDS,
-            interval_seconds=0.25,
-            description=f"V18 convergence for {count} accounts",
-        )
-        elapsed = time.monotonic() - started
-        assert elapsed <= CONVERGENCE_SECONDS
-        return elapsed
+        return wait_for_inventory(server, started, count, converged)
 
     def idle():
         return (

@@ -534,11 +534,12 @@ def test_bulk_admission_releases_barrier_without_partial_grants(settings, monkey
 
 
 def test_parallel_checks_finish_before_failed_batch_is_withdrawn(settings, monkeypatch):
-    users = inventory("alice", "bob").users
+    names = {"alice", "bob", "carol", "dave"}
+    users = inventory(*sorted(names)).users
     changed = [core.ResolvedUser(user, 12000 + n, 12000 + n) for n, user in enumerate(users)]
     visible = set()
     finished = set()
-    ready = Barrier(2, timeout=3)
+    ready = Barrier(len(names), timeout=3)
     lock = Lock()
 
     def verify(path, name, shared, group):
@@ -553,7 +554,7 @@ def test_parallel_checks_finish_before_failed_batch_is_withdrawn(settings, monke
         if grant:
             visible.update(names)
         else:
-            assert finished == {"alice", "bob"}
+            assert finished == names
             visible.difference_update(names)
 
     monkeypatch.setattr(membership, "admission_barrier", nullcontext)
@@ -592,3 +593,32 @@ def test_staged_groups_read_once_after_updates_and_reject_foreign_member(setting
     with pytest.raises(RuntimeError, match="isolation"):
         membership.stage_accounts(settings, changed, {}, {"bob"})
     assert events == ["alice", "groups"]
+
+
+def test_key_write_failure_joins_all_writers_before_return(settings, monkeypatch):
+    users = inventory("alice", "bob", "carol", "dave").users
+    target = {}
+    accounts = {}
+    for uid, user in enumerate(users, start=12000):
+        user.shared_folder = None
+        target[user.username] = core.ResolvedUser(user, uid, uid)
+        accounts[user.username] = SimpleNamespace(
+            pw_dir=membership.managed_home(settings, user), pw_uid=uid, pw_gid=uid
+        )
+    ready = Barrier(len(users), timeout=3)
+    finished = set()
+    lock = Lock()
+
+    def install(config, item):
+        ready.wait()
+        with lock:
+            finished.add(item.spec.username)
+        if item.spec.username == "alice":
+            raise OSError("fsync failed")
+
+    monkeypatch.setattr(core, "grp", SimpleNamespace(getgrall=lambda: []))
+    monkeypatch.setattr(core, "pwd", SimpleNamespace(getpwnam=accounts.__getitem__))
+    monkeypatch.setattr(core, "write_authorized_keys", install)
+    with pytest.raises(OSError, match="fsync failed"):
+        membership.stage_accounts(settings, target, {}, set(target))
+    assert finished == set(target)

@@ -25,6 +25,7 @@ from sftpwarden.users.policy import folder_id
 from sftpwarden.utils.errors import RuntimeError
 
 VERIFY_BATCH_SIZE = 32
+MAX_WORKERS = 4
 
 
 def group_members(name: str) -> set[str]:
@@ -100,8 +101,20 @@ def stage_accounts(
             item.gid,
         ) or memberships.get(name, set()) != ({group} if group else set()):
             raise RuntimeError("Account isolation verification failed.")
-    for item in target.values():
+    if len(target) < 2:
+        for item in target.values():
+            core.write_authorized_keys(config, item)
+        return
+
+    # Each account has a distinct file. Join all writes and fsyncs before
+    # starting publication, including on failure.
+    def install(item: core.ResolvedUser) -> None:
         core.write_authorized_keys(config, item)
+
+    items = list(target.values())
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        for offset in range(0, len(items), VERIFY_BATCH_SIZE):
+            list(pool.map(install, items[offset : offset + VERIFY_BATCH_SIZE]))
 
 
 def publish(config: SFTPWardenConfig, changed: list[core.ResolvedUser]) -> None:
@@ -140,8 +153,8 @@ def publish(config: SFTPWardenConfig, changed: list[core.ResolvedUser]) -> None:
                 if len(batch) == 1:
                     verify(batch[0])
                 else:
-                    # Join both readers before rolling back even on a failed check.
-                    with ThreadPoolExecutor(max_workers=2) as pool:
+                    # Join all readers before rolling back even on a failed check.
+                    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
                         list(pool.map(verify, batch))
             finally:
                 change_login_group(group, names, grant=False)
