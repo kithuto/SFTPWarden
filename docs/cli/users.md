@@ -301,9 +301,8 @@ on the new value.
 
 ## Optional legacy FTP preparation
 
-SFTP remains recommended. The development CLI prepares credentials and
-selection. Publishing ports, mounting TLS credentials and delivering the
-global batch are pending in W6. A saved preference cannot start the
+SFTP remains recommended. Configure the [transport](../configuration.md#optional-ftp-transport)
+and deploy explicitly. A saved preference cannot start the
 [optional runtime listener](../security.md#legacy-ftp-in-the-15-runtime).
 Preview, apply and status output warn when the selected transport is plain FTP.
 
@@ -320,3 +319,18 @@ Unpublished passwords stay outside the active provider. Set the global
 value to `false` to cancel the batch while preserving individual choices.
 The selection never enables plaintext transport implicitly. Plain FTP
 exposes credentials and data in transit.
+
+
+Check `user ftp show alice --json` for the requested selection, deployed
+global switch, effective grant and delivery status. An unverified runtime
+reports unknown access. Deploy a pending transport, endpoint or global
+change before granting access on a live listener. Denials remain available.
+A listener can stay provisioned with zero admitted users.
+
+On initial global activation, the CLI verifies restricted startup, publishes
+the complete reviewed provider and checks admission before completing the
+password manager operation. SSH and Kubernetes may restart twice. Retry
+`deploy` after an interrupted activation. If the provider changed, review
+the selection again. Provision missing credentials upstream for shared
+databases or remote-only sources. Keep credentials out of watcher inputs
+until the project is ready for publication.

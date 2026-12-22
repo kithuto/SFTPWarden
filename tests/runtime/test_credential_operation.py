@@ -103,6 +103,51 @@ def test_private_worker_contract(channel, monkeypatch, capsys):
     assert capsys.readouterr().out == ""
 
 
+def test_joint_worker_requires_matching_runtime_before_release(channel, monkeypatch):
+    from sftpwarden.runtime import gate
+
+    cfg, data, _ = channel
+    directory = Path(cfg.server.state_dir)
+    (directory / "lifecycle.json").write_text(json.dumps({"joint": True}))
+    ready = False
+    monkeypatch.setattr(worker, "probe_runtime", lambda *a, **k: (ready, "test"))
+    monkeypatch.setattr(gate, "ftp_held", lambda _: False)
+    monkeypatch.setattr(
+        gate,
+        "read",
+        lambda _: [
+            SimpleNamespace(user="control", kind="key"),
+            SimpleNamespace(user="alice", kind="ftp"),
+        ],
+    )
+    changes = []
+
+    def apply(*args, release):
+        changes.append(release)
+        return ["alice"] if release else []
+
+    monkeypatch.setattr(gate, "change_ftp", apply)
+    assert "ftp_users" not in worker.dispatch({"action": "inspect"})
+    request = dict(
+        action="release-ftp",
+        deployment=runtime_config_fingerprints(cfg)[1],
+        snapshot=worker.revision(data.read()),
+        ftp=cfg.ftp.model_dump(),
+    )
+    with pytest.raises(RuntimeError, match="deployment changed"):
+        worker.dispatch(request)
+    ready = True
+    for changed in (dict(snapshot="stale"), dict(deployment="other"), dict(ftp={})):
+        with pytest.raises(RuntimeError, match="deployment changed"):
+            worker.dispatch({**request, **changed})
+    assert not changes
+    assert worker.dispatch(dict(request, previous="a" * 64)) == {"ftp_users": ["alice"]}
+    status = worker.dispatch({"action": "inspect"})
+    assert status["ftp_users"] == ["alice"] and not status["ftp_held"]
+    assert worker.dispatch(dict(request, action="withdraw-ftp")) == {"ftp_users": []}
+    assert changes == [True, False]
+
+
 def test_legacy_worker_checks_administrative_writer(channel, monkeypatch):
     cfg, source, _ = channel
     inspect = dict(action="identity-snapshot", deployment=runtime_config_fingerprints(cfg)[1])
@@ -140,6 +185,7 @@ def test_named_remote_roundtrip(channel, monkeypatch, tmp_path, file):
         remote=SimpleNamespace(remote_root="~/legacy", compose_file="docker-compose.yml"),
     )
     target = FolderTarget(entry, cfg)
+    monkeypatch.setattr("sftpwarden.services.access_status.previous_transport", lambda _: {})
     monkeypatch.setattr(
         "sftpwarden.services.folder_target.ssh_base_command", lambda remote: ["ssh"]
     )

@@ -15,7 +15,6 @@ import yaml
 from sftpwarden.config import (
     EXTERNAL_DSN_PROVIDER_TYPES,
     FILE_PROVIDER_TYPES,
-    KubernetesConfig,
     KubernetesProbeConfig,
     ProviderType,
     SFTPWardenConfig,
@@ -83,11 +82,20 @@ def kubernetes_manifests(
     name = kubernetes_resource_name(config.kubernetes.release)
     namespace = config.kubernetes.namespace
     labels = kubernetes_labels(config)
-    config_map = _config_map(config, name, namespace, labels, project_root)
+    config_map = _config_map(config, name, namespace, labels)
     resources = [config_map]
     resources.extend(_persistent_volume_claims(config, name, namespace, labels))
-    resources.append(_service(config.kubernetes, name, namespace, labels, port=config.server.port))
-    resources.append(_stateful_set(config, name, namespace, labels, config_map["data"]))
+    resources.append(_service(config, name, namespace, labels))
+    resources.append(
+        _stateful_set(
+            config,
+            name,
+            namespace,
+            labels,
+            config_map["data"],
+            bootstrap_name(config, project_root),
+        )
+    )
     return resources
 
 
@@ -138,7 +146,7 @@ def helm_values_model(
             "collection": config.provider.collection,
             "dsnSecretName": provider_dsn_secret_name(config),
             "dsnSecretKey": PROVIDER_DSN_ENV,
-            "bootstrapContent": _provider_bootstrap_text(config, project_root),
+            "bootstrapSecret": bootstrap_name(config, project_root),
         },
         "persistence": {
             "data": {"enabled": True, "size": config.kubernetes.data_storage_size},
@@ -161,8 +169,6 @@ def helm_values_model(
     }
     if config.provider.type not in EXTERNAL_DSN_PROVIDER_TYPES:
         values["provider"]["dsnSecretName"] = None
-    if config.provider.type not in FILE_PROVIDER_TYPES:
-        values["provider"]["bootstrapContent"] = ""
     return values
 
 
@@ -218,12 +224,9 @@ def _config_map(
     name: str,
     namespace: str,
     labels: dict[str, str],
-    project_root: str | Path | None,
 ) -> dict[str, Any]:
     """Build the runtime configuration ConfigMap."""
     data = {"sftpwarden.yaml": kubernetes_config_text(config)}
-    if _provider_syncs_from_config_map(config):
-        data[_provider_runtime_filename(config)] = _provider_bootstrap_text(config, project_root)
     return {
         "apiVersion": "v1",
         "kind": "ConfigMap",
@@ -283,14 +286,20 @@ def _pvc(
 
 
 def _service(
-    kubernetes: KubernetesConfig,
+    config: SFTPWardenConfig,
     name: str,
     namespace: str,
     labels: dict[str, str],
-    *,
-    port: int,
 ) -> dict[str, Any]:
-    """Build the Kubernetes Service exposing SFTP."""
+    """Keep control and passive traffic on the same single-stack Service."""
+    kubernetes = config.kubernetes
+    ftp = config.ftp
+    ports: list[dict[str, Any]] = [dict(name="sftp", port=config.server.port, targetPort="sftp")]
+    for label, port in ftp.ports():
+        item: dict[str, Any] = dict(name=label, port=port, targetPort=label)
+        if kubernetes.service_type.value == "NodePort":
+            item["nodePort"] = port
+        ports.append(item)
     return {
         "apiVersion": "v1",
         "kind": "Service",
@@ -298,7 +307,15 @@ def _service(
         "spec": {
             "type": kubernetes.service_type.value,
             "selector": labels,
-            "ports": [{"name": "sftp", "port": port, "targetPort": "sftp"}],
+            "ports": ports,
+            **(
+                dict(
+                    ipFamilyPolicy="SingleStack",
+                    ipFamilies=["IPv6" if ":" in (ftp.host or "") else "IPv4"],
+                )
+                if len(ports) > 1
+                else {}
+            ),
         },
     }
 
@@ -321,9 +338,10 @@ def _stateful_set(
     namespace: str,
     labels: dict[str, str],
     config_data: dict[str, str],
+    bootstrap: str,
 ) -> dict[str, Any]:
     """Build the complete SFTPWarden runtime StatefulSet."""
-    volumes = [
+    volumes: list[dict[str, Any]] = [
         {"name": "config", "configMap": {"name": f"{name}-config"}},
         {"name": "data", "persistentVolumeClaim": {"claimName": f"{name}-data"}},
         {"name": "state", "persistentVolumeClaim": {"claimName": f"{name}-state"}},
@@ -336,7 +354,7 @@ def _stateful_set(
             ),
         },
     ]
-    volume_mounts = [
+    volume_mounts: list[dict[str, Any]] = [
         {
             "name": "config",
             "mountPath": CONTAINER_CONFIG_PATH,
@@ -352,7 +370,17 @@ def _stateful_set(
             {"name": "provider", "persistentVolumeClaim": {"claimName": f"{name}-provider"}}
         )
         volume_mounts.append({"name": "provider", "mountPath": PROVIDER_MOUNT})
-    init_volume_mounts = [
+    for label, secret, key in tls_sources(config):
+        volumes.append(
+            dict(
+                name=label,
+                secret=dict(secretName=secret, defaultMode=384, items=[dict(key=key, path=key)]),
+            )
+        )
+        volume_mounts.append(
+            dict(name=label, subPath=key, mountPath=f"/run/sftpwarden-tls/{key}", readOnly=True)
+        )
+    init_volume_mounts: list[dict[str, Any]] = [
         {"name": "host-keys", "mountPath": "/host-keys"},
         {"name": "state", "mountPath": "/previous-state", "readOnly": True},
     ]
@@ -377,6 +405,9 @@ def _stateful_set(
             }
         )
         init_command += " --secret /host-key-secret"
+    if bootstrap:
+        volumes.append(dict(name="bootstrap", secret=dict(secretName=bootstrap, defaultMode=384)))
+        init_volume_mounts.append(dict(name="bootstrap", mountPath="/bootstrap", readOnly=True))
     provider_bootstrap = _provider_bootstrap_command(config)
     if provider_bootstrap:
         init_volume_mounts.append({"name": "provider", "mountPath": PROVIDER_MOUNT})
@@ -387,6 +418,8 @@ def _stateful_set(
     init_command = "set -eu; " + init_command
     image = runtime_image_reference(config, allow_local_build=False).image
     env: list[dict[str, Any]] = [{"name": "SFTPWARDEN_CONFIG", "value": CONTAINER_CONFIG_PATH}]
+    if config.ftp.enable_for_all_users and config.ftp.transport != "off":
+        env.append(dict(name="SFTPWARDEN_FTP_MANAGED", value="1"))
     if config.provider.type in EXTERNAL_DSN_PROVIDER_TYPES and config.provider.dsn:
         env.append(
             {
@@ -451,7 +484,10 @@ def _stateful_set(
                             "name": "sftpwarden",
                             "image": image,
                             "imagePullPolicy": "IfNotPresent",
-                            "ports": [{"name": "sftp", "containerPort": 22}],
+                            "ports": [
+                                {"name": "sftp", "containerPort": 22},
+                                *[dict(name=n, containerPort=p) for n, p in config.ftp.ports()],
+                            ],
                             "env": env,
                             "volumeMounts": volume_mounts,
                             "startupProbe": _kubernetes_probe(
@@ -487,7 +523,39 @@ def _stateful_set(
     }
 
 
-def _provider_bootstrap_text(
+def tls_sources(config: SFTPWardenConfig) -> list[tuple[str, str, str]]:
+    """Restrict the runtime to the two requested Secret keys."""
+    tls = config.ftp.tls
+    if not tls:
+        return []
+    for ref in (tls.certificate_ref, tls.private_key_ref):
+        if len(ref) > 253 or not all(
+            re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in ref.split(".")
+        ):
+            raise ProviderError("FTPS on Kubernetes requires existing TLS Secret names.")
+    return [
+        ("ftp-cert", tls.certificate_ref, "tls.crt"),
+        ("ftp-key", tls.private_key_ref, "tls.key"),
+    ]
+
+
+def bootstrap_name(
+    config: SFTPWardenConfig, root: str | Path | None, *, content: bytes | None = None
+) -> str:
+    """Expose the reference only, including in generated Helm values."""
+    tls_sources(config)
+    config.ftp.ports()
+    if config.provider.type not in TEXT_SYNC_PROVIDER_TYPES:
+        return ""
+    if content is None:
+        content = provider_bootstrap_text(config, root).encode()
+    if len(content) > 1024 * 1024 - 128:
+        raise ProviderError("Provider exceeds Kubernetes Secret size.")
+    name = kubernetes_resource_name(config.kubernetes.release)[:30].rstrip("-")
+    return f"{name}-users-{hashlib.sha256(content).hexdigest()[:24]}"
+
+
+def provider_bootstrap_text(
     config: SFTPWardenConfig, project_root: str | Path | None = None
 ) -> str:
     """Return validated initial content for a file provider."""
@@ -542,15 +610,7 @@ def _provider_bootstrap_command(config: SFTPWardenConfig) -> str | None:
             "sftpwarden.runtime.bootstrap_provider",
             "--config",
             f"{CONFIG_MAP_MOUNT}/sftpwarden.yaml",
+            "--source",
+            "/bootstrap",
         ]
     )
-
-
-def _provider_syncs_from_config_map(config: SFTPWardenConfig) -> bool:
-    """Return whether the provider content is synced through a ConfigMap."""
-    return config.provider.type in TEXT_SYNC_PROVIDER_TYPES
-
-
-def _provider_runtime_filename(config: SFTPWardenConfig) -> str:
-    """Return the provider filename used inside the runtime container."""
-    return Path(kubernetes_runtime_config(config).provider.path).name

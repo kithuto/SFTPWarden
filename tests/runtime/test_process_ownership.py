@@ -71,6 +71,8 @@ def test_supervisor_applies_initial_policy_then_owns_and_stops_every_child(super
 def test_ftp_started_under_restriction_and_stopped_with_ssh(supervised, monkeypatch, crash):
     from sftpwarden.config.access import FTPConfig
 
+    checked = []
+    monkeypatch.setattr("sftpwarden.runtime.ftp_preflight.verify_storage", checked.append)
     supervised.config.ftp = FTPConfig(
         transport="plain",
         host="127.0.0.1",
@@ -89,6 +91,7 @@ def test_ftp_started_under_restriction_and_stopped_with_ssh(supervised, monkeypa
 
     monkeypatch.setattr(supervisor.gate, "startup", check)
     assert supervisor.supervise("config.yaml", ["sshd"]) == int(crash)
+    assert checked == [supervisor.Path(supervised.config.server.data_dir)]
     assert supervised.stopped == [102, 101, 100]
 
 

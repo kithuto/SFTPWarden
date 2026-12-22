@@ -417,3 +417,52 @@ def test_receipts_and_pinned_tree(env, monkeypatch):
     with pytest.raises(RuntimeError, match="listener"):
         sessions.terminate_tree(20, "123", "key", dict(sshd=None))
     assert gone == {10, 11, 12}
+
+
+def test_managed_global_activation_and_withdrawal(env, monkeypatch, tmp_path, test_password_hash):
+    cfg, live, run = env
+    cfg.ftp.enable_for_all_users = True
+    monkeypatch.setenv("SFTPWARDEN_FTP_MANAGED", "1")
+    monkeypatch.setattr(gate, "verify_accounts", lambda grants: None)
+    live["phase"] = "running"
+    atomic_json(tmp_path / "lifecycle.json", live)
+    gate.switch(live, [])
+    users = ProviderUsers(
+        schema_version=3,
+        users=[
+            SFTPUser(username="alice", password_scope="account", password_hash=test_password_hash)  # noqa: S106
+        ],
+    )
+    state = core.RuntimeState(users={})
+    plan = core.build_runtime_plan(cfg, users, state)
+    assert gate.ftp_held(cfg)
+    assert all(g.kind != "ftp" for g in gate.restrict(cfg, users, state, plan))
+    with pytest.raises(RuntimeError, match="Incomplete"):
+        gate.change_ftp(cfg, users, state, release=True)
+    monkeypatch.setattr(
+        core,
+        "build_runtime_plan",
+        lambda *_: SimpleNamespace(changed=False, resolved_users=plan.resolved_users),
+    )
+    assert gate.change_ftp(cfg, users, state, release=True) == ["alice"]
+    assert not gate.ftp_held(cfg)
+    assert [g.user for g in gate.read(run / "access")] == ["alice"]
+    assert gate.change_ftp(cfg, users, state, release=False) == []
+    assert gate.ftp_held(cfg)
+    assert not gate.read(run / "access")
+    save = gate.atomic_json
+
+    def fail_release(path, content):
+        if path.name == "ftp-release.json":
+            raise OSError("state unavailable")
+        save(path, content)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gate, "atomic_json", fail_release)
+        with pytest.raises(OSError, match="state unavailable"):
+            gate.change_ftp(cfg, users, state, release=True)
+    assert gate.ftp_held(cfg) and not gate.read(run / "access")
+    live["phase"] = "starting"
+    atomic_json(tmp_path / "lifecycle.json", live)
+    with pytest.raises(RuntimeError, match="supervisor"):
+        gate.change_ftp(cfg, users, state, release=True)

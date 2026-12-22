@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -158,6 +159,23 @@ def project_health(context_name: str | None = None) -> HealthReport:
             )
         )
 
+    from sftpwarden.services.access_status import inspect_access, previous_transport
+
+    if (
+        config.ftp.transport != "off"
+        or previous_transport(entry).get("ftp_transport", "off") != "off"
+    ):
+        observed = inspect_access(entry)
+        matches = observed.get("ftp") == config.ftp.model_dump() and not observed.get("ftp_held")
+        checks.append(
+            HealthCheck(
+                "ftp-deployment",
+                "pass" if matches else "warn",
+                f"Configured {config.ftp.transport}, "
+                f"deployed {observed.get('ftp', {}).get('transport', 'unknown')}.",
+                None if matches else "Complete an explicit FTP deployment.",
+            )
+        )
     compose_path = root / config.docker.compose_file
     expected = compose_text(config, root)
     if not compose_path.exists():
@@ -225,7 +243,26 @@ def runtime_health_from_context(entry: ContextEntry) -> list[HealthCheck]:
         return [HealthCheck("runtime", "fail", "Runtime health exceeded its 10-second deadline.")]
 
     if result.returncode == 0:
-        return [HealthCheck("runtime", "pass", "Runtime health command passed.")]
+        passed = [HealthCheck("runtime", "pass", "Runtime health command passed.")]
+        try:
+            checks = json.loads(result.stdout)["checks"]
+            for item in checks:
+                if item["name"] == "ftp":
+                    mode, count = item["message"].split()
+                    if mode in ("plain", "explicit_tls") and count.isdecimal():
+                        from sftpwarden.runtime.ftp import PLAIN_WARNING
+
+                        passed.append(
+                            HealthCheck(
+                                "ftp",
+                                "pass",
+                                f"Live {mode}, {count} admitted accounts.",
+                                PLAIN_WARNING if mode == "plain" else None,
+                            )
+                        )
+        except (ValueError, TypeError, KeyError, AttributeError):
+            pass
+        return passed
     return [
         HealthCheck(
             "runtime",
@@ -278,6 +315,22 @@ def runtime_health(
 
     healthy, message = probe_runtime(Path(config.server.state_dir), probe=probe)
     checks.append(HealthCheck(probe, "pass" if healthy else "fail", message))
+    if healthy and config.ftp.transport != "off":
+        from sftpwarden.runtime import gate
+        from sftpwarden.runtime.ftp import PLAIN_WARNING
+
+        try:
+            count = sum(g.kind == "ftp" for g in gate.read(gate.RUN / "access"))
+            checks.append(
+                HealthCheck(
+                    "ftp",
+                    "pass",
+                    f"{config.ftp.transport} {count}",
+                    PLAIN_WARNING if config.ftp.transport == "plain" else None,
+                )
+            )
+        except (OSError, ValueError):
+            checks.append(HealthCheck("ftp", "fail", "FTP admission unavailable."))
 
     sshd_config = RUNTIME_SSHD_CONFIG
     checks.append(

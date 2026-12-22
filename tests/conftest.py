@@ -39,6 +39,11 @@ def isolated_upgrade_inspection(request: pytest.FixtureRequest, monkeypatch: pyt
         return selected
 
     monkeypatch.setattr(deployment_upgrade, "pin_context", pin)
+    # No runtime is attached to ordinary CLI fixtures. Admission tests supply their own receipts.
+    from sftpwarden.services import access_status, ftp_delivery
+
+    monkeypatch.setattr(ftp_delivery, "inspect_access", lambda _entry: {})
+    monkeypatch.setattr(access_status, "inspect_access", lambda _entry: {})
     # Fast CLI fixtures have no SSH endpoint or cluster. Keep real local CAS semantics.
     from sftpwarden.services import manager_storage
 

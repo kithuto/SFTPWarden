@@ -153,6 +153,9 @@ def test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall(
     )
     values = helm_values_model(config, root)
     values["hostKeys"]["secretName"] = "runtime-host-keys"
+    # Only the legacy chart consumed raw bootstrap values.
+    values["provider"].pop("bootstrapSecret")
+    values["provider"]["bootstrapContent"] = (root / "users.yaml").read_text()
     # These are real old chart resources. New-only null model fields are omitted
     # from sftpwardenConfig by the normal config serializer.
     old_values = root / "old-values.yaml"
@@ -269,7 +272,10 @@ def test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall(
     assert upgrade.source == "1.3.0"
     begin_upgrade(entry, upgrade)
     with operation_lock(config, "test-identity-preflight"):
+        from sftpwarden.services.kubernetes_delivery import prepare_inputs
+
         prepare_identity(config)
+        prepare_inputs(config, root)
     if mode == KubernetesMode.HELM:
         run_external(direct, timeout=180)
         # OnDelete prevents an unrequested replacement during Helm's resource update.

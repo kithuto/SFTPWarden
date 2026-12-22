@@ -22,7 +22,10 @@ independently of its number; a major release need not break existing deployments
   SQL storage. Existing YAML projects wait for a compatible deployment.
 - The 1.5 runtime can supervise an optional passive FTP or explicit FTPS
   listener alongside OpenSSH. Both use the same chroot and file permissions.
-  SFTP remains recommended. Managed deployment of FTP is still blocked.
+  SFTP remains recommended. Use `config ftp` and an explicit deployment for
+  legacy clients. Plain FTP requires separate risk acceptance.
+- Deliver YAML and CSV to Kubernetes and Helm through revisioned private
+  Secrets, with checked PVC import. Rendered values contain references only.
 - Revoke active sessions by account or credential, including expiring SSH keys
   when periodic synchronization is off. Failed verification closes admission.
 - Review and convert a private SFTP root during a project maintenance window

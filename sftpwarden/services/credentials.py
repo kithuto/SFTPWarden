@@ -174,6 +174,11 @@ def stage_global(
         batch.identities[name] = user.account_id
         if key and batch.proposed:
             batch.proposed.store(key, user, value)
+    from sftpwarden.runtime.folder_delivery import revision
+
+    batch.source = revision(users)
+    batch.policy = activation_policy(config)
+    batch.target = revision(batch_users(users, batch))
     manager.state.batch = batch
     manager.commit("ftp-activation", outcome="staged", operation=batch.operation)
 
@@ -184,3 +189,33 @@ def compare_source(
     """Require the reviewed project and complete provider to remain current."""
     if load_config(config_path) != config or provider.read() != users:
         raise ProviderError("Configuration or provider changed during credential review.")
+
+
+def activation_policy(config: SFTPWardenConfig) -> str:
+    """Bind the plan to project inputs across the managed directory migration."""
+    from pathlib import PurePosixPath
+
+    from sftpwarden.config import FILE_PROVIDER_TYPES, DeployTarget
+    from sftpwarden.runtime.folder_delivery import digest
+    from sftpwarden.services.kubernetes_identity import pin_context
+    from sftpwarden.utils.images import official_image
+
+    if config.deploy.target == DeployTarget.KUBERNETES:
+        config = pin_context(config)
+    data = config.model_dump(mode="json")
+    if official_image(config.docker.image):
+        data["docker"]["image"] = "managed"
+    if config.provider.type in FILE_PROVIDER_TYPES:
+        data["provider"]["path"] = PurePosixPath(config.provider.path).name
+    return digest(data)
+
+
+def batch_users(users: ProviderUsers, batch: Batch) -> ProviderUsers:
+    """Build the complete replacement in memory without touching any live source."""
+    proposed = users.model_copy(deep=True)
+    for index, user in enumerate(proposed.users):
+        if user.username in batch.verifiers:
+            updated = credential(user, batch.verifiers[user.username], ftp=True)
+            updated.account_id = batch.identities[user.username]
+            proposed.users[index] = updated
+    return proposed

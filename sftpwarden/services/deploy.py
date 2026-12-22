@@ -140,7 +140,7 @@ def apply_deployment_plan(context: ContextEntry, *, runner: CommandRunner = run)
             context.remote,
             runner=None if runner is run else lambda command: runner(command, cwd=None),
         ):
-            _run_actions(plan, runner=runner, cwd=context.root)
+            _run_actions(plan, runner=runner, cwd=context.root, context=context)
         return f"Deployed {context.name} with Docker Compose."
     config = _context_config(context)
     if config.deploy.target == DeployTarget.KUBERNETES:
@@ -157,7 +157,7 @@ def apply_deployment_plan(context: ContextEntry, *, runner: CommandRunner = run)
     with lock:
         prepare_compose_deployment(context)
         plan = compose_deployment_plan(context)
-        _run_actions(plan, runner=runner, cwd=context.root)
+        _run_actions(plan, runner=runner, cwd=context.root, context=context)
         complete_compose_deployment(context)
     return f"Deployed {context.name} with Docker Compose."
 
@@ -217,6 +217,10 @@ def _apply_kubernetes_deployment(
     name = kubernetes_resource_name(config.kubernetes.release)
     previous = get_resource(config, "pod", name + "-0")
     prepare_identity(config)
+    from sftpwarden.render.kubernetes import bootstrap_name
+    from sftpwarden.services.kubernetes_delivery import prepare_inputs, retire_inputs
+
+    prepared = prepare_inputs(config, context.root)
     prepare_provider_secret(config)
     if config.kubernetes.mode == KubernetesMode.HELM:
         plan = helm_deployment_plan(context, config)
@@ -224,6 +228,8 @@ def _apply_kubernetes_deployment(
     else:
         plan = kubernetes_deployment_plan(context, config)
         write_kubernetes_manifests(rendered_config, context.root)
+    if prepared != bootstrap_name(config, context.root):
+        raise ContextError("Provider changed during private preparation. Retry deployment.")
     for action in plan.actions:
         if action.command is None:
             continue
@@ -242,6 +248,7 @@ def _apply_kubernetes_deployment(
         previous_uid=previous["metadata"]["uid"] if previous else None,
         expected_config=rendered_config,
     )
+    retire_inputs(config, prepared)
     return f"Deployed {context.name}; replacement runtime is ready."
 
 
@@ -542,12 +549,18 @@ def _run_actions(
     *,
     runner: CommandRunner,
     cwd: str | None,
+    context: ContextEntry | None = None,
 ) -> None:
     """Execute all command-bearing deployment actions in order."""
     for action in plan.actions:
         if not action.command:
             continue
-        result = runner(action.command, cwd=cwd)
+        command = action.command
+        if context and command[-1].endswith("sftpwarden.runtime.ftp_preflight"):
+            from sftpwarden.services.ftp_delivery import probe_bindings
+
+            command = probe_bindings(context, command)
+        result = runner(command, cwd=cwd)
         if result.returncode != 0:
             raise translate_command_failure(result)
 

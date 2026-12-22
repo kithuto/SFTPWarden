@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import stat
 import time
 from dataclasses import asdict, dataclass, field, replace
@@ -303,6 +304,13 @@ def restrict(
                 raise RuntimeError("Cannot reconcile an unverified admission policy.")
         old = valid(read(RUN / "access"))
         candidate = valid(policy(config, users, state, plan, old))
+        if live["phase"] == "starting" and (
+            config.ftp.transport == "off"
+            or (not config.ftp.enable_for_all_users and not ftp_held(config))
+        ):
+            (directory / "ftp-release.json").unlink(missing_ok=True)
+        if ftp_held(config):
+            candidate = [g for g in candidate if g.kind != "ftp"]
         remaining = {replace(g, expires=0): g for g in candidate}
         kept = []
         for grant in old:
@@ -390,3 +398,66 @@ def startup(directory: Path, live: dict[str, Any]) -> None:
             raise
         for filename in ("candidate", "candidate-state"):
             (RUN / filename).unlink(missing_ok=True)
+
+
+def ftp_held(config: SFTPWardenConfig) -> bool:
+    """Keep global access closed across polling and restart until explicit release."""
+    from sftpwarden.runtime.folder_delivery import digest
+
+    if config.ftp.transport == "off":
+        return False
+    marker = read_json(Path(config.server.state_dir) / "ftp-release.json")
+    return bool(
+        marker.get("withdrawn")
+        or (
+            os.getenv("SFTPWARDEN_FTP_MANAGED") == "1"
+            and config.ftp.enable_for_all_users
+            and marker.get("policy") != digest(config.ftp.model_dump())
+        )
+    )
+
+
+def change_ftp(
+    config: SFTPWardenConfig, users: ProviderUsers, state: RuntimeState, *, release: bool
+) -> list[str]:
+    """Change only FTP under the runtime lock and the shared admission barrier."""
+    from sftpwarden.runtime.core import build_runtime_plan
+    from sftpwarden.runtime.folder_delivery import digest, revision
+    from sftpwarden.users.policy import ftp_verifier
+
+    directory = Path(config.server.state_dir)
+    live = read_json(directory / "lifecycle.json")
+    if not live.get("joint") or live.get("phase") != "running" or config.ftp.transport == "off":
+        raise RuntimeError("No verified FTP admission supervisor.")
+    marker = directory / "ftp-release.json"
+    with admission_barrier():
+        retained = [g for g in valid(read(RUN / "access")) if g.kind != "ftp"]
+        if not release:
+            atomic_json(marker, dict(withdrawn=True))
+            switch(live, retained)
+            return []
+        plan = build_runtime_plan(config, users, state)
+        if (
+            state.pending
+            or plan.changed
+            or (
+                config.ftp.enable_for_all_users
+                and any(
+                    not u.disabled and not u.detached and not ftp_verifier(u) for u in users.users
+                )
+            )
+        ):
+            raise RuntimeError("Incomplete activation generation.")
+        check_listeners(live)
+        ftp = [g for g in policy(config, users, state, plan, retained) if g.kind == "ftp"]
+        verify_accounts(ftp)
+        try:
+            switch(live, retained + ftp)
+            atomic_json(
+                marker, dict(policy=digest(config.ftp.model_dump()), revision=revision(users))
+            )
+        except BaseException:
+            if not (RUN / "contain").exists():
+                switch(live, retained)
+            raise
+        return sorted(g.user for g in ftp)

@@ -603,6 +603,7 @@ class SFTPWardenConfig(BaseModel):
         refs = {folder.reference(name) for name, folder in self.shared_folders.items()}
         if len(refs) != len(self.shared_folders):
             raise ValueError("Shared folder generations must be unique.")
+        self.ftp.validate_publication()
         if self.ftp.transport != "off" and (
             self.ftp.port == self.server.port or self.ftp.in_passive_range(self.server.port)
         ):

@@ -10,3 +10,6 @@ healthcheck:
   timeout_seconds: 10
   retries: 3
   start_period_seconds: 20
+ftp:
+  transport: "off"
+  enable_for_all_users: false

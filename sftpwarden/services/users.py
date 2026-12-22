@@ -649,6 +649,15 @@ class UserService:
             require_no_pending_transition(self.entry)
             if load_config(self.entry.config) != self.config:
                 raise ProviderError("Configuration changed during credential review.")
+            if replacement and users.schema_version == 3:
+                from sftpwarden.services.access_status import guard_grant
+
+                guard_grant(
+                    self.entry,
+                    self.config,
+                    next((u for u in users.users if u.username == username), None),
+                    replacement,
+                )
             if self.issuance and replacement:
                 if self.list_users() != users:
                     raise ProviderError("Provider changed during credential review.")

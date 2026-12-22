@@ -32,6 +32,14 @@ CONFIG_MUTATION_VALUES: dict[str, tuple[str, Any]] = {
     "auth.recommended": ("public_key", "public_key"),
     "auth.password_hash_scheme": ("sha512crypt", "sha512crypt"),
     "ftp.enable_for_all_users": ("true", True),
+    "ftp.host": ("127.0.0.2", "127.0.0.2"),
+    "ftp.port": ("30220", 30220),
+    "ftp.advertised_address": ("files.example.org", "files.example.org"),
+    "ftp.passive_min_port": ("30241", 30241),
+    "ftp.passive_max_port": ("30251", 30251),
+    "ftp.transport": ("plain", "plain"),
+    "ftp.tls.certificate_ref": ("new-chain", "new-chain"),
+    "ftp.tls.private_key_ref": ("new-key", "new-key"),
     "isolation.mode": ("chroot", "chroot"),
     "isolation.upload_dir": ("incoming", "incoming"),
     "isolation.root_owner": ("root", "root"),
@@ -143,6 +151,8 @@ def test_config_dynamic_commands_persist_real_file_changes(
     update_args: list[str | Path] = ["config", path, raw_value, "--config", config_path]
     if path == "provider.user_schema":
         update_args.append("--yes")
+    if path == "ftp.transport":
+        update_args.append("--accept-plain-ftp")
     update = cli.run(*update_args)
     read_back = cli.run("config", path, "--config", config_path)
 
@@ -263,6 +273,18 @@ def test_context_dynamic_field_commands_persist_registry_changes(
 def _prepare_config_for_path(config_path: Path, path: str) -> None:
     """Make one config file valid before mutating a path with cross-field constraints."""
     data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    if path.startswith("ftp.") and path != "ftp.enable_for_all_users":
+        data["ftp"] = dict(
+            host="127.0.0.1",
+            advertised_address="127.0.0.1",
+            port=30210,
+            passive_min_port=30240,
+            passive_max_port=30250,
+        )
+        if path.startswith("ftp.tls."):
+            data["ftp"].update(
+                transport="explicit_tls", tls=dict(certificate_ref="chain", private_key_ref="key")
+            )
     if path in {"provider.dsn", "provider.query", "provider.table"}:
         data["provider"]["type"] = "mysql"
         data["provider"]["dsn"] = "mysql://sftpwarden:sftpwarden@127.0.0.1:3306/sftpwarden"

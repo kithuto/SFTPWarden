@@ -20,11 +20,13 @@ EXTERNAL_GROUPS = {
         "test_incremental_policy.py",
         "test_applied_config.py",
         "test_credential_lifecycle.py",
+        "test_managed_password.py",
         "test_custom_compose_refresh.py",
         "test_invalid_sql_policy.py",
     },
     "deployment": {
         "test_docker_compose_runtime.py",
+        "test_ftp_delivery.py",
         "test_schema_deployment.py",
         "test_remote_preparation.py",
         "test_remote_compose_artifacts.py",
@@ -40,6 +42,7 @@ EXTERNAL_GROUPS = {
         "test_database_providers.py",
     },
     "databases": {
+        "test_manager_databases.py",
         "test_provider_concurrency.py",
         "test_sql_read_snapshot.py",
         "test_readonly_runtime.py",

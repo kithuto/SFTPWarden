@@ -74,7 +74,7 @@ def compose_model(
     """
     root = expand_path(project_root)
     image = runtime_image_reference(config, allow_local_build=allow_local_build)
-    volumes = [
+    volumes: list[Any] = [
         f"./sftpwarden.yaml:{CONTAINER_CONFIG_PATH}:ro",
         f"./data:{config.server.data_dir}",
         f"./state:{config.server.state_dir}",
@@ -91,11 +91,35 @@ def compose_model(
         "SFTPWARDEN_CONFIG": CONTAINER_CONFIG_PATH,
         "SFTPWARDEN_HOST_KEYS_DIR": config.server.host_keys_dir,
     }
+    if config.ftp.enable_for_all_users and config.ftp.transport != "off":
+        environment["SFTPWARDEN_FTP_MANAGED"] = "1"
     for name in dsn_environment_names(config.provider.dsn or ""):
         if name in environment:
             raise ConfigError("Provider DSN references a reserved runtime environment variable.")
         environment[name] = f"${{{name}:?Required provider environment variable is missing}}"
-    service = {
+    if config.ftp.tls:
+        for ref, key in (
+            (config.ftp.tls.certificate_ref, "tls.crt"),
+            (config.ftp.tls.private_key_ref, "tls.key"),
+        ):
+            source = PurePosixPath(ref)
+            if not source.is_absolute() and source.parts[0] in {
+                "data",
+                "state",
+                "provider",
+                "host_keys",
+            }:
+                raise ConfigError("Keep FTPS files outside runtime storage.")
+            volumes.append(
+                dict(
+                    type="bind",
+                    source=str(source) if source.is_absolute() else f"./{source}",
+                    target=f"/run/sftpwarden-tls/{key}",
+                    read_only=True,
+                    bind={"create_host_path": False},
+                )
+            )
+    service: dict[str, Any] = {
         "container_name": config.docker.container_name,
         "image": image.image,
         "ports": [
@@ -128,6 +152,11 @@ def compose_model(
             "start_period": f"{healthcheck.start_period_seconds}s",
         },
     }
+    if config.ftp.transport != "off":
+        service["ports"].extend(
+            dict(target=port, published=str(port), host_ip=config.ftp.host, protocol="tcp")
+            for _, port in config.ftp.ports()
+        )
     if image.build:
         service["build"] = image.build
     return {"services": {"sftpwarden": service}}

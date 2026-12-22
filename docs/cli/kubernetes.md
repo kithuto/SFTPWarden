@@ -54,6 +54,9 @@ live identity, retained storage or provider credentials.
 
 Privately captures the running server identity into its selected durable source
 and prepares provider credentials before a direct manifest or Helm upgrade.
+For YAML and CSV it also creates an immutable Secret for the reviewed file.
+Use a managed deployment to finish global FTP activation and verify the
+running policy. See [network settings](../configuration.md#optional-ftp-transport).
 It prepares a legacy StatefulSet for explicit activation without replacing the
 running Pod and rejects concurrent workload changes. The same preparation runs
 during CLI deploy.
@@ -92,6 +95,7 @@ sftpwarden kube apply --yes
 | `--dry-run` | flag | false | Prints the Kubernetes deployment plan and pending provider schema reconciliation without applying anything. |
 | `--json` | flag | false | Prints the dry-run plan as JSON. In non-dry-run mode, prints the command result as JSON after success. |
 | `--yes`, `-y` | flag | false | Accepts pending forward provider schema migration confirmation. |
+| `--accept-plain-ftp` | flag | false | Accepts unencrypted credentials and transfers for legacy clients. General confirmation leaves this decision pending. |
 
 ### Effects
 
@@ -214,6 +218,6 @@ sftpwarden kube delete --yes
 ### Effects
 
 A real delete first prepares identity, then removes the runtime StatefulSet,
-Service and configuration/bootstrap resources. It retains the namespace,
-data/state/provider/host-key PVCs and identity Secrets. Intentional storage
+Service and configuration ConfigMap. It retains the namespace,
+data/state/provider/host-key PVCs, private provider revisions and identity Secrets. Intentional storage
 deletion is a separate operator action.

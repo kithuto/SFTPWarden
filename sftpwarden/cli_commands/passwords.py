@@ -24,7 +24,8 @@ from sftpwarden.config import ProviderType
 from sftpwarden.contexts import ContextEntry, resolve_context
 from sftpwarden.security.passwords import hash_password
 from sftpwarden.security.vault import token
-from sftpwarden.services.credential_target import Account, deployed
+from sftpwarden.services.access_status import access_fields, inspect_access
+from sftpwarden.services.credential_target import Account
 from sftpwarden.services.credentials import Issuance, credential, review, verify_known
 from sftpwarden.services.manager_storage import manager_for
 from sftpwarden.services.users import UserService
@@ -309,25 +310,44 @@ def preference(
     account = Account(context, username)
     user = account.user
     config = account.config
-    live = deployed(account.entry)
+    evidence = inspect_access(account.entry)
+    from sftpwarden.config.access import FTPConfig
+    from sftpwarden.runtime.folder_delivery import revision
+
+    live = FTPConfig.model_validate(evidence["ftp"]) if evidence else None
     requested = user.ftp_enabled if enabled is None else enabled
     plan = review(config, account.users, target=username)
     missing = bool((requested or config.ftp.enable_for_all_users) and plan.missing)
+    blockers = list(plan.blockers) if enabled else []
+    if (
+        enabled
+        and live
+        and live.transport != "off"
+        and (live != config.ftp or evidence.get("ftp_held"))
+    ):
+        blockers.append("Deploy the reviewed FTP transport first and retry.")
     data = dict(
         username=username,
         account_id=user.account_id,
-        blockers=plan.blockers if enabled else (),
         individual=requested,
         global_selection=config.ftp.enable_for_all_users,
         requested=requested or config.ftp.enable_for_all_users,
         transport=config.ftp.transport,
         applied_global=live.enable_for_all_users if live else None,
         missing_password=missing,
-        effective=False if live and live.transport == "off" else None,
-        requires_deploy=True,
+        **access_fields(
+            config,
+            user.model_copy(update={"ftp_enabled": requested}),
+            evidence,
+            delivered=(account.snapshot or revision(account.users)) == evidence["snapshot"]
+            if evidence
+            else None,
+        ),
         read_only=bool(config.provider.query),
         migration=account.users.schema_version != 3,
     )
+    data["blockers"].extend(blockers)
+    data["effective"] = data["ftp_effective"]
     if config.ftp.transport == "plain" or (live and live.transport == "plain"):
         from sftpwarden.runtime.ftp import PLAIN_WARNING
 
@@ -335,8 +355,8 @@ def preference(
     if dry or enabled is None:
         display(data, as_json)
         return
-    if enabled and plan.blockers:
-        raise ProviderError(" ".join(plan.blockers))
+    if blockers:
+        raise ProviderError(" ".join(blockers))
     if config.provider.query or account.users.schema_version != 3:
         raise ProviderError("Use a writable schema v3 provider or provision upstream.")
     updated = user.model_copy(update={"ftp_enabled": enabled})
@@ -349,11 +369,17 @@ def preference(
         issue = issuance(account.entry, account.users, value, master)
         data["missing_password"] = False
     account.publish(updated, issue)
+    if updated != user:
+        data["delivered"] = False
+        data["phase"] = "pending"
+        data["blockers"] = access_fields(config, updated, evidence)["blockers"]
     display(data, as_json)
     if not as_json:
-        if not enabled and config.ftp.enable_for_all_users:
+        if not enabled and (
+            config.ftp.enable_for_all_users or (live and live.enable_for_all_users)
+        ):
             typer.echo("The global FTP selection still applies.")
-        if data["requested"]:
+        if data["requested"] and data["requires_deploy"]:
             typer.echo(
                 "Pending deployment. Select plain FTP or explicit FTPS and configure the "
                 "network. SFTP remains recommended."

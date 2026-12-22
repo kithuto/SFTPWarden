@@ -51,11 +51,12 @@ The test hook alone does not prove that your user credentials work.
 
 ## Provider choices
 
-YAML/CSV `provider.bootstrapContent` is copied into the provider PVC on each
-rollout. Review it carefully: the deployed file becomes the runtime's account
-source. An empty string leaves existing provider data untouched; an explicit
-`users: []` is an empty user set. Generated values may contain password hashes
-and public-key metadata, so restrict access.
+Run `sftpwarden kube prepare` before a direct installation or upgrade.
+YAML/CSV uses `provider.bootstrapSecret` for a privately prepared immutable
+revision. The CLI retains the current and previous revisions after verified
+replacement and removes older unreferenced managed Secrets. The init container
+checks the PVC before import. Keep provider contents and keys out of values.
+Use managed deployment for global FTP activation. See [FTP settings](../../docs/configuration.md#optional-ftp-transport).
 
 Use an external database when accounts need to change independently of
 deployment. For PostgreSQL, MySQL/MariaDB or MongoDB, prepare the database and
@@ -63,9 +64,7 @@ provision an operator-managed Secret containing the DSN. Set
 `provider.dsnSecretName` and reference its variable in `sftpwardenConfig`.
 See the [PostgreSQL example](../../examples/kubernetes/README.md#postgresql-values-example).
 
-The chart can create a DSN Secret with `provider.createDsnSecret=true`, but that
-places credentials in the values supplied to Helm. Prefer separately managed
-Secrets. SQLite needs a preinitialized provider PVC and is intended for
+Inline DSN values are rejected. SQLite needs a preinitialized provider PVC and is intended for
 single-Pod labs.
 
 ## Common settings

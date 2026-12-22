@@ -11,8 +11,8 @@ restrict the networks that can reach it and make a verified backup.
 ## Legacy FTP in the 1.5 runtime
 
 Use SFTP whenever possible. The development runtime includes vsftpd for
-legacy clients, disabled by default. Managed deployments still block activation
-while port publication, TLS mounts and global credential delivery are pending.
+legacy clients, disabled by default. Use the managed CLI to publish ports,
+mount TLS material and complete global credential delivery.
 Select one transport explicitly. Plain FTP exposes **passwords and file data**
 on the network. Restrict connectivity to trusted networks. Explicit FTPS
 requires TLS before login, protected data channels and TLS session reuse.
@@ -27,7 +27,7 @@ interrupts its transfers and can leave partial files.
 Use an IPv4 or IPv6 literal for `ftp.host` to select one family. Route the
 control port and the entire inclusive passive range to the same runtime,
 preserving port numbers. Allow one passive port per concurrent data connection
-with room for retries. Set `advertised_address` to an address or name reachable
+with room for retries, up to 64 ports. Set `advertised_address` to an address or name reachable
 by clients in that family. IPv4 supports PASV and EPSV. IPv6 requires EPSV.
 Active mode and third-party data destinations are disabled. The listener
 allows 64 clients and 32 per IP. Idle control sessions time out after 300
@@ -38,7 +38,7 @@ For explicit FTPS the runtime expects a read-only mount with root-owned
 `/run/sftpwarden-tls/tls.key` (matching private key, mode 0600).
 Use a separate key from SSH and an exact DNS or IP subject alternative name
 for the advertised endpoint. Clients must verify the server's certificate.
-Rotate both files together and restart under maintenance. Invalid material
+Rotate both files together and deploy under maintenance. Invalid material
 prevents startup. Preserve the previous working pair for recovery.
 
 The runtime packages Alpine's vsftpd 3.0.5-r3 (GPL-2.0-only) and libcap2
@@ -247,10 +247,10 @@ Kubernetes deployments keep the same boundaries:
 
 - Put database DSNs in an operator-managed Secret. Restrict access to Secrets
   and storage holding private keys; base64 encoding does not encrypt a Secret.
-- ConfigMaps are for non-secret deployment content. For YAML/CSV Kubernetes
-  providers, generated manifests or Helm values can include the provider entries
-  that will be copied into the provider PVC. Treat those files as operational
-  material and avoid using YAML/CSV for sensitive production user state.
+- ConfigMaps contain the runtime configuration. YAML/CSV deployments reference
+  a privately prepared Secret by name. Restrict access to both provider PVCs
+  and Secrets. Older rendered files and Helm revisions may still contain
+  account data. Protect and retire them according to your retention policy.
 - SFTP data and runtime state use PVCs so restarts do not lose user files or
   UID/GID state.
 - Host keys persist in a retained PVC by default. An existing operator-managed

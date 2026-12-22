@@ -22,9 +22,6 @@ PLAIN_WARNING = "Warning: plain FTP transmits passwords and data without encrypt
 
 def validate_tls(endpoint: str) -> None:
     """Check mounted material before the daemon can use it, including SAN and validity."""
-    from cryptography import x509
-    from cryptography.hazmat.primitives import serialization
-
     try:
         for path in (CERTIFICATE, PRIVATE_KEY):
             info = path.lstat()
@@ -35,7 +32,21 @@ def validate_tls(endpoint: str) -> None:
                 or not os.statvfs(path).f_flag & os.ST_RDONLY
             ):
                 raise ValueError
-        chain = x509.load_pem_x509_certificates(CERTIFICATE.read_bytes())
+        validate_material(endpoint, CERTIFICATE.read_bytes(), PRIVATE_KEY.read_bytes())
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(CERTIFICATE, PRIVATE_KEY)
+    except Exception:
+        raise RuntimeError(
+            "FTPS requires a protected certificate chain and key for the advertised endpoint."
+        ) from None
+
+
+def validate_material(endpoint: str, certificate: bytes, private: bytes) -> None:
+    """Check a certificate and matching key without persisting Kubernetes Secrets."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+
+    try:
+        chain = x509.load_pem_x509_certificates(certificate)
         now = datetime.now(UTC)
         if not chain or any(
             not cert.not_valid_before_utc <= now < cert.not_valid_after_utc for cert in chain
@@ -54,10 +65,9 @@ def validate_tls(endpoint: str) -> None:
         else:
             if address not in names.get_values_for_type(x509.IPAddress):
                 raise ValueError
-        key = serialization.load_pem_private_key(PRIVATE_KEY.read_bytes(), password=None)
+        key = serialization.load_pem_private_key(private, password=None)
         if key.public_key() != chain[0].public_key():
             raise ValueError
-        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(CERTIFICATE, PRIVATE_KEY)
     except Exception:
         raise RuntimeError(
             "FTPS requires a protected certificate chain and key for the advertised endpoint."

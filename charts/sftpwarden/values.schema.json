@@ -27,16 +27,19 @@
       "properties": {
         "type": {
           "type": "string",
-          "description": "Provider type rendered into sftpwarden.yaml. YAML/CSV bootstrap content is copied into the provider PVC during rollout."
+          "description": "Provider type rendered into sftpwarden.yaml. YAML/CSV content is delivered separately."
         },
         "path": {
           "type": "string",
           "minLength": 1,
           "description": "Runtime path for the provider file."
         },
-        "bootstrapContent": {
+        "bootstrapContent": false,
+        "bootstrapSecret": {
           "type": "string",
-          "description": "Initial YAML/CSV provider content copied into the provider PVC during rollout. Prefer database providers for production user state that must not be embedded in rendered values."
+          "maxLength": 253,
+          "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$",
+          "description": "Name of the privately prepared, immutable provider Secret."
         },
         "dsnSecretName": {
           "type": ["string", "null"]
@@ -47,10 +50,11 @@
         },
         "createDsnSecret": {
           "type": "boolean",
-          "description": "Create the provider DSN Secret from dsnSecretValue. Prefer external Secrets for production."
+          "description": "Must remain false. Prepare the DSN Secret privately and specify dsnSecretName."
         },
         "dsnSecretValue": {
-          "type": "string"
+          "type": "string",
+          "description": "Must remain empty. Inline credentials are rejected."
         }
       }
     },

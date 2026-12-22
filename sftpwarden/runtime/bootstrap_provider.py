@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import stat
 from pathlib import Path
@@ -57,6 +58,24 @@ def bootstrap_provider(config: SFTPWardenConfig, source_directory: Path) -> None
                 users,
                 "csv" if config.provider.type == ProviderType.CSV else "yaml",
             ):
+                if destination.exists():
+                    info = destination.lstat()
+                    if (
+                        not stat.S_ISREG(info.st_mode)
+                        or info.st_nlink != 1
+                        or info.st_size > MAX_METADATA_BYTES
+                    ):
+                        raise RuntimeError("Unsafe existing provider storage.")
+                    existing = destination.read_bytes()
+                    if existing != content:
+                        previous = (source_directory / "previous").read_bytes()
+                        if (
+                            not previous
+                            or previous != hashlib.sha256(existing).hexdigest().encode()
+                        ):
+                            raise RuntimeError(
+                                "Unverified provider PVC revision. Reconcile before deploying."
+                            )
                 atomic_bytes(destination, content)
         else:
             info = destination.lstat()
@@ -67,7 +86,8 @@ def bootstrap_provider(config: SFTPWardenConfig, source_directory: Path) -> None
             # No empty SQLite placeholder: initialize/restore this PVC explicitly.
             provider = provider_for_config(config.provider, destination)
             provider.project = config
-            provider.state_dir = Path(config.server.state_dir)
+            # The init container sees the same state PVC under its read-only mount.
+            provider.state_dir = Path("/previous-state")
             require_configured_schema(provider)
         file_descriptor = os.open(destination, os.O_RDONLY | os.O_NOFOLLOW)
         try:
@@ -88,9 +108,10 @@ def main() -> None:
     """Initialize cluster provider storage with controlled error output."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--source", type=Path)
     args = parser.parse_args()
     try:
-        bootstrap_provider(load_config(args.config), args.config.parent)
+        bootstrap_provider(load_config(args.config), args.source or args.config.parent)
     except Exception:
         raise SystemExit(
             "Provider bootstrap failed. Check its source and schema; SQLite requires "

@@ -172,10 +172,18 @@ For Kubernetes manifest projects, `sftpwarden kube apply` is the direct apply
 command. For Helm projects, use `sftpwarden helm upgrade --install` when you are
 not routing through `sftpwarden deploy`.
 
-Deploy regenerates and applies the artifacts controlled by the config: Compose
-files, Kubernetes manifests, Helm values, runtime container settings, PVC/probe
-settings, provider bootstrap content for Kubernetes YAML/CSV projects and
+Deploy regenerates Compose files, Kubernetes manifests or Helm values. It
+applies runtime container settings, PVC and probe settings, private provider
+Secret references for Kubernetes YAML/CSV projects and
 forward provider schema migrations requested by `provider.user_schema`.
+
+For [optional FTP](configuration.md#optional-ftp-transport), review the
+transport with `deploy --dry-run --json`. When publishing or removing FTP,
+`kube apply` and `helm upgrade` require the Kubernetes target and matching
+project mode. A global batch with new credentials
+can require two service replacements over SSH or on Kubernetes. Schedule
+the interruption and check the final admission count. If verification fails,
+inspect the service and retry with the reviewed inputs.
 
 `sftpwarden refresh` reloads users already visible to the running runtime. It
 does not apply config changes. `sftpwarden watch` syncs editable user provider

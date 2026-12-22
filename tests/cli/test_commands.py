@@ -1225,6 +1225,7 @@ def test_deploy_equivalents_apply_pending_user_schema_migration_with_backup(
     monkeypatch.setattr(identity_module, "get_resource", lambda *_args: None)
     monkeypatch.setattr(identity_module, "prepare_identity", lambda *_args: None)
     monkeypatch.setattr(identity_module, "prepare_provider_secret", lambda *_args: None)
+    monkeypatch.setattr(identity_module, "request", lambda *a, **kw: b"")
     monkeypatch.setattr(identity_module, "wait_for_activation", lambda *_args, **_kwargs: None)
 
     kube_root = tmp_path / "kube-project"

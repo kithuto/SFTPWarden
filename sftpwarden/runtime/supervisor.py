@@ -27,6 +27,10 @@ def supervise(config_path: str, command: list[str]) -> int:
     config = prepare_runtime_configuration(config_path)
     directory = Path(config.server.state_dir)
     gate.initialize()
+    if config.ftp.transport != "off":
+        from sftpwarden.runtime.ftp_preflight import verify_storage
+
+        verify_storage(Path(config.server.data_dir))
     daemon = ftp.prepare(config.ftp)
     lifecycle = {
         "version": 1,

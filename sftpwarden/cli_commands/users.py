@@ -18,6 +18,7 @@ from sftpwarden.cli_commands.manager_input import Master
 from sftpwarden.cli_commands.output import print_json
 from sftpwarden.cli_commands.passwords import Input, account_input, promote
 from sftpwarden.cli_commands.workflows import print_refresh_after_user_change
+from sftpwarden.services.access_status import inventory
 from sftpwarden.services.users import UserKeyMutationResult, UserService
 from sftpwarden.users.policy import resolve_access
 from sftpwarden.users.schemas import (
@@ -49,12 +50,18 @@ def users_list(
     try:
         service = UserService(context_name=context, config_path=config)
         users = service.list_users()
+        details = (
+            inventory(service.entry, service.config, users)
+            if users.schema_version == 3 and users.users
+            else {}
+        )
         if json_output:
-            print_json(
-                users.model_dump_json(
-                    indent=2, exclude={"users": {"__all__": {"password_hash", "ftp_password_hash"}}}
-                )
+            data = users.model_dump(
+                mode="json", exclude={"users": {"__all__": {"password_hash", "ftp_password_hash"}}}
             )
+            for record in data["users"]:
+                record.update(details.get(record["username"], {}))
+            print_json(data)
             return
         table = Table(
             title=f"Users in {service.context.name}",
@@ -67,7 +74,17 @@ def users_list(
         table.add_column("GID", justify="right")
         table.add_column("Comment")
         table.add_column("Disabled", justify="center")
+        if details:
+            table.add_column("Folder")
+            table.add_column("FTP (live)")
         for user in users.users:
+            extra = []
+            if details:
+                status = details[user.username]
+                extra = [
+                    status["folder_id"] or status["folder_mode"],
+                    {True: "yes", False: "no", None: "unknown"}[status["ftp_effective"]],
+                ]
             table.add_row(
                 user.username,
                 str(len(user.key_objects())),
@@ -75,6 +92,7 @@ def users_list(
                 str(user.gid or ""),
                 user.comment or "",
                 str(user.disabled),
+                *extra,
             )
         console.print(table)
     except SFTPWardenError as exc:
@@ -100,9 +118,13 @@ def user_show(
     """
     try:
         service = UserService(context_name=context, config_path=config)
-        user = service.show_user(username)
+        from sftpwarden.users.service import find_user
+
+        users = service.list_users()
+        user = find_user(users, username)
         data = user.model_dump(mode="json", exclude={"password_hash", "ftp_password_hash"})
         if service.config.provider.user_schema == 3:
+            data.update(inventory(service.entry, service.config, users)[username])
             data["access_preview"] = asdict(
                 resolve_access(service.config, user, now=datetime.now(UTC))
             )

@@ -52,7 +52,37 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
             )
             and not core.build_runtime_plan(config, users, state).changed,
         )
+        if request["action"] in ("withdraw-ftp", "release-ftp"):
+            from sftpwarden.runtime import gate
+
+            releasing = request["action"] == "release-ftp"
+            if (
+                writer
+                or request["ftp"] != config.ftp.model_dump()
+                or (
+                    releasing
+                    and (
+                        request["deployment"] != runtime_config_fingerprints(config)[1]
+                        or request["snapshot"] != result["snapshot"]
+                        or not result["applied"]
+                    )
+                )
+            ):
+                raise RuntimeError("FTP deployment changed during admission.")
+            if releasing and request.get("previous") and request["previous"] != result["snapshot"]:
+                from sftpwarden.runtime.folder_delivery import remember
+
+                remember(directory, request["previous"], revision(users))
+            return {"ftp_users": gate.change_ftp(config, users, state, release=releasing)}
         if request["action"] == "inspect":
+            if not writer and read_json(directory / "lifecycle.json").get("joint"):
+                from sftpwarden.runtime import gate
+
+                if probe_runtime(directory, probe="liveness")[0]:
+                    result["ftp_held"] = gate.ftp_held(config)
+                    result["ftp_users"] = sorted(
+                        g.user for g in gate.read(gate.RUN / "access") if g.kind == "ftp"
+                    )
             return result
         if request["action"] in ("identity-snapshot", "assign-ids"):
             from sftpwarden.providers.identities import assign_missing

@@ -41,6 +41,7 @@ class ProviderSnapshot:
     digest: str
     policy: str
     generation: str = ""
+    sqlite_key_digest: str = ""
 
 
 def read_snapshot(context: ContextEntry, config: SFTPWardenConfig) -> ProviderSnapshot:
@@ -69,7 +70,8 @@ def read_snapshot(context: ContextEntry, config: SFTPWardenConfig) -> ProviderSn
             provider.project = config
             provider.state_dir = root / "state"
             users = require_configured_schema(provider)
-            if any(u.ftp_password_hash for u in users.users):
+            key = provider.sql_reader.key if provider.sql_reader else None
+            if any(u.ftp_password_hash for u in users.users) and not key:
                 raise ContextError("Deploy the matching SQLite key before remote delivery.")
             content = copied.read_bytes()
         return ProviderSnapshot(
@@ -77,6 +79,7 @@ def read_snapshot(context: ContextEntry, config: SFTPWardenConfig) -> ProviderSn
             hashlib.sha256(content).hexdigest(),
             runtime_fingerprint(config, canonical_users(users, config)),
             revision(users),
+            hashlib.sha256(key).hexdigest() if key else "",
         )
     with path.open("rb") as stream:
         before = os.fstat(stream.fileno())
@@ -146,6 +149,12 @@ def delivery_script(
         "import_module(guard).check_delivery("
         f"Path({config.server.state_dir!r}), {snapshot.generation!r})"
     )
+    if snapshot.sqlite_key_digest:
+        verify += (
+            "; from sftpwarden.security.sql_credentials import verify_sqlite_key; "
+            f"verify_sqlite_key(Path({config.server.state_dir!r}), "
+            f"{snapshot.sqlite_key_digest!r})"
+        )
     check = shlex.join(
         [
             "docker",

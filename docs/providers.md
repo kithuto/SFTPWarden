@@ -477,7 +477,7 @@ MongoDB gain the optional field through normal managed edits.
 The 1.5 development build supports new shared SFTP roots and detached
 accounts. Use disposable environments during development. Existing
 private trees require a [reviewed conversion](cli-reference.md#shared-folder-maintenance).
-Managed deployments still block [legacy FTP](security.md#legacy-ftp-in-the-15-runtime).
+Only enable [legacy FTP](security.md#legacy-ftp-in-the-15-runtime) for compatibility.
 SFTP remains recommended.
 Plain FTP exposes passwords and data in transit.
 
@@ -539,3 +539,12 @@ An FTP-only password uses `password_scope: ftp_only` and `ftp_password_hash`
 with no account hash. Preserve the scope when locking or removing the
 verifier. Provider exports and archives are sensitive. Protect their files
 and use [the recovery guide](recovery.md) before changing database credentials.
+
+
+For a remote local-sync SQLite project, deploy explicitly after creating the
+first FTP-only verifier. The CLI provisions the matching key over SSH only
+when no existing restricted records require the original key. A mismatch
+stops deployment. The watcher verifies the destination key before replacing
+the database. It never transfers the key. Restore the original state when
+a key is lost. For remote-only or externally shared databases, provision
+credentials on the authoritative provider before global activation.

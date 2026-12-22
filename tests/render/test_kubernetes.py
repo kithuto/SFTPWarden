@@ -101,10 +101,14 @@ def fake_init_kubernetes_namespace_check(monkeypatch: pytest.MonkeyPatch) -> Non
     # These exercise CLI/render contracts. Preparation and activation have their
     # own service tests and real cluster gates; never contact an operator cluster.
     monkeypatch.setattr(
-        identity_module, "get_resource", lambda *_args: {"metadata": {"uid": "old"}}
+        identity_module,
+        "get_resource",
+        lambda _, kind, name: None if kind == "secret" else {"metadata": {"uid": "old"}},
     )
     monkeypatch.setattr(identity_module, "prepare_identity", lambda *_args: None)
     monkeypatch.setattr(identity_module, "prepare_provider_secret", lambda *_args: None)
+    monkeypatch.setattr(identity_module, "request", lambda *a, **kw: b"")
+    monkeypatch.setattr("sftpwarden.services.ftp_delivery.inspect_access", lambda e: {})
     monkeypatch.setattr(identity_module, "wait_for_activation", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(identity_module, "ensure_release_retention", lambda *_args: None)
     monkeypatch.setattr(identity_module, "pin_context", lambda config: config)
@@ -226,14 +230,19 @@ def test_kubernetes_and_helm_sync_local_text_provider(
     init_container = statefulset["spec"]["template"]["spec"]["initContainers"][0]
     init_command = init_container["command"][-1]
 
-    assert "alice" in manifest_text
-    assert configmap["data"][filename] == provider_text
+    assert "alice" not in manifest_text and "alice" not in str(values)
+    assert filename not in configmap["data"]
     assert "sftpwarden.runtime.bootstrap_provider --config /config/sftpwarden.yaml" in init_command
     assert "cp " not in init_command
     assert {"name": "config", "mountPath": "/config", "readOnly": True} in init_container[
         "volumeMounts"
     ]
-    assert values["provider"]["bootstrapContent"] == provider_text
+    assert "bootstrapContent" not in values["provider"]
+    secret = next(
+        v for v in statefulset["spec"]["template"]["spec"]["volumes"] if v["name"] == "bootstrap"
+    )
+    assert secret["secret"]["secretName"] == values["provider"]["bootstrapSecret"]
+    assert secret["secret"]["defaultMode"] == 0o600
 
 
 def test_kubernetes_text_provider_sync_validates_local_file(tmp_path: Path) -> None:
@@ -260,7 +269,7 @@ def test_helm_values_model_reserves_runtime_replicas() -> None:
     assert values["persistence"]["data"]["size"] == "50Gi"
     assert values["probes"]["startup"]["failureThreshold"] == 30
     assert values["probes"]["liveness"]["periodSeconds"] == 45
-    assert values["provider"]["bootstrapContent"] == "schema_version: 3\nusers: []\n"
+    assert values["provider"]["bootstrapSecret"].startswith("prod-users-")
     assert "sftpwardenConfig" in values
 
     external = default_project_config(
@@ -269,7 +278,7 @@ def test_helm_values_model_reserves_runtime_replicas() -> None:
         dsn="postgresql://user:pass@db/sftp",
     )
     external_values = helm_values_model(external)
-    assert external_values["provider"]["bootstrapContent"] == ""
+    assert external_values["provider"]["bootstrapSecret"] == ""
     assert external_values["persistence"]["provider"]["enabled"] is False
 
 

@@ -88,6 +88,7 @@ sftpwarden deploy --yes
 | `--dry-run` | flag | false | Prints the deployment plan and pending provider schema reconciliation without applying changes. |
 | `--json` | flag | false | Prints deployment and schema plan data as JSON. Most useful with `--dry-run`. |
 | `--yes`, `-y` | flag | false | Accepts critical-context confirmation and pending forward provider schema migration prompts. |
+| `--accept-plain-ftp` | flag | false | Explicitly accepts unencrypted credentials and transfers when deploying plain FTP. Use only for legacy clients. |
 
 ### Effects
 

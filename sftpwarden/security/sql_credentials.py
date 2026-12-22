@@ -78,20 +78,7 @@ class SQLCredentials:
             with file_lock(path):
                 if not path.exists():
                     atomic_bytes(path, self._new_key())
-        with os.fdopen(
-            os.open(
-                path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-            ),
-            "rb",
-        ) as stream:
-            info = os.fstat(stream.fileno())
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or info.st_nlink != 1
-                or (os.name != "nt" and info.st_mode & 0o077)
-            ):
-                raise ProviderError("Invalid SQLite key permissions.")
-            return stream.read(33)
+        return sqlite_key(self.state)
 
     def _external(self, create: bool) -> bytes:
         table = self.config.table + "_ftp_keys"
@@ -147,3 +134,33 @@ class SQLCredentials:
             return _open(self._load(create=False), raw, b"user/" + username.encode()).decode()
         except (ValueError, InvalidTag):
             raise ProviderError("Invalid encrypted FTP verifier.") from None
+
+
+def sqlite_key(directory: Path) -> bytes:
+    """Read the exact private key used by this SQLite deployment."""
+    reject_symlink(directory)
+    path = directory / KEY_FILE
+    reject_symlink(path)
+    with os.fdopen(
+        os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)),
+        "rb",
+    ) as stream:
+        info = os.fstat(stream.fileno())
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1
+            or (os.name != "nt" and info.st_mode & 0o077)
+        ):
+            raise ProviderError("Invalid SQLite key permissions.")
+        key = stream.read(33)
+        if len(key) != 32:
+            raise ProviderError("Cannot open SQL key. Check credentials or restore the backup.")
+        return key
+
+
+def verify_sqlite_key(directory: Path, expected: str) -> None:
+    """Reject missing or different keys before watcher publication."""
+    import hashlib
+
+    if hashlib.sha256(sqlite_key(directory)).hexdigest() != expected:
+        raise ProviderError("SQLite credential key differs. Review the selected destination.")

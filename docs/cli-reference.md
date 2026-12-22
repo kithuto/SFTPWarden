@@ -191,11 +191,26 @@ The 1.5 runtime also closes sessions using the withdrawn credential. See
 - [sftpwarden runtime sync](cli/runtime.md#sftpwarden-runtime-sync)
 - [sftpwarden runtime health](cli/runtime.md#sftpwarden-runtime-health)
 
+## Optional FTP deployment
+
+Use `sftpwarden config ftp` interactively or supply `--transport off|explicit_tls|plain`,
+`--host`, `--port`, `--passive-min-port`, `--passive-max-port` and
+`--advertised-address`. Explicit FTPS also needs `--certificate-ref` and
+`--private-key-ref`. Use `--context NAME` and preview with `--dry-run --json`.
+Individual `config ftp.*` fields use the same project preflight. Set both TLS
+references together when enabling FTPS.
+
+Use `deploy`, `kube apply` or `helm upgrade --install` to apply the change.
+First use of plain FTP and downgrades require explicit acceptance of exposed
+passwords and file data. For automation, pass `--accept-plain-ftp` when
+configuring and deploying. General `--yes` cannot accept this risk.
+See [network settings](configuration.md#optional-ftp-transport).
+
 ## Shared folder maintenance
 
 These commands target the active context. Use `--context NAME` to select another
 one. Add `--json` for structured output. Check [storage requirements](security.md#shared-sftp-storage)
-before deploying schema v3. Managed deployments still use SFTP. The
+before deploying schema v3. SFTP is the default. The
 [legacy FTP commands](cli/users.md#optional-legacy-ftp-preparation) warn about
 unencrypted transport in previews, changes and status output.
 

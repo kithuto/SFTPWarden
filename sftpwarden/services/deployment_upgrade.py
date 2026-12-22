@@ -262,7 +262,22 @@ def begin_upgrade(entry: ContextEntry, plan: UpgradePlan) -> None:
         preflight_runtime(entry, plan)
     path = receipt_path(entry, kube_context=plan.kube_context, kubernetes_mode=plan.kubernetes_mode)
     reject_symlink(path)
-    atomic_bytes(path, json.dumps({"status": "pending", **plan.as_dict()}).encode())
+    previous_receipt = {}
+    if path.exists():
+        from sftpwarden.runtime.lifecycle import read_json
+
+        previous_receipt = read_json(path)
+    atomic_bytes(
+        path,
+        json.dumps(
+            {
+                "status": "pending",
+                **plan.as_dict(),
+                "ftp_transport": previous_receipt.get("ftp_transport", "off"),
+                "ftp_global": previous_receipt.get("ftp_global", False),
+            }
+        ).encode(),
+    )
     if entry.config:
         with state_transaction(Path(entry.config)):
             config = load_config(entry.config)
@@ -303,6 +318,8 @@ def complete_upgrade(
         **plan.as_dict(),
         "applied": applied,
         "watcher": watcher,
+        "ftp_transport": config.ftp.transport,
+        "ftp_global": config.ftp.enable_for_all_users,
     }
     if not plan.managed_image and applied != plan.target:
         result["status"] = "custom_image_preserved"

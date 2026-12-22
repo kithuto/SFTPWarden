@@ -96,6 +96,77 @@ def test_interrupted_config_commit_can_resume_without_losing_provider(
     assert provider_local_path(tmp_path, result).parent == tmp_path / "provider"
 
 
+def test_sqlite_restricted_snapshot_requires_original_key_at_every_stage(
+    tmp_path, test_password_hash, monkeypatch
+):
+    from sftpwarden.contexts import local_context
+    from sftpwarden.providers import provider_from_config
+    from sftpwarden.runtime.sqlite_delivery import provision
+    from sftpwarden.security.sql_credentials import KEY_FILE, sqlite_key
+    from sftpwarden.watcher.delivery import read_snapshot
+
+    root = tmp_path / "local"
+    dest = tmp_path / "dest"
+    for directory in (root, dest):
+        directory.mkdir(mode=0o700)
+    config = default_project_config("files", ProviderType.SQLITE)
+    path = root / "sftpwarden.yaml"
+    write_config(path, config)
+    user = SFTPUser(
+        username="alice",
+        ftp_password_hash=test_password_hash,
+        password_scope="ftp_only",  # noqa: S106
+    )
+    users = ProviderUsers(schema_version=3, users=[user])
+    provider_from_config(root, config).write(users)
+    updated = migration.migrate_provider_layout(root, path)
+    migration.complete_provider_layout(root, updated)
+    migration.migrate_provider_layout(root, path)
+    entry = local_context("files", root, config.provider.type)
+    snapshot = read_snapshot(entry, updated)
+    key = sqlite_key(root / "state")
+    assert snapshot.sqlite_key_digest and key not in snapshot.content
+    from types import SimpleNamespace
+
+    from sftpwarden.remote import deploy
+    from sftpwarden.services import folder_target
+
+    sent = []
+    monkeypatch.setattr(
+        folder_target, "private_run", lambda command, data: sent.append((command, data))
+    )
+    monkeypatch.setattr(deploy, "remote_shell_command", lambda remote, command: ["ssh", command])
+    remote = SimpleNamespace(remote=SimpleNamespace(remote_root="~/files"), root=root, config=path)
+    deploy.prepare_sqlite_key(entry)
+    deploy.prepare_sqlite_key(remote)
+    assert len(sent) == 1 and sent[0][1] == key
+    assert "sqlite_delivery" in sent[0][0][-1] and key.hex() not in str(sent[0][0])
+    with pytest.raises(ProviderError, match="Incomplete"):
+        provision(dest, key[:-1])
+    provision(dest, key)
+    provision(dest, key)
+    with pytest.raises(ProviderError, match="differs"):
+        provision(dest, bytes(32))
+    assert sqlite_key(dest / "state") == key
+    (root / "state" / KEY_FILE).unlink()
+    with pytest.raises(ProviderError):
+        provision(root, key)
+    assert not (root / "state" / KEY_FILE).exists()
+
+
+def test_sqlite_provision_refuses_ambiguous_destinations(tmp_path):
+    from sftpwarden.runtime.sqlite_delivery import provision
+    from sftpwarden.security.sql_credentials import KEY_FILE
+
+    (tmp_path / "provider").mkdir()
+    with pytest.raises(ProviderError, match="Unverified"):
+        provision(tmp_path, bytes(32))
+    write_config(tmp_path / "sftpwarden.yaml", default_project_config("other"))
+    with pytest.raises(ProviderError, match="different provider"):
+        provision(tmp_path, bytes(32))
+    assert not (tmp_path / "state" / KEY_FILE).exists()
+
+
 def test_migration_refuses_occupied_directory_and_invalid_source(tmp_path: Path) -> None:
     config_path, source = setup_provider(tmp_path, ProviderType.YAML)
     original = config_path.read_bytes()

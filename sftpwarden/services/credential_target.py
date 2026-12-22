@@ -112,6 +112,9 @@ class Account:
             return
         with self._remote().lock():
             self.verify()
+            from sftpwarden.services.access_status import guard_grant
+
+            guard_grant(self.entry, self.config, self.user, updated)
             if issue:
                 issue.prepare(self.users, updated)
             if self.config.provider.type in (ProviderType.YAML, ProviderType.CSV):

@@ -64,6 +64,9 @@ class Batch(EnvelopeModel):
 
     operation: str = Field(default_factory=token)
     snapshot: str
+    source: str = Field(default="", exclude_if=lambda x: not x)
+    target: str = Field(default="", exclude_if=lambda x: not x)
+    policy: str = Field(default="", exclude_if=lambda x: not x)
     verifiers: dict[str, str] = Field(repr=False)
     identities: dict[str, str] = Field(default_factory=dict)
     proposed: Vault | None = Field(default=None, repr=False)

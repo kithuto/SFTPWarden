@@ -120,3 +120,38 @@ class FTPConfig(BaseModel):
             and self.passive_max_port is not None
             and self.passive_min_port <= port <= self.passive_max_port
         )
+
+    def validate_publication(self) -> None:
+        """Check published endpoints before generating any platform resources."""
+        if self.transport == "off":
+            return
+        host = ipaddress.ip_address(self.host or "")
+        if host.is_multicast or getattr(host, "ipv4_mapped", None):
+            raise ValueError("Invalid FTP bind address.")
+        if self.port == 22 or self.in_passive_range(22):
+            raise ValueError("FTP and OpenSSH ports overlap.")
+        if (self.passive_max_port or 0) - (self.passive_min_port or 0) >= 64:
+            raise ValueError("FTP supports at most 64 contiguous passive ports.")
+        try:
+            address = ipaddress.ip_address(self.advertised_address or "")
+        except ValueError:
+            return  # DNS names are resolved inside the candidate runtime.
+        if (
+            address.version != host.version
+            or address.is_multicast
+            or address.is_unspecified
+            or getattr(address, "ipv4_mapped", None)
+        ):
+            raise ValueError("Invalid FTP advertised address for the selected family.")
+
+    def ports(self) -> list[tuple[str, int]]:
+        """Return the control and data ports in stable publication order."""
+        if self.transport == "off":
+            return []
+        if not self.port or not self.passive_min_port or not self.passive_max_port:
+            raise ValueError("Incomplete FTP network configuration.")
+        self.validate_publication()
+        return [
+            ("ftp", self.port),
+            *[(f"pasv-{p}", p) for p in range(self.passive_min_port, self.passive_max_port + 1)],
+        ]

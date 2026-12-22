@@ -21,7 +21,7 @@ NETWORK = dict(
     host="127.0.0.1",
     port=2121,
     passive_min_port=49000,
-    passive_max_port=49100,
+    passive_max_port=49063,
     advertised_address="ftp.example.org",
 )
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFMsDFmvcbuEKKQ2nRx6M4jxyJuS9KoOesN7GyrXw+d+"

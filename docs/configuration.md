@@ -503,11 +503,12 @@ kubernetes:
 
 Generated Helm values include `runtime.replicas: 1`, the rendered
 `sftpwarden.yaml`, PVC defaults for data/state/provider storage and
-`provider.bootstrapContent`. For YAML/CSV providers generated from a local
-SFTPWarden project, `provider.bootstrapContent` comes from the local provider
-file and is copied into the provider PVC on each Helm rollout. Because rendered
-values include those provider entries, review and store them with the same care
-as other deployment material. The default Kubernetes namespace is `sftpwarden`.
+`provider.bootstrapSecret`. The CLI submits YAML/CSV privately in an immutable
+Secret. Only its name appears in manifests and Helm values. The init container
+compares the existing provider with the expected previous revision before
+writing the PVC. An unverified existing PVC must match local input. Use
+`sftpwarden kube prepare` before applying rendered artifacts directly.
+Keep Secret access restricted to administrators. The default Kubernetes namespace is `sftpwarden`.
 
 `kubernetes.namespace` is used by both manifest and Helm projects. During
 `sftpwarden init --deploy kube` and `sftpwarden init --deploy helm`, the CLI
@@ -787,3 +788,28 @@ sftpwarden validate --config sftpwarden.yaml --json
 ```
 
 CI should validate every example config before release.
+
+
+## Optional FTP transport
+
+SFTP is recommended. Only enable one legacy transport when a partner requires
+it. Both share the SFTP home, permissions and isolation. New projects use
+`ftp.transport: off` and `ftp.enable_for_all_users: false`.
+
+```bash
+sftpwarden config ftp --transport explicit_tls --host 0.0.0.0 --port 30210 \
+  --passive-min-port 30211 --passive-max-port 30226 \
+  --advertised-address files.example.org \
+  --certificate-ref /srv/tls/tls.crt --private-key-ref /srv/tls/tls.key --dry-run
+```
+
+Compose uses files on the service host, including over SSH. Mounts are
+read-only. Use root-owned files with a private key mode of 0600. Recreate
+the service after rotating files. Kubernetes and Helm expect existing
+Secret names instead of file paths, with keys `tls.crt` and `tls.key`.
+Choose one address family using a literal bind address. Kubernetes selects
+the Service family from that address. Ensure the advertised address resolves
+in that family and matches the certificate. Publish 1 to 64 consecutive
+passive TCP ports and a distinct control port. NodePort requires the same
+internal and external FTP numbers in the cluster range. Check all routes with
+a real transfer. See [transport security](security.md#legacy-ftp-in-the-15-runtime).
