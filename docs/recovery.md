@@ -273,3 +273,24 @@ Pod. Do not blindly `helm rollback` to an old chart revision that used ephemeral
 identity or lacked recorded retention. A rollback to 1.3.0 requires the pre-upgrade
 recovery material and a separately verified recovery destination. Never rotate
 keys or delete retained storage as a shortcut around failed activation.
+
+## SQL credential recovery in schema v3
+
+SFTPWarden generates a random key when it first stores an FTP-only verifier.
+SQLite keeps this key in `state/ftp-sql.key`. Preserve the database and
+private state together. File-only watcher delivery of a SQLite database
+with restricted verifiers is blocked.
+
+For MySQL, MariaDB and PostgreSQL, the corresponding `_ftp_keys` table
+contains a key encrypted using the SQL connection password. Independent
+installations using the same tables and password can read it. Use a strong,
+unique database password. Anyone with that password and the database can
+recover the verifiers. A missing or incorrect credential blocks access.
+
+Back up and verify the project before changing that password. Archives
+containing these external SQL verifiers include a private recovery key in
+`provider/ftp.key`. Restore into a separately initialized empty database
+using the protected provider recovery procedure. A fresh destination wraps
+the recovered key with its own connection password. In-place connection
+password rotation is currently unsupported. Never copy a verifier into the
+account password field.

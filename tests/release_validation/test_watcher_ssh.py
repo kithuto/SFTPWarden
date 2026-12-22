@@ -104,7 +104,7 @@ def build_ssh_delivery_project(
     local.mkdir(mode=0o700)
     server = PolicyRuntime(remote, policy_image, sync=True)
     cleanup_stack.add(server.close)
-    config = default_project_config("ssh-delivery")
+    config = default_project_config("ssh-delivery", user_schema=2)
     config.project.name = server.name
     config.docker.container_name = server.name
     config.docker.image = policy_image

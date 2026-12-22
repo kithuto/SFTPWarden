@@ -90,7 +90,7 @@ def test_fresh_restore_recovers_private_data_ownership_and_host_identity(
     client.mkdir(mode=0o700)
     server = PolicyRuntime(client, policy_image, sync=True)
     cleanup_stack.add(server.close)
-    config = default_project_config(server.name, provider_type)
+    config = default_project_config(server.name, provider_type, user_schema=2)
     if destination == "existing":
         config.provider.path = f"{CONTAINER_PROVIDER_DATA_DIR}/{Path(config.provider.path).name}"
     config.docker.image = policy_image

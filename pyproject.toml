@@ -25,9 +25,10 @@ classifiers = [
   "Topic :: System :: Systems Administration",
 ]
 dependencies = [
+  "cryptography>=44",
   "packaging>=24.2",
   "passlib",
-  "pydantic",
+  "pydantic>=2.12",
   "pyyaml",
   "rich",
   "tomli-w",

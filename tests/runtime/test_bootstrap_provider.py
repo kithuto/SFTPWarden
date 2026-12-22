@@ -49,7 +49,7 @@ def test_valid_bootstrap_publishes_documents_and_preserves_sqlite(
 ):
     case = linux_publication
     case.attach(bootstrap)
-    config = default_project_config("bootstrap", kind)
+    config = default_project_config("bootstrap", kind, user_schema=2)
     filename = {
         ProviderType.YAML: "users.yaml",
         ProviderType.CSV: "users.csv",

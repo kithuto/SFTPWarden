@@ -116,10 +116,13 @@ def provider_from_config(project_root: str | Path, config: SFTPWardenConfig) -> 
     BaseProvider
         Provider instance.
     """
-    return provider_class(config.provider.type)(
+    provider = provider_class(config.provider.type)(
         config.provider,
         path=provider_local_path(project_root, config),
     )
+    provider.project = config
+    provider.state_dir = Path(project_root) / "state"
+    return provider
 
 
 def registered_providers() -> dict[ProviderType, ProviderClass]:

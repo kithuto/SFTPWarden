@@ -38,7 +38,7 @@ from sftpwarden.utils.dsn import build_sql_dsn
 from sftpwarden.utils.errors import SFTPWardenError
 from sftpwarden.watcher import WatcherDockerFallbackRequired, WatcherInstallMode, WatchTarget
 
-TEST_HASH = "$6$rounds=500000$saltstring$hashvalue"
+TEST_HASH = "$6$rounds=500000$saltstring$" + "A" * 86
 
 
 class FakeTyperContext:

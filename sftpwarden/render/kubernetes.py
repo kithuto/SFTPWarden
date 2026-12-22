@@ -517,9 +517,12 @@ def _provider_bootstrap_text(
                 "Local bootstrap provider is missing, unreadable or changing; no "
                 "empty policy was rendered."
             ) from None
+        from sftpwarden.users.policy import canonical_users
+
         users = parse_provider_document(
             text, "csv" if config.provider.type == ProviderType.CSV else "yaml"
         )
+        canonical_users(users, config)
         if users.schema_version != config.provider.user_schema:
             raise ProviderError(
                 "Bootstrap provider schema does not match the deployment configuration."

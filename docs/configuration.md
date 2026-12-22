@@ -261,6 +261,10 @@ project directories remain the same.
 
 ### Schema changes
 
+The optional `shared_folders` and `ftp` sections are described in the
+[schema v3 reference](providers.md#schema-v3-access-policy). SFTP accounts
+remain private and FTP is off by default.
+
 `provider.user_schema` follows the same lifecycle. If the config command detects
 that changing it will require a provider data migration, it asks before accepting
 the config change. The migration itself runs during the next deploy,
@@ -372,7 +376,7 @@ Provider, logging, healthcheck and Compose rendering:
 | `provider.query` | Optional custom read-only SQL query for MySQL, MariaDB or PostgreSQL. | Use only for integrating with an existing SQL user table shape. Mutations require the normal table layout. |
 | `provider.table` | SQL users table name for SQLite, MySQL, MariaDB and PostgreSQL. Default `sftp_users`. | Change when your database uses a different table name. |
 | `provider.collection` | MongoDB collection name. Default `sftp_users`. | Change when using a different MongoDB collection. |
-| `provider.user_schema` | Desired user schema version. New init projects default to `2`; older configs that omit it load as v1. | Use `1` for simple `public_keys`, `2` for named keys. Forward migration is applied by deploy-equivalent commands. |
+| `provider.user_schema` | Desired user schema version. New init projects default to `3`; older configs that omit it load as v1. | Use `1` for simple `public_keys`, `2` for named keys or `3` for scoped access. Forward migration is applied by deploy-equivalent commands. |
 
 #### Logging and health
 
@@ -558,7 +562,7 @@ location of uploaded SFTP files.
 | `provider.path` | Container path for a file provider. Compose deploy updates it when migrating to the dedicated provider directory. |
 | `provider.dsn` | Database address or an environment reference such as `${SFTPWARDEN_POSTGRES_DSN}`. |
 | `provider.table` / `provider.collection` | Select database storage; changing the name does not move existing accounts. |
-| `provider.user_schema` | Desired user format. New projects use schema v2 with named keys. |
+| `provider.user_schema` | Desired user format. New projects use schema v3 with named keys and scoped access. |
 
 Use [Providers](providers.md#provider-configuration) for complete configuration
 examples, optional dependencies and database credentials. That guide also owns

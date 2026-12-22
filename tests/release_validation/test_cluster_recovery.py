@@ -112,7 +112,7 @@ def test_cluster_capture_fresh_restore_and_configuration_activation(
     server = PolicyRuntime(client, policy_image, sync=True)
     root = tmp_path / "source"
     root.mkdir(mode=0o700)
-    config = default_project_config("cluster-recovery")
+    config = default_project_config("cluster-recovery", user_schema=2)
     config.deploy.target = DeployTarget.KUBERNETES
     config.kubernetes.mode = mode
     config.kubernetes.namespace = "sftpwarden-capture-" + uuid4().hex[:12]

@@ -46,6 +46,9 @@ THIRD_TEST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO4yPXotP3j1CbR8K0q0gMB5l+
 FOURTH_TEST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPNHX24NeM20qVNvawVjx28aji9+2dGOLTZSFSQFMCgV"
 
 
+VALID_HASH = "$6$rounds=500000$saltstring$" + "A" * 86
+
+
 def test_version_command_matches_version_flag() -> None:
     """The friendly version command should match the historical flag."""
     runner = CliRunner()
@@ -86,7 +89,9 @@ def test_init_user_schema_option_and_command_first_key_flow(tmp_path: Path, monk
         app,
         ["init", "simple", "--root", str(v1_root), "--user-schema", "1", "--yes"],
     )
-    v2_result = runner.invoke(app, ["init", "dev", "--root", str(v2_root), "--yes"])
+    v2_result = runner.invoke(
+        app, ["init", "dev", "--root", str(v2_root), "--user-schema", "2", "--yes"]
+    )
     create_result = runner.invoke(
         app,
         [
@@ -94,7 +99,7 @@ def test_init_user_schema_option_and_command_first_key_flow(tmp_path: Path, monk
             "create",
             "alice",
             "--password-hash",
-            "$6$rounds=500000$saltstring$hashvalue",
+            VALID_HASH,
             "--context",
             "dev",
             "--no-refresh",
@@ -153,7 +158,7 @@ def test_user_and_named_key_cli_lifecycle(tmp_path: Path, monkeypatch) -> None:
             "create",
             "alice",
             "--password-hash",
-            "$6$rounds=500000$saltstring$hashvalue",
+            VALID_HASH,
             "--context",
             "dev",
         ],
@@ -270,7 +275,7 @@ def test_user_and_key_cli_error_paths_are_reported(tmp_path: Path, monkeypatch) 
             "create",
             "alice",
             "--password-hash",
-            "$6$rounds=500000$saltstring$hashvalue",
+            VALID_HASH,
             "--context",
             "dev",
             "--no-refresh",
@@ -412,7 +417,7 @@ def test_plan_explains_detected_changes_will_be_applied(tmp_path: Path, monkeypa
             "add",
             "alice",
             "--password-hash",
-            "$6$rounds=500000$saltstring$hashvalue",
+            VALID_HASH,
             "--context",
             "dev",
             "--no-refresh",
@@ -690,7 +695,7 @@ def test_init_sql_provider_can_create_missing_table(tmp_path: Path, monkeypatch)
 
     assert result.exit_code == 0, result.output
     assert created == [True]
-    assert seen_user_schemas == [2]
+    assert seen_user_schemas == [3]
     assert config.provider.type == "mysql"
     assert config.provider.dsn == "mysql://user:pass@localhost/sftp"
     assert not (root / "users.yaml").exists()
@@ -842,7 +847,7 @@ def test_provider_schema_cli_show_migrate_keys_alias_and_errors(
             "--public-key",
             TEST_KEY,
             "--password-hash",
-            "$6$rounds=500000$saltstring$hashvalue",
+            VALID_HASH,
             "--context",
             "simple",
             "--no-refresh",
@@ -947,7 +952,7 @@ def test_config_user_schema_change_without_migration_does_not_prompt(
     runner = CliRunner()
 
     init = runner.invoke(app, ["init", "advanced", "--root", str(root), "--yes"])
-    update = runner.invoke(app, ["config", "provider.user_schema", "2", "--context", "advanced"])
+    update = runner.invoke(app, ["config", "provider.user_schema", "3", "--context", "advanced"])
 
     assert init.exit_code == 0, init.output
     assert update.exit_code == 0, update.output
@@ -1432,7 +1437,7 @@ def test_runtime_cli_commands_use_runtime_services(monkeypatch) -> None:
     runner = CliRunner()
     user = SFTPUser(
         username="alice",
-        password_hash="$6$rounds=500000$saltstring$hashvalue",  # noqa: S106
+        password_hash=VALID_HASH,  # noqa: S106
     )
     plan = RuntimePlan(
         fingerprint="abc123",
@@ -1536,7 +1541,7 @@ def test_user_add_accepts_existing_password_hash(tmp_path: Path, monkeypatch) ->
     root = tmp_path / "dev-project"
     runner = CliRunner()
     runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
-    password_hash = "$6$rounds=500000$saltstring$hashvalue"
+    password_hash = VALID_HASH
 
     result = runner.invoke(
         app,
@@ -1571,7 +1576,7 @@ def test_user_add_stores_comment(tmp_path: Path, monkeypatch) -> None:
             "add",
             "erin",
             "--password-hash",
-            "$6$rounds=500000$saltstring$hashvalue",
+            VALID_HASH,
             "--comment",
             "Finance dropbox",
             "--context",
@@ -1598,7 +1603,7 @@ def test_user_show_accepts_config_path(tmp_path: Path, monkeypatch) -> None:
             "add",
             "heidi",
             "--password-hash",
-            "$6$rounds=500000$saltstring$hashvalue",
+            VALID_HASH,
             "--context",
             "dev",
             "--no-refresh",
@@ -1635,7 +1640,7 @@ def test_user_add_runs_real_refresh_by_default(tmp_path: Path, monkeypatch) -> N
             "add",
             "erin",
             "--password-hash",
-            "$6$rounds=500000$saltstring$hashvalue",
+            VALID_HASH,
             "--context",
             "dev",
         ],
@@ -1651,7 +1656,7 @@ def test_user_update_changes_uid_gid_and_upload_dir(tmp_path: Path, monkeypatch)
     root = tmp_path / "dev-project"
     runner = CliRunner()
     runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
-    password_hash = "$6$rounds=500000$saltstring$hashvalue"
+    password_hash = VALID_HASH
     runner.invoke(
         app,
         [
@@ -1705,7 +1710,7 @@ def test_user_update_comment_only_does_not_refresh(tmp_path: Path, monkeypatch) 
             "add",
             "grace",
             "--password-hash",
-            "$6$rounds=500000$saltstring$hashvalue",
+            VALID_HASH,
             "--context",
             "dev",
             "--no-refresh",
@@ -1754,7 +1759,7 @@ def test_user_add_rejects_password_and_hash_together(tmp_path: Path, monkeypatch
             "--password",
             "correct horse battery staple",
             "--password-hash",
-            "$6$rounds=500000$saltstring$hashvalue",
+            VALID_HASH,
             "--context",
             "dev",
             "--no-refresh",
@@ -1777,7 +1782,7 @@ def test_user_remove_can_delete_user_files(tmp_path: Path, monkeypatch) -> None:
             "add",
             "alice",
             "--password-hash",
-            "$6$rounds=500000$saltstring$hashvalue",
+            VALID_HASH,
             "--context",
             "dev",
             "--no-refresh",

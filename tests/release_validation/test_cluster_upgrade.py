@@ -104,7 +104,7 @@ def test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall(
     client = tmp_path / "client"
     client.mkdir(mode=0o700)
     server = PolicyRuntime(client, policy_image, sync=True)
-    config = default_project_config("legacy-cluster")
+    config = default_project_config("legacy-cluster", user_schema=2)
     config.deploy.target = DeployTarget.KUBERNETES
     config.kubernetes.mode = mode
     config.kubernetes.release = "runtime"

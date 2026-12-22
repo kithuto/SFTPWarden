@@ -57,7 +57,7 @@ class CSVProvider(FileProvider):
         path = self.ensure_exists()
         try:
             with path.open(newline="", encoding="utf-8") as handle:
-                return parse_provider_document(handle.read(), "csv")
+                return self.snapshot(parse_provider_document(handle.read(), "csv"))
         except (OSError, UnicodeError, ProviderError) as exc:
             raise ProviderError(f"Invalid CSV provider file: {path}.") from exc
 

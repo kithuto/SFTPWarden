@@ -27,6 +27,7 @@ from sftpwarden.services.schema_transition import (
     require_no_pending_transition,
 )
 from sftpwarden.users import ProviderUsers, users_fingerprint
+from sftpwarden.users.policy import canonical_users
 from sftpwarden.users.schemas import migrate_provider_users
 from sftpwarden.users.schemas import user_schema as user_schema_for
 from sftpwarden.users.service import upsert_user
@@ -206,6 +207,8 @@ def export_provider_users(
         Context and serialized users.
     """
     entry, users = read_context_users(context_name=context_name, config_path=config_path)
+    if not output and any(u.ftp_password_hash for u in users.users):
+        raise ProviderError("Export restricted credentials only to a private output file.")
     text = serialize_users(users, fmt)
     if output:
         write_private_text(Path(output), text)
@@ -332,7 +335,11 @@ def write_provider_users(
         Mutation result.
     """
     require_no_pending_transition(entry)
+    if config.provider.query:
+        raise ProviderError("Custom queries are read-only. Provision changes upstream.")
     current = require_configured_schema(provider)
+    if current.schema_version < 3 and source_users.schema_version == 3:
+        raise ProviderError("Migrate the destination explicitly to schema v3 before import.")
     target_schema = max(current.schema_version, source_users.schema_version)
     next_users = migrate_provider_users(source_users, to_version=target_schema)
     if mode == "merge":
@@ -341,6 +348,7 @@ def write_provider_users(
             merged = upsert_user(merged, user)
         next_users = merged
 
+    next_users = canonical_users(next_users, config, previous=current)
     changed = current != next_users
     runtime_changed = users_fingerprint(current) != users_fingerprint(next_users)
     sync_output = None
@@ -351,7 +359,12 @@ def write_provider_users(
         schema_changed = current.schema_version != next_users.schema_version
         with state_transaction(Path(entry.config)):
             require_no_pending_transition(entry)
-            if load_config(entry.config).provider != config.provider:
+            live = load_config(entry.config)
+            if (
+                live.provider != config.provider
+                or live.shared_folders != config.shared_folders
+                or live.ftp != config.ftp
+            ):
                 raise ProviderError("Provider configuration changed before import.")
             if schema_changed:
                 backup = write_provider_schema_backup(entry.root, current)

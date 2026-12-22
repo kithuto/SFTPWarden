@@ -55,7 +55,7 @@ def test_provider_transfer_serialization_and_service_mutations(
         fmt="csv",
     )
     assert "username" in text
-    assert output.read_text(encoding="utf-8").startswith("username,")
+    assert output.read_text(encoding="utf-8").startswith("username_v3,")
 
     remote = remote_context(
         name="archive",

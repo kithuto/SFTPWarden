@@ -260,7 +260,7 @@ def test_helm_values_model_reserves_runtime_replicas() -> None:
     assert values["persistence"]["data"]["size"] == "50Gi"
     assert values["probes"]["startup"]["failureThreshold"] == 30
     assert values["probes"]["liveness"]["periodSeconds"] == 45
-    assert values["provider"]["bootstrapContent"] == "schema_version: 2\nusers: []\n"
+    assert values["provider"]["bootstrapContent"] == "schema_version: 3\nusers: []\n"
     assert "sftpwardenConfig" in values
 
     external = default_project_config(
@@ -832,7 +832,7 @@ def test_deploy_services_cover_apply_paths_and_diff_detection(
     config.deploy.target = DeployTarget.KUBERNETES
     config.kubernetes.mode = KubernetesMode.MANIFESTS
     write_config(root / "sftpwarden.yaml", config)
-    (root / "users.yaml").write_text("schema_version: 2\nusers: []\n")
+    (root / "users.yaml").write_text("schema_version: 3\nusers: []\n")
     entry = local_context("prod", root, ProviderType.YAML)
     save_registry(ContextRegistry(default="prod", contexts={"prod": entry}))
     calls: list[tuple[list[str], str | None]] = []
@@ -895,7 +895,7 @@ def test_deploy_services_cover_compose_and_error_edges(
     root.mkdir()
     config = default_project_config("compose")
     write_config(root / "sftpwarden.yaml", config)
-    (root / "users.yaml").write_text("schema_version: 2\nusers: []\n", encoding="utf-8")
+    (root / "users.yaml").write_text("schema_version: 3\nusers: []\n", encoding="utf-8")
     entry = local_context("compose", root, ProviderType.YAML)
 
     def runner(command: list[str], *, cwd: str | None = None) -> CommandResult:
@@ -976,7 +976,7 @@ def test_deploy_services_cover_remaining_edges(
     with pytest.raises(ContextError, match="requires a local"):
         apply_deployment_plan(no_config, runner=runner)
     assert calls == []
-    (root / "users.yaml").write_text("schema_version: 2\nusers: []\n")
+    (root / "users.yaml").write_text("schema_version: 3\nusers: []\n")
 
     with pytest.raises(ContextError, match="requires a local project root"):
         apply_deployment_plan(
@@ -1053,7 +1053,7 @@ def test_core_deploy_wrapper_and_kubernetes_change_reasons(
     assert core_commands.deploy_context(entry, dry_run=True) == plan.text()
     assert core_commands.deploy_context(entry) == "applied"
 
-    (root / "users.yaml").write_text("schema_version: 2\nusers: []\n")
+    (root / "users.yaml").write_text("schema_version: 3\nusers: []\n")
     helm_reasons = core_commands.deploy_config_change_reasons(entry, config)
     assert "deploy target is kubernetes" in helm_reasons
     assert "kubernetes mode is helm" in helm_reasons

@@ -362,7 +362,7 @@ def test_poll_watch_syncs_changed_targets_once(
     from sftpwarden.utils.constants import CONTAINER_PROVIDER_DATA_DIR
     from sftpwarden.watcher import polling
 
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     config.provider.path = f"{CONTAINER_PROVIDER_DATA_DIR}/users.yaml"
     write_config(project / "sftpwarden.yaml", config)
     users_file = project / "provider" / "users.yaml"
@@ -423,7 +423,7 @@ def test_docker_watcher_mounts_only_explicit_ssh_key(
     monkeypatch.setenv("HOME", str(user_home))
     project = tmp_path / "prod-project"
     project.mkdir()
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     write_config(project / "sftpwarden.yaml", config)
     (project / "users.yaml").write_text(empty_provider_text(config.provider.type), encoding="utf-8")
     entry = remote_context(
@@ -461,7 +461,7 @@ def test_docker_watcher_rejects_default_ssh_identity(
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     project = tmp_path / "prod-project"
     project.mkdir()
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     write_config(project / "sftpwarden.yaml", config)
     (project / "users.yaml").write_text(empty_provider_text(config.provider.type), encoding="utf-8")
     entry = remote_context(
@@ -486,7 +486,7 @@ def test_docker_watcher_rejects_missing_explicit_ssh_key(
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     project = tmp_path / "prod-project"
     project.mkdir()
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     write_config(project / "sftpwarden.yaml", config)
     (project / "users.yaml").write_text(empty_provider_text(config.provider.type), encoding="utf-8")
     entry = remote_context(
@@ -567,7 +567,7 @@ def test_context_add_remote_local_sync_auto_installs_watcher(
     )
     root = tmp_path / "prod-project"
     root.mkdir()
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     write_config(root / "sftpwarden.yaml", config)
     (root / "users.yaml").write_text(empty_provider_text(config.provider.type), encoding="utf-8")
     runner = CliRunner()
@@ -598,7 +598,7 @@ def test_context_remove_uninstalls_watcher_when_no_local_sync_targets_remain(
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "prod-project"
     root.mkdir()
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     write_config(root / "sftpwarden.yaml", config)
     (root / "users.yaml").write_text(empty_provider_text(config.provider.type), encoding="utf-8")
     entry = remote_context(
@@ -630,7 +630,7 @@ def test_sync_target_escapes_ssh_key_transport(
     monkeypatch.setattr(watcher_module, "system_is", lambda name: name == "Linux")
     key_path = tmp_path / "id deploy;rm"
     key_path.write_text("private-key", encoding="utf-8")
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     config.provider.path = f"{CONTAINER_PROVIDER_DATA_DIR}/users.yaml"
     write_config(tmp_path / "sftpwarden.yaml", config)
     local_file = tmp_path / "provider" / "users.yaml"
@@ -667,7 +667,7 @@ def test_sync_target_streams_only_validated_provider_bytes(
     from sftpwarden.utils.constants import CONTAINER_PROVIDER_DATA_DIR
     from sftpwarden.watcher import delivery
 
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     config.provider.path = f"{CONTAINER_PROVIDER_DATA_DIR}/users.yaml"
     write_config(tmp_path / "sftpwarden.yaml", config)
     local_file = tmp_path / "provider" / "users.yaml"
@@ -708,7 +708,7 @@ def test_sync_target_uses_native_ssh_on_windows(
 ) -> None:
     from sftpwarden.utils.constants import CONTAINER_PROVIDER_DATA_DIR
 
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     config.provider.path = f"{CONTAINER_PROVIDER_DATA_DIR}/users.yaml"
     write_config(tmp_path / "sftpwarden.yaml", config)
     local_file = tmp_path / "provider" / "users.yaml"

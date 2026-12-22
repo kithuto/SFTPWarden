@@ -12,6 +12,7 @@ from sftpwarden.providers import provider_for_config
 from sftpwarden.providers.documents import parse_provider_document
 from sftpwarden.providers.schema import require_configured_schema
 from sftpwarden.runtime.filesystem import open_private_directory
+from sftpwarden.users.policy import canonical_users
 from sftpwarden.utils.archives import MAX_METADATA_BYTES
 from sftpwarden.utils.errors import RuntimeError
 from sftpwarden.utils.persistence import atomic_bytes, reject_symlink
@@ -37,6 +38,7 @@ def bootstrap_provider(config: SFTPWardenConfig, source_directory: Path) -> None
         users = parse_provider_document(
             content.decode("utf-8"), "csv" if config.provider.type == ProviderType.CSV else "yaml"
         )
+        canonical_users(users, config)
         if users.schema_version != config.provider.user_schema:
             raise RuntimeError(
                 "Bootstrap provider schema does not match the runtime configuration."
@@ -56,7 +58,10 @@ def bootstrap_provider(config: SFTPWardenConfig, source_directory: Path) -> None
             for suffix in ("-wal", "-shm", "-journal"):
                 reject_symlink(destination.with_name(destination.name + suffix))
             # No empty SQLite placeholder: initialize/restore this PVC explicitly.
-            require_configured_schema(provider_for_config(config.provider, destination))
+            provider = provider_for_config(config.provider, destination)
+            provider.project = config
+            provider.state_dir = Path(config.server.state_dir)
+            require_configured_schema(provider)
         file_descriptor = os.open(destination, os.O_RDONLY | os.O_NOFOLLOW)
         try:
             info = os.fstat(file_descriptor)

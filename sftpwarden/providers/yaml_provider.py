@@ -53,7 +53,7 @@ class YAMLProvider(FileProvider):
         """
         path = self.ensure_exists()
         try:
-            return parse_provider_document(path.read_text(encoding="utf-8"), "yaml")
+            return self.snapshot(parse_provider_document(path.read_text(encoding="utf-8"), "yaml"))
         except (OSError, UnicodeError, ProviderError) as exc:
             raise ProviderError(f"Invalid YAML provider file: {path}.") from exc
 

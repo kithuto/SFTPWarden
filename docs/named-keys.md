@@ -4,7 +4,7 @@ A named key lets you manage one device or integration without replacing all of
 a user's SSH access. Alice might have a `laptop` key and an `automation` key.
 You can revoke one while leaving the other available.
 
-New projects use schema v2, which supports named keys. If your provider uses
+New projects use schema v3, which supports named keys. If your provider uses
 schema v1, read [Migration](#migration) before changing it.
 
 ## Commands

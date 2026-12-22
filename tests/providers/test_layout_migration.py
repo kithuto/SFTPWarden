@@ -18,7 +18,7 @@ from sftpwarden.utils.errors import ProviderError
 
 
 def setup_provider(root: Path, kind: ProviderType) -> tuple[Path, Path]:
-    config = default_project_config("migration", kind)
+    config = default_project_config("migration", kind, user_schema=2)
     config_path = root / "sftpwarden.yaml"
     write_config(config_path, config)
     path = provider_local_path(root, config)

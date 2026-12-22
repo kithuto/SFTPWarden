@@ -71,7 +71,7 @@ def restore_external_fresh(
     destination = inspect_empty_target(
         root, rebound, source=source, entries=entries, protected_external=True
     )
-    provider = provider_from_config(selected.root, target)
+    provider = provider_from_config(selected.root, config)
     expected = require_configured_schema(provider)
     if expected.users:
         raise RuntimeError(
@@ -123,6 +123,9 @@ def restore_external_fresh(
         }
         atomic_bytes(receipt, json.dumps(record).encode())
         try:
+            key = source / "provider" / "ftp.key"
+            if key.is_file() and any(user.ftp_password_hash for user in manifest.users.users):
+                provider.recovery_key = key.read_bytes()
             replace_external_provider(provider, expected, manifest.users)
             record["phase"] = "provider_restored_files_pending"
             atomic_bytes(receipt, json.dumps(record).encode())

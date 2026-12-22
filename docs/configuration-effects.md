@@ -52,6 +52,7 @@ in this release. Follow the alternative stated in its row.
 | `provider.query` | SQL reads | Read through selected provider; a custom query can make it read-only. Inspect capabilities before mutations. |
 | `provider.table` | SQL table selection | Deploy runtime config; does not move old rows automatically. |
 | `provider.collection` | MongoDB collection selection | Deploy runtime config; missing/replaced collection is an error, not empty policy. |
+| `shared_folders`, `ftp` | Desired deployment settings | The development build validates these settings. Shared roots and enabled listeners block runtime application until support is available. |
 | `provider.user_schema` | Schema reconciliation | Explicit migration or deploy; verify schema and retained users/keys. Reads never migrate. |
 
 ### Logging and Compose

@@ -60,6 +60,11 @@ def recovery_metadata(source: Path, manifest: ValidatedBackup, entries: list[str
         if name != f"state/{STATUS_FILE}"
         and any(name == entry or name.startswith(entry + "/") for entry in runtime_entries)
     }
+    if (
+        set(selected) <= {"state", "state/ftp-sql.key", "state/.ftp-sql.key.lock"}
+        and "state/ftp-sql.key" in selected
+    ):
+        return {}
     if "state/state.json" not in selected:
         raise RuntimeError(
             "Fresh runtime recovery requires metadata and retained identity state in the backup."

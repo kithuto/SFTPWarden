@@ -4,10 +4,13 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
-from sftpwarden.config import ProviderConfig, ProviderType
+from sftpwarden.config import ProviderConfig, ProviderType, SFTPWardenConfig
+from sftpwarden.security.sql_credentials import SQLCredentials
 from sftpwarden.users import service
 from sftpwarden.users.models import ProviderUsers, SFTPUser
+from sftpwarden.users.policy import canonical_user, canonical_users
 from sftpwarden.utils.errors import ProviderError
 from sftpwarden.utils.persistence import (
     file_lock,
@@ -34,6 +37,36 @@ class BaseProvider(ABC):
     def __init__(self, config: ProviderConfig, *, path: Path | None = None) -> None:
         self.config = config
         self.path = path
+        self.project: SFTPWardenConfig | None = None
+        self.state_dir: Path | None = None
+        self.recovery_key: bytes | None = None
+        self.sql_reader: SQLCredentials | None = None
+
+    def sql_credentials(self, cursor: Any) -> SQLCredentials:
+        """Bind credential operations to this transaction and its installation."""
+        return SQLCredentials(self.config, cursor, self.state_dir, self.recovery_key)
+
+    def require_writable(self) -> None:
+        """Block custom projections before prompting or writing."""
+        if self.config.query:
+            raise ProviderError("Custom queries are read-only. Provision changes upstream.")
+
+    def snapshot(
+        self, users: ProviderUsers, previous: ProviderUsers | None = None
+    ) -> ProviderUsers:
+        """Validate and canonicalize account bindings in the owning project."""
+        return canonical_users(users, self.project, previous=previous)
+
+    def checked_replacement(self, user: SFTPUser, expected: ProviderUsers) -> SFTPUser:
+        """Keep assignment and scope restrictions across an edit."""
+        user.validate_schema(expected.schema_version)
+        previous = next((old for old in expected.users if old.username == user.username), None)
+        return canonical_user(user, self.project, previous=previous)
+
+    def checked_user(self, user: SFTPUser) -> SFTPUser:
+        """Reject fields unsupported by the configured storage."""
+        user.validate_schema(self.config.user_schema)
+        return canonical_user(user, self.project)
 
     @classmethod
     @abstractmethod
@@ -144,7 +177,17 @@ class FileProvider(BaseProvider):
     def write(self, users: ProviderUsers) -> None:
         """Serialize explicit complete replacement with all other application writers."""
         with self.writer_lock():
-            self._write(users)
+            current = None
+            if (
+                self.path
+                and self.path.exists()
+                and self.path.stat().st_size
+                and (self.config.user_schema == 3 or users.schema_version == 3)
+            ):
+                current = self.read()
+                if current.schema_version != users.schema_version:
+                    raise ProviderError("Use a checked migration before changing schema v3.")
+            self._write(self.snapshot(users, current))
 
     @abstractmethod
     def _write(self, users: ProviderUsers) -> None:
@@ -154,10 +197,11 @@ class FileProvider(BaseProvider):
     def upsert_user(self, user: SFTPUser) -> None:
         """Read and replace one user under the same process lock."""
         with self.writer_lock():
-            self._upsert_user(user)
+            self._upsert_user(self.checked_user(user))
 
     def _upsert_user(self, user: SFTPUser) -> None:
-        self._write(service.upsert_user(self.read(), user))
+        current = self.read()
+        self._write(service.upsert_user(current, self.checked_replacement(user, current)))
 
     def remove_user(self, username: str) -> None:
         """Read and remove one user under the same process lock."""
@@ -182,7 +226,7 @@ class FileProvider(BaseProvider):
             merged, _ = prepare_user_mutation(
                 self.read(), expected, username, replacement, migrate_schema=migrate_schema
             )
-            self._write(merged)
+            self._write(self.snapshot(merged, expected))
 
     def replace_if_unchanged(self, expected: ProviderUsers, replacement: ProviderUsers) -> None:
         """Check a full import/schema snapshot while holding the stable file lock."""
@@ -190,7 +234,7 @@ class FileProvider(BaseProvider):
 
         with self.writer_lock():
             require_unchanged_snapshot(self.read(), expected)
-            self._write(replacement)
+            self._write(self.snapshot(replacement, expected))
 
     def require_path(self) -> Path:
         """Return the configured provider path.

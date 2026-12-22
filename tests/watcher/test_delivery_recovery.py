@@ -52,7 +52,7 @@ def watched_projects(tmp_path, monkeypatch):
     for name in ("broken", "healthy"):
         root = tmp_path / name
         root.mkdir()
-        config = default_project_config(name)
+        config = default_project_config(name, user_schema=2)
         config.provider.path = f"{CONTAINER_PROVIDER_DATA_DIR}/users.yaml"
         write_config(root / "sftpwarden.yaml", config)
         provider = provider_from_config(root, config)

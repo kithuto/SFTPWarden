@@ -58,6 +58,7 @@ def add_source(
     if key in seen or key in {
         "manifest.json",
         "provider/users.json",
+        "provider/ftp.key",
     }:
         raise RuntimeError("Refusing duplicate backup member.")
     seen.add(key)

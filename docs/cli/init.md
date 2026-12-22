@@ -49,7 +49,7 @@ sftpwarden init prod --deploy helm --namespace sftpwarden --yes
 | `--query` | `TEXT` | provider default | Custom SQL read query for SQL providers. Use only when the table shape is managed outside SFTPWarden. |
 | `--table` | `TEXT` | `sftp_users` | SQL users table name for MySQL, MariaDB, PostgreSQL and SQLite. |
 | `--collection` | `TEXT` | `sftp_users` | MongoDB collection name. |
-| `--user-schema` | `1` or `2` | `2` | Provider user schema to initialize. v1 is the simple `public_keys` format. v2 is the named-key format and the default for new projects. |
+| `--user-schema` | `1`, `2` or `3` | `3` | Select legacy public keys, named keys or named keys with explicit access policy. |
 | `--deploy`, `-d` | `compose`, `kube`, `helm` | `compose` | Deployment target stored in `sftpwarden.yaml`. `kube` means Kubernetes manifests. `helm` means Helm mode. |
 | `--namespace` | `TEXT` | `sftpwarden` for Kubernetes targets | Kubernetes namespace for `--deploy kube` or `--deploy helm`. Invalid for Compose projects. |
 | `--create-namespace` / `--no-create-namespace` | flag pair | prompt or create with `--yes` | Controls whether a missing Kubernetes namespace is created during init. |
@@ -89,7 +89,7 @@ and password. Interactive MongoDB setup asks for its DSN. For repeatable setups,
 pass an environment reference as shown above and provide its value through your
 secret-management workflow.
 
-When `--user-schema 2` is selected for SQL providers, storage creation includes
+When schema v2 or v3 is selected for SQL providers, storage creation includes
 the table needed for named keys.
 
 ### When To Use It

@@ -83,6 +83,7 @@ sftpwarden --show-completion
 | Create a project | [Init](cli/init.md) |
 | Update the CLI and watcher | [Upgrade](cli/upgrade.md) |
 | Deploy, inspect, refresh or back up | [Core](cli/core.md) |
+| Check schema v3 access settings | [Provider formats](providers.md#schema-v3-access-policy) |
 | Manage SFTP accounts | [Users](cli/users.md) |
 | Manage one account's keys | [User keys](cli/user-keys.md) |
 | Transfer accounts or migrate schemas | [Providers](cli/providers.md) |

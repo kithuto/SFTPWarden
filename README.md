@@ -171,8 +171,8 @@ removal and deployment-specific behavior.
 
 ### User Schemas and Named Keys
 
-New projects use schema v2, which supports named keys, rotation and expiry.
-Schema v1 remains supported for existing projects. You do not need to choose a
+New projects use schema v3 with named keys, rotation and expiry. Accounts stay
+private by default. Existing v1 and v2 projects keep their schema. You do not need to choose a
 schema to complete the quick start.
 
 See [Named Keys](docs/named-keys.md) when you need to manage several credentials

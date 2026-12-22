@@ -12,6 +12,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from sftpwarden.config.access import FolderId, FTPConfig, SharedFolder
 from sftpwarden.users.schemas import validate_user_schema_version
 from sftpwarden.utils.constants import (
     CONFIG_FILENAME,
@@ -28,6 +29,7 @@ from sftpwarden.utils.validation import (
     validate_provider_path,
     validate_relative_safe_path,
 )
+from sftpwarden.utils.yaml import UniqueKeyLoader
 
 SQL_TABLE_RE = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?$", flags=re.ASCII)
 KUBERNETES_STORAGE_QUANTITY_RE = re.compile(
@@ -577,6 +579,10 @@ class SFTPWardenConfig(BaseModel):
 
     version: Literal[1] = 1
     project: ProjectConfig
+    shared_folders: dict[FolderId, SharedFolder] = Field(
+        default_factory=dict, exclude_if=lambda v: not v
+    )
+    ftp: FTPConfig = Field(default_factory=FTPConfig, exclude_if=lambda v: v == FTPConfig())
     server: ServerConfig = Field(default_factory=ServerConfig)
     sync: SyncConfig = Field(default_factory=SyncConfig)
     auth: AuthConfig = Field(default_factory=AuthConfig)
@@ -590,6 +596,15 @@ class SFTPWardenConfig(BaseModel):
     kubernetes: KubernetesConfig = Field(default_factory=KubernetesConfig)
     remote: RemoteConfig = Field(default_factory=RemoteConfig)
     watcher: WatcherConfig = Field(default_factory=WatcherConfig)
+
+    @model_validator(mode="after")
+    def check_access_ports(self) -> SFTPWardenConfig:
+        """Reject overlapping published control and data ports."""
+        if self.ftp.transport != "off" and (
+            self.ftp.port == self.server.port or self.ftp.in_passive_range(self.server.port)
+        ):
+            raise ValueError("FTP and SFTP ports overlap.")
+        return self
 
 
 def validation_error_to_config_error(
@@ -654,8 +669,8 @@ def load_config(path: str | Path = CONFIG_FILENAME) -> SFTPWardenConfig:
             suggestion="Run `sftpwarden init <name>` or pass --config with an existing file.",
         )
     try:
-        data = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
-    except (yaml.YAMLError, UnicodeError):
+        data = yaml.load(config_path.read_text(encoding="utf-8"), Loader=UniqueKeyLoader) or {}  # noqa: S506
+    except (yaml.YAMLError, ValueError, TypeError):
         raise ConfigError(
             f"Invalid YAML configuration: {config_path}",
             suggestion="Check the YAML syntax and UTF-8 encoding before retrying.",
@@ -720,7 +735,7 @@ def default_project_config(
     query: str | None = None,
     table: str = "sftp_users",
     collection: str = "sftp_users",
-    user_schema: int = 2,
+    user_schema: int = 3,
     deploy_target: DeployTarget = DeployTarget.COMPOSE,
     kubernetes_mode: KubernetesMode = KubernetesMode.MANIFESTS,
 ) -> SFTPWardenConfig:

@@ -52,10 +52,13 @@ def pending_transition(entry: ContextEntry) -> SchemaTransition | None:
 
 def require_no_pending_transition(entry: ContextEntry) -> None:
     """Prevent ordinary edits from bypassing an interrupted schema migration."""
-    if pending_transition(entry) is not None:
+    pending = pending_transition(entry)
+    if pending is not None:
         raise ProviderError(
             "A provider schema migration is incomplete.",
-            suggestion="Retry `sftpwarden provider schema migrate --to 2` before editing users.",
+            suggestion="Retry `sftpwarden provider schema migrate "
+            f"--to {pending.target.schema_version}` "
+            "before editing users.",
         )
 
 
@@ -89,10 +92,16 @@ def publish_schema_transition(
     with state_transaction(Path(entry.config)):
         require_no_pending_transition(entry)
         current = load_config(entry.config)
-        if current.provider != config.provider:
+        if (
+            current.provider != config.provider
+            or current.shared_folders != config.shared_folders
+            or current.ftp != config.ftp
+        ):
             raise ProviderError("Provider configuration changed before schema migration.")
         if target.schema_version < max(source.schema_version, current.provider.user_schema):
             raise ProviderError("Provider schema migrations are forward-only.")
+        if current.provider.query:
+            raise ProviderError("A custom projection cannot publish schema changes.")
         record = SchemaTransition(
             provider=current.provider,
             source=source,

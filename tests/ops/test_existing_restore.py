@@ -318,7 +318,10 @@ def test_provider_edit_after_safety_capture_is_not_lost(local_project_factory, m
     create_backup(context_name=entry.name, output=str(archive))
     verify = restore_existing.verify_safety_archive
     provider = provider_from_config(root, load_config(entry.config))
-    replacement = ProviderUsers(schema_version=2, users=[SFTPUser(username="later", disabled=True)])
+    replacement = ProviderUsers(
+        schema_version=provider.config.user_schema,
+        users=[SFTPUser(username="later", disabled=True)],
+    )
 
     def concurrent_edit(path):
         result = verify(path)

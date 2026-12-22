@@ -15,7 +15,7 @@ from sftpwarden.providers import empty_provider_text
 from sftpwarden.render.compose import write_compose
 from sftpwarden.users import ProviderUsers, SFTPUser
 
-TEST_HASH = "$6$rounds=500000$saltstring$hashvalue"
+TEST_HASH = "$6$rounds=500000$saltstring$" + "A" * 86
 
 RELEASE_VALIDATION_DIR = Path(__file__).parent / "release_validation"
 

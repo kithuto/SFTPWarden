@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
+from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -15,6 +18,7 @@ from sftpwarden.cli_commands.output import print_json
 from sftpwarden.cli_commands.prompts import prompt_password_hash
 from sftpwarden.cli_commands.workflows import print_refresh_after_user_change
 from sftpwarden.services.users import UserKeyMutationResult, UserService
+from sftpwarden.users.policy import resolve_access
 from sftpwarden.users.schemas import (
     KEY_LIFECYCLE,
     first_schema_with_capability,
@@ -45,7 +49,11 @@ def users_list(
         service = UserService(context_name=context, config_path=config)
         users = service.list_users()
         if json_output:
-            print_json(users.model_dump_json(indent=2))
+            print_json(
+                users.model_dump_json(
+                    indent=2, exclude={"users": {"__all__": {"password_hash", "ftp_password_hash"}}}
+                )
+            )
             return
         table = Table(
             title=f"Users in {service.context.name}",
@@ -90,8 +98,14 @@ def user_show(
         Optional direct config path.
     """
     try:
-        user = UserService(context_name=context, config_path=config).show_user(username)
-        print_json(user.model_dump_json(indent=2))
+        service = UserService(context_name=context, config_path=config)
+        user = service.show_user(username)
+        data = user.model_dump(mode="json", exclude={"password_hash", "ftp_password_hash"})
+        if service.config.provider.user_schema == 3:
+            data["access_preview"] = asdict(
+                resolve_access(service.config, user, now=datetime.now(UTC))
+            )
+        print_json(json.dumps(data, indent=2))
     except SFTPWardenError as exc:
         handle_error(exc)
 
@@ -140,6 +154,7 @@ def user_add(
     """
     try:
         service = UserService(context_name=context)
+        service.provider.require_writable()
         resolved_password_hash = prompt_password_hash(
             password=password,
             password_hash=password_hash,
@@ -207,6 +222,7 @@ def user_update(
     """
     try:
         service = UserService(context_name=context)
+        service.provider.require_writable()
         resolved_password_hash = prompt_password_hash(
             password=password,
             password_hash=password_hash,

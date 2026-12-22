@@ -4,14 +4,15 @@ import base64
 import hashlib
 import re
 from datetime import UTC, date, datetime, time
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from sftpwarden.users.public_keys import PUBLIC_KEY_PREFIXES as PUBLIC_KEY_PREFIXES
 from sftpwarden.users.public_keys import normalize_public_key as normalize_public_key
 from sftpwarden.utils.validation import validate_relative_safe_path
 
+V3_FIELDS = ("shared_folder", "ftp_enabled", "detached", "password_scope", "ftp_password_hash")
 USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 KEY_NAME_RE = re.compile(r"^[a-z][a-z0-9._-]{0,63}$")
 
@@ -116,10 +117,19 @@ class SFTPUser(BaseModel):
     username: str
     public_keys: list[str] = Field(default_factory=list)
     keys: list[SFTPUserKey] = Field(default_factory=list)
-    password_hash: str | None = None
+    password_hash: str | None = Field(default=None, repr=False)
+    ftp_password_hash: str | None = Field(default=None, repr=False, exclude_if=lambda v: v is None)
+    password_scope: Literal["account", "ftp_only"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    shared_folder: str | None = Field(
+        default=None, pattern=r"^[a-z][a-z0-9_-]{0,62}$", exclude_if=lambda v: v is None
+    )
+    ftp_enabled: StrictBool = Field(default=False, exclude_if=lambda v: not v)
+    detached: StrictBool = Field(default=False, exclude_if=lambda v: not v)
     uid: int | None = Field(default=None, ge=1000)
     gid: int | None = Field(default=None, ge=1000)
-    upload_dir: str = "upload"
+    upload_dir: str | None = None
     comment: str | None = None
     disabled: bool = False
 
@@ -161,7 +171,7 @@ class SFTPUser(BaseModel):
 
     @field_validator("upload_dir")
     @classmethod
-    def validate_upload_dir(cls, value: str) -> str:
+    def validate_upload_dir(cls, value: str | None) -> str | None:
         """Validate the user's upload directory.
 
         Parameters
@@ -174,7 +184,8 @@ class SFTPUser(BaseModel):
         str
             Validated relative path.
         """
-        validate_relative_safe_path(value, field_name="upload_dir")
+        if value is not None:
+            validate_relative_safe_path(value, field_name="upload_dir")
         return value
 
     @model_validator(mode="after")
@@ -186,12 +197,40 @@ class SFTPUser(BaseModel):
         SFTPUser
             Validated user model.
         """
+        if self.detached:
+            if not self.disabled or self.shared_folder is not None or self.upload_dir is not None:
+                raise ValueError("A detached user must be disabled and unassigned.")
+        elif self.shared_folder is None and self.upload_dir is None:
+            self.upload_dir = "upload"
+        if self.ftp_password_hash is not None and self.password_scope != "ftp_only":
+            raise ValueError("An FTP verifier requires ftp_only scope.")
+        if self.password_scope == "ftp_only" and self.password_hash is not None:
+            raise ValueError("FTP-only credentials cannot occupy the account column.")
         if self.keys and not self.public_keys:
             self.public_keys = [key.public_key for key in self.keys]
         self._validate_unique_keys()
         if self.password_hash and not self.password_hash.startswith(("$y$", "$6$", "!", "*")):
             raise ValueError("password_hash must be a system password hash, never plaintext.")
         return self
+
+    def validate_schema(self, version: int) -> None:
+        """Reject contradictory or lossy credentials even after a model_copy update."""
+        if version < 3:
+            if self.ftp_password_hash is not None or any(getattr(self, name) for name in V3_FIELDS):
+                raise ValueError("Access policy requires user schema v3.")
+            return
+        SFTPUser.model_validate(self.model_dump())
+        for verifier in (self.password_hash, self.ftp_password_hash):
+            if verifier is None or verifier in {"!", "!!", "*"}:
+                continue
+            if not self.password_scope:
+                raise ValueError("A v3 password requires an explicit scope.")
+            if not re.fullmatch(
+                r"!?(?:\$6\$(?:rounds=[1-9]\d{3,8}\$)?[./a-zA-Z0-9]{0,16}\$[./a-zA-Z0-9]{86}"
+                r"|\$y\$[./a-zA-Z0-9]+\$[./a-zA-Z0-9]+\$[./a-zA-Z0-9]{43})",
+                verifier,
+            ):
+                raise ValueError("Malformed system password verifier.")
 
     def _validate_unique_keys(self) -> None:
         """Reject duplicate key names and fingerprints."""
@@ -229,7 +268,7 @@ class ProviderUsers(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: int = Field(default=2, ge=1)
+    schema_version: int = Field(default=2, ge=1, strict=True)
     users: list[SFTPUser] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -241,6 +280,8 @@ class ProviderUsers(BaseModel):
         ProviderUsers
             Validated provider user collection.
         """
+        for user in self.users:
+            user.validate_schema(self.schema_version)
         names = [user.username for user in self.users]
         if len(names) != len(set(names)):
             raise ValueError("Provider contains duplicate usernames.")

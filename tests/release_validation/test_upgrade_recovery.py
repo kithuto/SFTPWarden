@@ -364,7 +364,7 @@ def test_incompatible_upgrade_requires_consent_then_deploys_all_contexts(
     write_config(context.config, config)
     second_root = tmp_path / "second"
     second_root.mkdir()
-    second_config = default_project_config("all-contexts-second")
+    second_config = default_project_config("all-contexts-second", user_schema=users.schema_version)
     second_config.docker.image = official
     second_config.docker.container_name = "sftpwarden-second-" + server.name.rsplit("-", 1)[-1]
     second_config.server.host = "127.0.0.1"

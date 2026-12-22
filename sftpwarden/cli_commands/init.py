@@ -84,8 +84,8 @@ def init(
     ] = "sftp_users",
     user_schema: Annotated[
         int,
-        typer.Option("--user-schema", help="User provider schema version: 1 or 2."),
-    ] = 2,
+        typer.Option("--user-schema", help="User provider schema version: 1, 2 or 3 (default)."),
+    ] = 3,
     deploy_method: Annotated[
         str,
         typer.Option(
@@ -308,7 +308,7 @@ def init_remote_context(
     query: str | None,
     table: str,
     collection: str = "sftp_users",
-    user_schema: int = 2,
+    user_schema: int = 3,
     deploy_method: str = "compose",
     namespace: str | None = None,
     create_namespace: bool | None,
@@ -483,7 +483,7 @@ def init_project_config(
     query: str | None,
     table: str,
     collection: str = "sftp_users",
-    user_schema: int = 2,
+    user_schema: int = 3,
     deploy_method: str = "compose",
     namespace: str | None = None,
     yes: bool,

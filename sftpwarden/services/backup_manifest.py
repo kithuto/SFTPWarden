@@ -14,10 +14,11 @@ from sftpwarden.config import (
     provider_local_path,
 )
 from sftpwarden.providers import provider_from_config
-from sftpwarden.providers.schema import require_configured_schema
+from sftpwarden.providers.schema import SQL_PROVIDERS, require_configured_schema
 from sftpwarden.services.backup_inventory import Inventory, validate_inventory
 from sftpwarden.services.provider_transfer import deserialize_users
 from sftpwarden.users import ProviderUsers
+from sftpwarden.users.policy import canonical_users
 from sftpwarden.utils.archives import archive_path_key, archive_relative_path
 from sftpwarden.utils.errors import RuntimeError, SFTPWardenError
 
@@ -98,13 +99,25 @@ def validate_backup_manifest(
     try:
         config = load_config(root / config_relative)
         snapshot = root / "provider" / "users.json"
-        users = deserialize_users(snapshot.read_text(encoding="utf-8"), "json")
+        users = canonical_users(
+            deserialize_users(snapshot.read_text(encoding="utf-8"), "json"), config
+        )
     except (OSError, ValueError, SFTPWardenError):
         raise RuntimeError(
             "Backup configuration or required provider snapshot is invalid."
         ) from None
     if users.schema_version != config.provider.user_schema:
         raise RuntimeError("Backup provider snapshot and configuration schemas do not match.")
+    if config.provider.type in SQL_PROVIDERS - FILE_PROVIDER_TYPES and any(
+        u.ftp_password_hash for u in users.users
+    ):
+        key = root / "provider" / "ftp.key"
+        if (
+            not key.is_file()
+            or key.stat().st_size != 32
+            or "provider/ftp.key" not in manifest.get("members", {})
+        ):
+            raise RuntimeError("Missing or invalid SQL recovery key.")
     compose = archive_relative_path(config.docker.compose_file)
     if compose.parts[0] in reserved:
         raise RuntimeError("Backup Compose path conflicts with managed storage.")

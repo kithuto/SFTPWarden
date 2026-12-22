@@ -5,8 +5,10 @@ show provider data; they do not prove that a client can authenticate. For a full
 walkthrough, see [Operations](../operations.md#local-runtime).
 
 Commands below show alternative invocations. Replace `prod` with your context
-where needed. User JSON can contain password hashes and other credential
-material; keep it out of public logs and issues.
+where needed. User listings and individual JSON reports omit both password
+verifiers. The v3 `access_preview` in `user show` uses desired settings and
+public key fingerprints. It cannot confirm live transport readiness.
+Replacing an FTP-only password preserves its scope.
 
 User changes mutate provider data. After a runtime-affecting user change,
 SFTPWarden refreshes the runtime automatically unless `--no-refresh` is passed.

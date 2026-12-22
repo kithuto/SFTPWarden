@@ -95,7 +95,7 @@ def run_service_writers(config_path: Path, changes: list[tuple[str, str]]) -> li
 def test_t08_independent_service_writers(
     tmp_path: Path, kind: ProviderType, same_user: bool
 ) -> None:
-    config = default_project_config("concurrency", kind)
+    config = default_project_config("concurrency", kind, user_schema=2)
     config_path = tmp_path / "sftpwarden.yaml"
     write_config(config_path, config)
     provider = provider_for_config(config.provider, provider_local_path(tmp_path, config))
@@ -119,7 +119,7 @@ def test_t08_independent_service_writers(
 def test_checked_replacement_rejects_stale_metadata_and_delete(
     tmp_path: Path, kind: ProviderType
 ) -> None:
-    config = default_project_config("checked", kind)
+    config = default_project_config("checked", kind, user_schema=2)
     provider = provider_for_config(config.provider, provider_local_path(tmp_path, config))
     provider.write(ProviderUsers(schema_version=2, users=[SFTPUser(username="alice")]))
     stale = provider.read()

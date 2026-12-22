@@ -24,11 +24,12 @@ from sftpwarden.contexts import ContextEntry, ContextType, resolve_context
 from sftpwarden.providers import provider_for_config, provider_from_config
 from sftpwarden.providers.destination import destination_fingerprint
 from sftpwarden.providers.schema import require_configured_schema
+from sftpwarden.security.sql_credentials import KEY_FILE
 from sftpwarden.services.backup_inventory import Inventory, OwnershipReader, add_payload, add_source
 from sftpwarden.services.backup_manifest import validate_backup_manifest
 from sftpwarden.services.provider_transfer import serialize_users
 from sftpwarden.services.restore_target import inspect_empty_target, publish_fresh_files
-from sftpwarden.users import users_fingerprint
+from sftpwarden.users.policy import canonical_users, runtime_fingerprint
 from sftpwarden.utils._version import get_version
 from sftpwarden.utils.archives import (
     MAX_ARCHIVE_BYTES,
@@ -117,7 +118,15 @@ def create_backup(
         )
     for directory in ("state", "host_keys", *(("data",) if include_data else ())):
         try:
-            has_runtime_material = next((root / directory).iterdir(), None) is not None
+            has_runtime_material = any(
+                not (
+                    directory == "state"
+                    and config.provider.type == ProviderType.SQLITE
+                    and config.provider.user_schema == 3
+                    and item.name in {KEY_FILE, f".{KEY_FILE}.lock"}
+                )
+                for item in (root / directory).iterdir()
+            )
         except FileNotFoundError:
             has_runtime_material = False
         if has_runtime_material:
@@ -385,6 +394,7 @@ def write_backup_archive(
     with state_transaction(selected_config), ExitStack() as stack:
         config = load_config(selected_config)
         provider = provider_from_config(root, config)
+        provider.state_dir = (sources or {}).get("state", root / "state")
         # A failed required provider read must propagate before publication.
         users = require_configured_schema(provider)
         physical_snapshot = None
@@ -403,12 +413,22 @@ def write_backup_archive(
                 )
                 physical_snapshot = staging / "provider.sqlite"
                 snapshot_sqlite(provider_path, physical_snapshot)
-                users = require_configured_schema(
-                    provider_for_config(config.provider, physical_snapshot)
-                )
+                physical_provider = provider_for_config(config.provider, physical_snapshot)
+                physical_provider.project = config
+                physical_provider.state_dir = (sources or {}).get("state", root / "state")
+                users = require_configured_schema(physical_provider)
+                if (
+                    physical_provider.sql_reader
+                    and physical_provider.sql_reader.key
+                    and "state" not in entries
+                ):
+                    raise RuntimeError("Backup must include the SQLite recovery key.")
             else:
                 users = require_configured_schema(provider)
-        if applied_fingerprint is not None and users_fingerprint(users) != applied_fingerprint:
+        if (
+            applied_fingerprint is not None
+            and runtime_fingerprint(config, canonical_users(users, config)) != applied_fingerprint
+        ):
             raise RuntimeError(
                 "Provider policy differs from the applied runtime; reconcile before capture."
             )
@@ -437,6 +457,11 @@ def write_backup_archive(
             topology=topology,
             verify_policy=verify_policy,
             provider_destination=destination_fingerprint(config.provider),
+            recovery_key=provider.sql_reader.key
+            if getattr(provider, "sql_reader", None)
+            and provider.sql_reader
+            and config.provider.type != ProviderType.SQLITE
+            else None,
         )
 
 
@@ -459,6 +484,7 @@ def _write_prepared_archive(
     topology: str,
     verify_policy: Callable[[], None] | None = None,
     provider_destination: str | None = None,
+    recovery_key: bytes | None = None,
 ) -> None:
     """Publish only a complete supported archive, preserving any old output on failure."""
     normalized: dict[str, str] = {}
@@ -509,6 +535,8 @@ def _write_prepared_archive(
                 source = physical_snapshot
             add_source(archive, source, relative, inventory, ownership=ownership)
         add_payload(archive, "provider/users.json", users_json.encode("utf-8"), inventory)
+        if recovery_key is not None:
+            add_payload(archive, "provider/ftp.key", recovery_key, inventory)
         if verify_policy is not None:
             verify_policy()
         manifest["members"] = inventory

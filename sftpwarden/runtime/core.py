@@ -12,7 +12,7 @@ from types import ModuleType
 from typing import Any, Literal
 
 from sftpwarden.config import SFTPWardenConfig
-from sftpwarden.providers import ProviderUsers, SFTPUser, load_users, users_fingerprint
+from sftpwarden.providers import ProviderUsers, SFTPUser, load_users
 from sftpwarden.runtime.configuration import load_runtime_config as load_config
 from sftpwarden.runtime.execution import execute_pass
 from sftpwarden.runtime.filesystem import ensure_upload_tree
@@ -20,6 +20,12 @@ from sftpwarden.runtime.lifecycle import RETRY_CAP_SECONDS, atomic_json, read_js
 from sftpwarden.runtime.polling import provider_stamp, wait_for_provider_change
 from sftpwarden.system.commands import run_checked
 from sftpwarden.users.models import SFTPUserKey
+from sftpwarden.users.policy import (
+    canonical_users,
+    deployed_policy,
+    resolve_access,
+    runtime_fingerprint,
+)
 from sftpwarden.users.service import runtime_user_data
 from sftpwarden.utils.constants import CONTAINER_CONFIG_PATH
 from sftpwarden.utils.errors import RuntimeError
@@ -140,6 +146,7 @@ class ResolvedUser:
     uid: int
     gid: int
     policy_at: datetime | None = None
+    access_settings: str = ""
 
 
 @dataclass(frozen=True)
@@ -374,9 +381,10 @@ def validate_runtime_users(config: SFTPWardenConfig, users: ProviderUsers) -> No
 def effective_users(config: SFTPWardenConfig, users: ProviderUsers, now: datetime) -> ProviderUsers:
     """Freeze the effective authentication policy at one UTC planning instant."""
     effective = []
-    for user in users.users:
-        keys = user.active_keys(now) if config.auth.allow_public_key and not user.disabled else []
-        password = user.password_hash if config.auth.allow_password and not user.disabled else None
+    for user in canonical_users(users, config).users:
+        policy = resolve_access(config, user, now=now)
+        keys = user.active_keys(now) if policy.ssh_keys else []
+        password = user.password_hash if policy.ssh_password else None
         effective.append(
             user.model_copy(update={"keys": keys, "public_keys": [], "password_hash": password})
         )
@@ -717,7 +725,7 @@ def applied_user_fingerprint(resolved: ResolvedUser) -> str:
     # Per-user checkpoints are new in 1.4.0. Keep the existing whole-provider
     # fingerprint unchanged, without paying for a YAML serializer per account.
     canonical = json.dumps(runtime_user_data(user), sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return hashlib.sha256((canonical + resolved.access_settings).encode("utf-8")).hexdigest()
 
 
 def build_runtime_plan(
@@ -751,17 +759,18 @@ def build_runtime_plan(
     validate_runtime_users(config, users)
     reference = now or datetime.now(UTC)
     users = effective_users(config, users, reference)
-    fingerprint = users_fingerprint(users)
+    fingerprint = runtime_fingerprint(config, users)
     planning_state = copy_runtime_state(state)
     resolved_users = [
-        ResolvedUser(user.spec, user.uid, user.gid, reference)
+        ResolvedUser(user.spec, user.uid, user.gid, reference, deployed_policy(config, user.spec))
         for user in allocate_users(config, users, planning_state)
     ]
     desired_names = {resolved.spec.username for resolved in resolved_users}
 
     # A failed pass may have changed the OS even if the provider was reverted.
     force = force or state.pending
-    if not force and state.fingerprint == fingerprint:
+    # A v3 inventory digest alone does not establish that each grant was applied.
+    if users.schema_version < 3 and not force and state.fingerprint == fingerprint:
         actions = missing_user_actions(config, state, desired_names)
         return RuntimePlan(fingerprint=fingerprint, actions=actions, resolved_users=resolved_users)
 
@@ -1026,6 +1035,8 @@ def ensure_directories(config: SFTPWardenConfig, resolved: ResolvedUser) -> None
     resolved
         Resolved provider user.
     """
+    if resolved.spec.upload_dir is None:
+        raise RuntimeError("The user has no managed private directory.")
     ensure_upload_tree(
         Path(config.server.data_dir),
         resolved.spec.username,
@@ -1148,6 +1159,7 @@ def load_runtime_inputs(
         collection=config.provider.collection,
         user_schema=config.provider.user_schema,
         require_schema_match=True,
+        project=config,
     )
     state = RuntimeState.load(state_path(config))
     return config, users, state
@@ -1209,6 +1221,10 @@ def apply_once(config_path: str | Path = CONTAINER_CONFIG_PATH, *, force: bool =
 def _apply_once(config_path: str | Path, *, force: bool) -> str:
     """Reconcile while the caller owns the complete runtime state transaction."""
     config, users, state = load_runtime_inputs(config_path)
+    if config.ftp.transport != "off" or any(u.shared_folder or u.detached for u in users.users):
+        raise RuntimeError(
+            "This runtime cannot apply shared roots, detached accounts or FTP listeners yet."
+        )
     state_file = state_path(config)
     validate_retained_data(config, state)
     plan = build_runtime_plan(config, users, state, force=force)

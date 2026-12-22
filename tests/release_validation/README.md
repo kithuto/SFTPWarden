@@ -45,6 +45,23 @@ it inside the subshell if needed. Never publish project directories, private
 keys, provider snapshots or archives. The chart check is offline. Cluster
 activation and mixed-version SQL readers require separate live tests.
 
+## Schema v3 mixed-reader validation
+
+Install the verified historical wheel above with its `mysql`, `postgres` and
+`mongodb` extras into a separate private environment. From the candidate
+environment set `SFTPWARDEN_LEGACY_PYTHON` to that environment's absolute Python
+executable and run the database matrix against disposable Docker instances.
+
+```bash
+python -m pytest tests/release_validation/test_database_restore.py \
+  --run-release-validation -k v3_storage -vv --tb=short
+```
+
+Without the historical interpreter this verifies candidate behavior only.
+The isolated 1.4.3 process checks both the ordinary SQL projection and an
+attempt to select encrypted data as an account password. Keep full protocol
+login and downgrade validation separate from this storage test.
+
 ## Candidate validation
 
 Management-update cases exercise real owning pip, pipx and uv installations in

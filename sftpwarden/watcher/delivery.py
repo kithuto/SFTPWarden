@@ -25,7 +25,7 @@ from sftpwarden.providers.schema import require_configured_schema
 from sftpwarden.remote.locking import locked_project_script
 from sftpwarden.remote.ssh import remote_path_expression, ssh_base_command
 from sftpwarden.system.commands import command_text
-from sftpwarden.users.service import users_fingerprint
+from sftpwarden.users.policy import canonical_users, runtime_fingerprint
 from sftpwarden.utils.archives import MAX_METADATA_BYTES, check_managed_path
 from sftpwarden.utils.constants import CONTAINER_CONFIG_PATH, CONTAINER_PROVIDER_DATA_DIR
 from sftpwarden.utils.errors import ContextError
@@ -63,12 +63,17 @@ def read_snapshot(context: ContextEntry, config: SFTPWardenConfig) -> ProviderSn
         with tempfile.TemporaryDirectory(prefix="sftpwarden-watch-snapshot-") as temporary:
             copied = Path(temporary) / "provider.sqlite"
             snapshot_sqlite(path, copied)
-            users = require_configured_schema(provider_for_config(config.provider, copied))
+            provider = provider_for_config(config.provider, copied)
+            provider.project = config
+            provider.state_dir = root / "state"
+            users = require_configured_schema(provider)
+            if any(u.ftp_password_hash for u in users.users):
+                raise ContextError("Deploy the matching SQLite key before remote delivery.")
             content = copied.read_bytes()
         return ProviderSnapshot(
             content,
             hashlib.sha256(content).hexdigest(),
-            users_fingerprint(users),
+            runtime_fingerprint(config, canonical_users(users, config)),
         )
     with path.open("rb") as stream:
         before = os.fstat(stream.fileno())
@@ -98,7 +103,11 @@ def read_snapshot(context: ContextEntry, config: SFTPWardenConfig) -> ProviderSn
     )
     if users.schema_version != config.provider.user_schema:
         raise ContextError("Provider schema changed; deploy its matching configuration first.")
-    return ProviderSnapshot(content, hashlib.sha256(content).hexdigest(), users_fingerprint(users))
+    return ProviderSnapshot(
+        content,
+        hashlib.sha256(content).hexdigest(),
+        runtime_fingerprint(config, canonical_users(users, config)),
+    )
 
 
 def delivery_script(

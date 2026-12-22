@@ -178,13 +178,15 @@ also applies its separate refresh-attempt deadline.
 
 ## User Schemas
 
-Schema v1 and schema v2 are both supported formats:
+SFTPWarden supports three user schemas.
 
 - `user_schema: 1` stores simple anonymous public keys in `public_keys`.
 - `user_schema: 2` stores named keys with fingerprints, comments, disabled
   state, timestamps, expiry, source and metadata.
 
-New `sftpwarden init` projects default to schema v2. Use `--user-schema 1` when
+- `user_schema: 3` adds folder bindings, FTP preferences and password scope.
+
+New `sftpwarden init` projects default to schema v3. Use `--user-schema 1` when
 you intentionally want the simpler v1 format:
 
 ```bash
@@ -225,7 +227,7 @@ omitted CSV value retains the default `false`. Other values fail validation.
 Schema-v2 CSV key JSON rejects duplicate fields and non-finite numbers, including
 inside metadata. Failed serialization leaves an existing provider file intact.
 
-In schema v2, an explicit `keys` list is authoritative. `keys: []` revokes key
+In schemas v2 and v3, an explicit `keys` list is authoritative. `keys: []` revokes key
 access even if a legacy `public_keys` copy remains in the document. If `keys` is
 omitted, legacy `public_keys` are still converted to named keys. A null, boolean,
 number, string or mapping in place of a key list is invalid; it is not interpreted
@@ -437,3 +439,58 @@ For a remote-only context, deploy runs the preparation inside the remote project
 using the preparation image that matches the CLI version. The remote host needs
 Docker Compose and access to that image. Review `deploy --dry-run` before applying
 the transition; local provider commands still require a local project.
+
+## Schema v3 access policy
+
+The 1.5 development build supports provider storage and policy previews.
+It cannot serve shared roots, detached accounts or an active FTP transport
+yet. Keep SFTP as the normal access method. Plain FTP exposes passwords
+and data in transit and is reserved for explicit legacy requirements.
+
+A private project needs no additional settings. This project fragment
+defines one shared root and leaves the FTP listener off.
+
+```yaml
+shared_folders:
+  acme:
+    upload_dir: incoming/2026
+ftp:
+  transport: "off"
+  enable_for_all_users: false
+```
+
+Folder IDs start with a lowercase ASCII letter and contain up to 63
+lowercase letters, digits, underscores or hyphens. Relative paths belong
+to separate roots. A shared member inherits its folder's path. An explicit
+matching path is removed on write. A conflicting path or unknown ID fails.
+A detached account must be disabled and have neither path nor membership.
+
+```yaml
+schema_version: 3
+users:
+  - username: alice
+    shared_folder: acme
+    ftp_enabled: false
+  - username: bob
+    detached: true
+    disabled: true
+```
+
+This example deliberately has no login credentials. Selection is the union
+of the individual preference and the global flag. Neither selects a transport.
+Both `plain` and `explicit_tls` require `host`, `port`, `advertised_address`,
+`passive_min_port` and `passive_max_port`. Only `explicit_tls` accepts and
+requires `tls.certificate_ref` and `tls.private_key_ref`.
+
+Use `provider schema migrate --to 3 --dry-run` before migrating an existing
+project. Upgrade every consumer first. Earlier CSV readers reject the
+`username_v3` header. Earlier SQL projections see disabled shared or detached
+accounts. V3 reads `account_disabled` and verifies the legacy projection.
+Custom SQL queries are read-only and must return the full v3 projection even
+for an empty result. Keep the existing named key table available.
+
+An ordinary password uses `password_scope: account` and `password_hash`.
+An FTP-only password uses `password_scope: ftp_only` and `ftp_password_hash`
+with no account hash. Preserve the scope when locking or removing the
+verifier. Provider exports and archives are sensitive. Protect their files
+and use [the recovery guide](recovery.md) before changing database credentials.

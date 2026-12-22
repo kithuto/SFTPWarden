@@ -33,6 +33,8 @@ Subcommands:
 
 ## `sftpwarden provider export`
 
+Use a private `--output` file for restricted credentials. The command refuses to print FTP-only verifiers to the terminal.
+
 Exports users from a provider to YAML, JSON or CSV.
 
 ```bash
@@ -157,6 +159,8 @@ next deploy/apply/upgrade will run it.
 Explicitly migrates provider users forward to a target user schema.
 
 ```bash
+sftpwarden provider schema migrate --to 3 --dry-run
+sftpwarden provider schema migrate --to 3 --backup --yes
 sftpwarden provider schema migrate --to 2 --dry-run
 sftpwarden provider schema migrate --to 2 --backup --yes
 sftpwarden provider schema migrate --to 2 --no-backup --yes

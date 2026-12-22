@@ -19,7 +19,9 @@ def external_target(tmp_path, monkeypatch, memory_provider_factory):
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "project"
     root.mkdir()
-    config = default_project_config("dev", ProviderType.MYSQL, dsn="mysql://example.invalid/source")
+    config = default_project_config(
+        "dev", ProviderType.MYSQL, user_schema=2, dsn="mysql://example.invalid/source"
+    )
     write_config(root / "sftpwarden.yaml", config)
     write_compose(config, root, allow_local_build=False)
     entry = local_context("dev", root, ProviderType.MYSQL)

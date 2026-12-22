@@ -19,6 +19,9 @@ from sftpwarden.providers.sql import (
     delete_missing_sql_users,
     delete_sql_user,
     execute_validated_sql,
+    prepare_key_table,
+    publish_sql_v3,
+    published_sql_v3,
     schema_uses_key_table,
     sql_check_table_query,
     sql_select_user_keys_query,
@@ -27,6 +30,7 @@ from sftpwarden.providers.sql import (
     upsert_sql_user,
     upsert_sql_users,
     users_from_sql_rows,
+    validate_projection,
     validate_sql_read_query,
     validate_sql_table,
 )
@@ -89,19 +93,29 @@ class PostgreSQLProvider(BaseProvider):
         )
         with connection, connection.cursor() as cursor:
             cursor.execute("set transaction isolation level repeatable read, read only")
-            query = self.config.query or sql_select_users_query(self.config.table)
+            query = self.config.query or sql_select_users_query(
+                self.config.table, self.config.user_schema
+            )
             if self.config.query:
                 validate_sql_read_query(query)
             execute_validated_sql(cursor, query)
+            if self.config.query and (
+                self.config.user_schema == 3 or getattr(cursor, "description", None)
+            ):
+                validate_projection(cursor, self.config.user_schema)
+            self.sql_reader = self.sql_credentials(cursor)
             rows = cursor.fetchall()
             key_rows = None
             if schema_uses_key_table(self.config.user_schema):
                 execute_validated_sql(cursor, sql_select_user_keys_query(self.config.table))
                 key_rows = cursor.fetchall()
-            return users_from_sql_rows(
-                rows,
-                key_rows=key_rows,
-                schema_version=self.config.user_schema,
+            return self.snapshot(
+                users_from_sql_rows(
+                    rows,
+                    key_rows=key_rows,
+                    schema_version=self.config.user_schema,
+                    credentials=self.sql_reader,
+                )
             )
 
     @private_database_errors
@@ -113,6 +127,15 @@ class PostgreSQLProvider(BaseProvider):
         users
             Desired provider users.
         """
+        self.require_writable()
+        if self.config.user_schema == 3 and users.schema_version < 3:
+            raise ProviderError("Cannot downgrade schema v3.")
+        if users.schema_version == 3:
+            if self.config.user_schema != 3:
+                raise ProviderError("Use a checked migration before publishing v3.")
+            self.replace_if_unchanged(self.read(), users)
+            return
+        users = self.snapshot(users)
         if not self.config.dsn:
             raise ProviderError("PostgreSQL provider mutations require dsn.")
         self.ensure_schema_storage(users.schema_version)
@@ -134,6 +157,7 @@ class PostgreSQLProvider(BaseProvider):
                 users,
                 dialect="postgres",
                 schema_version=users.schema_version,
+                credentials=self.sql_credentials(cursor),
             )
             delete_missing_sql_users(cursor, self.config.table, users)
 
@@ -146,6 +170,11 @@ class PostgreSQLProvider(BaseProvider):
         user
             User to persist.
         """
+        self.require_writable()
+        if self.config.user_schema == 3:
+            self.mutate_user(self.read(), user.username, user)
+            return
+        user = self.checked_user(user)
         if not self.config.dsn:
             raise ProviderError("PostgreSQL provider mutations require dsn.")
         self.ensure_schema_storage(self.config.user_schema)
@@ -167,6 +196,7 @@ class PostgreSQLProvider(BaseProvider):
                 user,
                 dialect="postgres",
                 schema_version=self.config.user_schema,
+                credentials=self.sql_credentials(cursor),
             )
 
     @private_database_errors
@@ -178,6 +208,7 @@ class PostgreSQLProvider(BaseProvider):
         username
             Username to remove.
         """
+        self.require_writable()
         if not self.config.dsn:
             raise ProviderError("PostgreSQL provider mutations require dsn.")
         self.ensure_schema_storage(self.config.user_schema)
@@ -245,6 +276,9 @@ class PostgreSQLProvider(BaseProvider):
         migrate_schema: bool = False,
     ) -> None:
         """Compare and edit one user while holding transactional row locks."""
+        self.require_writable()
+        if replacement is not None:
+            replacement = self.checked_replacement(replacement, expected)
         if migrate_schema:
             self.ensure_schema_storage(expected.schema_version)
         self._checked_mutation(
@@ -257,17 +291,23 @@ class PostgreSQLProvider(BaseProvider):
                 dialect="postgres",
                 source_schema=self.config.user_schema,
                 migrate_schema=migrate_schema,
+                provider=self,
             )
         )
 
     @private_database_errors
     def replace_if_unchanged(self, expected: ProviderUsers, replacement: ProviderUsers) -> None:
         """Check the complete source snapshot before a transactional bulk replacement."""
-        if replacement.schema_version != expected.schema_version:
+        self.require_writable()
+        replacement = self.snapshot(replacement, expected)
+        if (
+            replacement.schema_version != expected.schema_version
+            and replacement.schema_version != 3
+        ):
             self.ensure_schema_storage(replacement.schema_version)
         self._checked_mutation(
             lambda cursor: replace_sql_snapshot(
-                cursor, self.config.table, expected, replacement, dialect="postgres"
+                cursor, self.config.table, expected, replacement, dialect="postgres", provider=self
             )
         )
 
@@ -296,6 +336,8 @@ class PostgreSQLProvider(BaseProvider):
                 connection.cursor() as cursor,
             ):
                 execute_validated_sql(cursor, sql_check_table_query(self.config.table))
+                if self.config.user_schema == 3 and not published_sql_v3(cursor, self.config.table):
+                    return False
                 if schema_uses_key_table(self.config.user_schema):
                     execute_validated_sql(
                         cursor,
@@ -311,6 +353,7 @@ class PostgreSQLProvider(BaseProvider):
     @private_database_errors
     def create_table(self) -> None:
         """Create the configured PostgreSQL users table."""
+        self.require_writable()
         if not self.config.dsn:
             raise ProviderError("PostgreSQL provider requires dsn.")
         validate_sql_table(self.config.table)
@@ -325,7 +368,12 @@ class PostgreSQLProvider(BaseProvider):
             connect_postgres(psycopg, resolve_provider_dsn(self.config.dsn)) as connection,
             connection.cursor() as cursor,
         ):
-            execute_validated_sql(cursor, create_sql_users_table_statement(self.config.table))
+            execute_validated_sql(
+                cursor, create_sql_users_table_statement(self.config.table, self.config.user_schema)
+            )
+            if self.config.user_schema == 3:
+                prepare_key_table(cursor, self.config.table)
+                publish_sql_v3(cursor, self.config.table)
             if schema_uses_key_table(self.config.user_schema):
                 execute_validated_sql(
                     cursor,
@@ -335,6 +383,7 @@ class PostgreSQLProvider(BaseProvider):
     @private_database_errors
     def ensure_schema_storage(self, schema_version: int) -> None:
         """Ensure tables required by a user schema exist."""
+        self.require_writable()
         if not self.config.dsn:
             raise ProviderError("PostgreSQL provider requires dsn.")
         validate_sql_table(self.config.table)

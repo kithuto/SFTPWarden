@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sftpwarden.users.models import (
+    V3_FIELDS,
     ProviderUsers,
     SFTPUser,
     SFTPUserKey,
@@ -59,6 +60,14 @@ class UserSchemaV2(UserSchema):
             if not isinstance(raw_user, dict):
                 raise ProviderError("Provider users must be mappings.")
             record = dict(raw_user)
+            if self.version < 3 and set(record).intersection(V3_FIELDS):
+                raise ProviderError("Access policy fields require explicit schema v3.")
+            if (
+                self.version == 3
+                and "disabled" in record
+                and not isinstance(record["disabled"], bool)
+            ):
+                raise ProviderError("Expected a boolean disabled flag.")
             explicit_keys = "keys" in record
             keys = record.get("keys", [])
             if not isinstance(keys, list):
@@ -83,6 +92,8 @@ class UserSchemaV2(UserSchema):
 
     def users_to_mapping(self, users: ProviderUsers) -> dict[str, Any]:
         """Serialize provider users as schema v2."""
+        if users.schema_version == 3 and self.version < 3:
+            raise ProviderError("Cannot downgrade schema v3.")
         return {
             "schema_version": self.version,
             "users": [self.user_to_mapping(user) for user in users.users],
@@ -90,6 +101,7 @@ class UserSchemaV2(UserSchema):
 
     def user_to_mapping(self, user: SFTPUser) -> dict[str, Any]:
         """Serialize one user as schema v2."""
+        user.validate_schema(self.version)
         for key in user.key_objects():
             validate_finite_json_numbers(key.metadata)
         data = user.model_dump(mode="json", exclude_none=True, exclude={"public_keys"})

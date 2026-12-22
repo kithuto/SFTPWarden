@@ -166,6 +166,7 @@ class UserService:
         user = SFTPUser(
             username=username,
             password_hash=password_hash,
+            password_scope="account" if users.schema_version == 3 and password_hash else None,
             upload_dir=upload_dir,
             comment=comment,
             uid=uid,
@@ -228,11 +229,19 @@ class UserService:
                 public_keys,
                 source="user.update",
             )
+        credentials: dict[str, str] = {}
+        if password_hash is not None:
+            if existing.password_scope == "ftp_only":
+                credentials["ftp_password_hash"] = password_hash
+            else:
+                credentials["password_hash"] = password_hash
+                if users.schema_version == 3:
+                    credentials["password_scope"] = "account"
         updated = copy_user(
             existing,
             public_keys=auth_fields["public_keys"],
             keys=auth_fields["keys"],
-            password_hash=password_hash if password_hash is not None else existing.password_hash,
+            **credentials,
             upload_dir=upload_dir if upload_dir is not None else existing.upload_dir,
             comment=comment if comment is not None else existing.comment,
             uid=uid if uid is not None else existing.uid,
@@ -507,7 +516,13 @@ class UserService:
         """Keep the checked provider write inside the schema/config transaction."""
         with state_transaction(Path(self.entry.config)):
             require_no_pending_transition(self.entry)
-            if load_config(self.entry.config).provider != self.config.provider:
+            live = load_config(self.entry.config)
+            config = self.config
+            if (
+                live.provider != config.provider
+                or live.shared_folders != config.shared_folders
+                or live.ftp != config.ftp
+            ):
                 raise ProviderError(
                     "Provider configuration changed before the user edit.",
                     suggestion="Reload the project configuration and retry the edit.",

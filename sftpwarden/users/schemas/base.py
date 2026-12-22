@@ -6,6 +6,9 @@ from typing import Any, ClassVar, TypedDict
 from sftpwarden.users.models import ProviderUsers, SFTPUser, SFTPUserKey
 from sftpwarden.utils.errors import ProviderError
 
+SHARED_FOLDERS = "shared_folders"
+FTP_SELECTION = "ftp_selection"
+PASSWORD_SCOPE = "password_scope"
 BASIC_PUBLIC_KEYS = "basic_public_keys"
 NAMED_KEYS = "named_keys"
 NAMED_KEY_METADATA = "named_key_metadata"
