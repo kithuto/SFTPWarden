@@ -91,6 +91,28 @@ trusted host keys.
 
 ## Capture the running installation
 
+The 1.5 writer uses manifest v3 for project, runtime and conversion archives.
+The reader still accepts valid v1 and v2 archives. A configuration snapshot
+cannot attest the running server's identity. A runtime archive binds the
+provider snapshot and the policy evaluated at capture time to retained IDs,
+host keys and inventory. Keep archives in trusted private storage. Internal
+checksums detect damage and mixed revisions but cannot authenticate the source.
+
+Select `--include-data` on capture and restore to preserve every private
+and shared document, including files left by former members. An empty
+restore without shared files warns and requires a fresh destination. A
+conversion requires its own verified full recovery point. If a folder
+operation is pending, resume or cancel it before ordinary maintenance.
+
+Before upgrading an older project, preserve a matching set of configuration,
+provider, state, host keys, data, external secrets, manager and exact deployment
+artifacts. Upgrade readers on the current schema, including other clients of
+the same database. Verify the deployment and watcher before migrating to v3.
+An incompatible or unverified reader blocks migration. For rollback stop all
+writers and watchers, preserve the current generation separately and restore
+the matching pre-migration set with its original images, chart and CLI.
+A historical reader cannot reliably enforce access rules from a newer schema.
+
 Check `sftpwarden context show prod` and arrange downtime. This example includes
 uploaded files; without `--include-data`, they are excluded:
 
@@ -189,7 +211,11 @@ group alone does not grant filesystem access. Without those permissions, restore
 stops during inspection before replacing anything. Use a separate empty `--root`
 for recovery without elevated host filesystem access. When an administrator restores
 an operator-owned project, its configuration, provider and journal retain the
-project owner's access.
+project owner's access. The automatic pre-restore archive must pass the
+current runtime checks and includes the encrypted manager when present.
+The manager directory and file must be private and owned by the account
+running recovery. If protected runtime files and the manager require
+different accounts, use a fresh destination.
 
 ### Interrupted local recovery
 
@@ -345,6 +371,36 @@ A missing or stale revision stops import. Back up the data before resolving
 differences. Helm history cannot recover provider contents from references.
 
 ## Optional FTP runtime recovery in 1.5
+
+A runtime backup inventories the advertised endpoint and the ordered SHA-256
+fingerprints of the public certificate chain. A project backup only has the
+configured references. Keep the private key and chain outside all backed-up
+directories. Provision them through a separate protected channel.
+
+1. Restore into an empty destination and leave the service stopped. Restore
+   the original DNS or IP address, passive routing and required provider
+   credentials. For Compose, place the chain and matching private key on the
+   service host, owned by root, with the key mode set to 0600. For Kubernetes
+   or Helm create the referenced Secret in the destination namespace with
+   `tls.crt` and `tls.key` before deployment.
+2. Use the original chain or independently verify the replacement leaf
+   fingerprint with the issuer or administrator, including for a private CA.
+   The following example assumes the same advertised endpoint and ports.
+
+   ```bash
+   openssl x509 -in /srv/tls/tls.crt -outform DER | openssl dgst -sha256
+   sftpwarden config ftp --transport explicit_tls \
+     --certificate-ref /srv/tls/tls.crt --private-key-ref /srv/tls/tls.key \
+     --accept-recovery-certificate "$REVIEWED_SHA256"
+   ```
+
+3. Deploy explicitly and verify readiness. The first start checks endpoint,
+   validity, chain signatures, matching key and the original chain or approved
+   leaf. A missing or mismatched identity keeps admission closed. The runtime
+   consumes its pending check after successful startup. A new backup captures
+   the current identity. Verify the original SSH host fingerprints and test
+   a protected upload and download using a trusted FTPS client with TLS session
+   reuse. Compare file contents, owner IDs and group inheritance.
 
 Preserve the FTPS chain and matching private key separately from the
 project archive. Reattach the protected pair before starting a replacement.

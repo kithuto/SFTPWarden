@@ -36,6 +36,21 @@ class ValidatedBackup:
     members: Inventory
     provider_destination: str | None = None
     manager: State | None = None
+    kind: str = "legacy"
+
+    def require_runtime(self, include_data: bool) -> None:
+        """Only a matching current helper may produce a new runtime backup."""
+        if self.kind != "runtime" or ("data" in self.entries) != include_data:
+            raise RuntimeError("Incomplete recovery point. Check the selected backup helper.")
+
+    @property
+    def uploads(self) -> dict[str, str]:
+        """Recover custom private upload paths before applying any ownership."""
+        return {
+            u.username: u.upload_dir
+            for u in self.users.users
+            if u.upload_dir and not u.shared_folder
+        }
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -61,7 +76,7 @@ def validate_backup_manifest(
         raise RuntimeError("Backup manifest is missing or invalid.") from None
     if not isinstance(manifest, dict) or type(manifest.get("schema_version")) is not int:
         raise RuntimeError("Backup manifest must declare its format version.")
-    if manifest["schema_version"] not in {1, 2}:
+    if manifest["schema_version"] not in {1, 2, 3}:
         raise RuntimeError("Unsupported backup manifest version.")
     destination = manifest.get("provider_destination")
     if destination is not None and (
@@ -70,7 +85,7 @@ def validate_backup_manifest(
         or any(character not in "0123456789abcdef" for character in destination)
     ):
         raise RuntimeError("Backup provider destination fingerprint is invalid.")
-    if manifest["schema_version"] == 2:
+    if manifest["schema_version"] >= 2:
         if headers is None:
             raise RuntimeError("Backup integrity verification requires the archive headers.")
         validate_inventory(root, manifest.get("members"), headers)
@@ -143,12 +158,18 @@ def validate_backup_manifest(
             "state",
         }:
             raise RuntimeError("Backup manifest includes an unmanaged destination path.")
+    kind = "legacy"
+    if manifest["schema_version"] == 3:
+        from sftpwarden.services.recovery_contract import validate_contract
+
+        kind = validate_contract(root, manifest, config, users)
     return ValidatedBackup(
         entries=normalized,
         config_path=config_relative.as_posix(),
         config=config,
         users=users,
-        members=manifest["members"] if manifest["schema_version"] == 2 else {},
+        members=manifest["members"] if manifest["schema_version"] >= 2 else {},
+        kind=kind,
         provider_destination=destination,
         manager=validate_manager(manifest),
     )

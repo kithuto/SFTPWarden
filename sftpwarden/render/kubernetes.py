@@ -415,6 +415,12 @@ def _stateful_set(
             {"name": "config", "mountPath": CONFIG_MAP_MOUNT, "readOnly": True}
         )
         init_command = f"{init_command}; {provider_bootstrap}"
+    if config.provider.user_schema == 3:
+        from sftpwarden.runtime.capabilities import READER
+
+        init_command = (
+            f'test "$(python -m sftpwarden.runtime.capabilities)" = {READER}; ' + init_command
+        )
     init_command = "set -eu; " + init_command
     image = runtime_image_reference(config, allow_local_build=False).image
     env: list[dict[str, Any]] = [{"name": "SFTPWARDEN_CONFIG", "value": CONTAINER_CONFIG_PATH}]

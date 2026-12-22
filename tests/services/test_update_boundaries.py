@@ -182,6 +182,7 @@ def test_watcher_verification_requires_two_new_heartbeats(monkeypatch, valid):
                 {
                     "version": get_version(),
                     "started": 100,
+                    "reader": watcher.READER,
                     "instance": "new",
                     "heartbeat": clock[0],
                 }

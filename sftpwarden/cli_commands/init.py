@@ -198,6 +198,10 @@ def init(
     """
     try:
         enrollment = Enrollment(no_password_manager, master_file, recovery_out, accept_weak_master)
+        if user_schema == 3:
+            from sftpwarden.services.reader_compatibility import IMPACT
+
+            print_info(IMPACT)
         if remote is not None and remote_url is not None:
             raise SFTPWardenError("Use either --remote or --remote-url, not both.")
         if context_name == "remote" or remote is not None or remote_url is not None:

@@ -50,6 +50,9 @@ spec:
             - -c
             - |
               set -eu
+              {{- if eq (int (get (default dict $runtimeConfig.provider) "user_schema")) 3 }}
+              test "$(python -m sftpwarden.runtime.capabilities)" = provider-v3-recovery-v3
+              {{- end }}
               python -m sftpwarden.runtime.host_keys --directory /host-keys --state /previous-state{{ if .Values.hostKeys.secretName }} --secret "$SFTPWARDEN_HOST_KEY_SECRET"{{ end }}
               {{- if $fileProvider }}
               python -m sftpwarden.runtime.bootstrap_provider --config /config/sftpwarden.yaml --source /bootstrap

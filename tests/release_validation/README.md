@@ -47,6 +47,16 @@ activation and mixed-version SQL readers require separate live tests.
 
 ## Schema v3 mixed-reader validation
 
+With the verified 1.4.3 wheel installed separately, run the file-provider
+matrix from the candidate environment. The isolated legacy process creates
+the original project and archive, then checks rejection of newer manifests
+and preservation of disabled access after migration.
+
+```bash
+SFTPWARDEN_LEGACY_PYTHON="$py" python -m pytest --run-release-validation \
+  tests/release_validation/legacy_143_migration.py
+```
+
 Install the verified historical wheel above with its `mysql`, `postgres` and
 `mongodb` extras into a separate private environment. From the candidate
 environment set `SFTPWARDEN_LEGACY_PYTHON` to that environment's absolute Python

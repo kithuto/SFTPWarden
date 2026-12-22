@@ -70,7 +70,7 @@ def recovery_metadata(source: Path, manifest: ValidatedBackup, entries: list[str
             "Fresh runtime recovery requires metadata and retained identity state in the backup."
         )
     state = RuntimeState.load(source / "state" / "state.json")
-    validated_metadata(selected, state, manifest.config)
+    validated_metadata(selected, state, manifest.config, manifest.uploads)
     return selected
 
 
@@ -107,7 +107,7 @@ def publish_fresh_files(
             else:
                 shutil.copy2(original, destination)
         if selected:
-            write_recovery_record(staged, selected, manifest.config)
+            write_recovery_record(staged, selected, manifest.config, uploads=manifest.uploads)
         if project_owner is not None:
             # Container-only caller. Never request Linux ownership from host workflows.
             for copied in [*staged.rglob("*"), staged]:

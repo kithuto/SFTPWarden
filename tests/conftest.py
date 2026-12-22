@@ -29,7 +29,11 @@ def isolated_upgrade_inspection(request: pytest.FixtureRequest, monkeypatch: pyt
     """
     if Path(str(request.node.path)).is_relative_to(RELEASE_VALIDATION_DIR):
         return
-    from sftpwarden.services import deployment_upgrade
+    from sftpwarden.runtime.capabilities import READER
+    from sftpwarden.services import deployment_upgrade, reader_compatibility
+
+    monkeypatch.setattr(reader_compatibility, "compose_candidate", lambda *_: None)
+    monkeypatch.setattr(reader_compatibility, "cluster_candidate", lambda *_: None)
     from sftpwarden.system.commands import CommandResult
     from sftpwarden.utils._version import get_version
 
@@ -66,7 +70,7 @@ def isolated_upgrade_inspection(request: pytest.FixtureRequest, monkeypatch: pyt
         if command[0] == "ssh" and command[-1].startswith("head -c "):
             output = default_project_config("remote-test").model_dump_json()
         elif "exec" in parts:
-            output = get_version()
+            output = READER if "runtime.capabilities" in str(command) else get_version()
         elif "--quiet" in parts or "--ignore-not-found" in parts:
             output = "test-runtime"
         else:

@@ -136,6 +136,8 @@ def delivery_script(
     if PurePosixPath(relative).parent != PurePosixPath("provider"):
         raise ContextError("Watcher delivery must stay inside the dedicated provider directory.")
     provider_digest, config_digest = runtime_config_fingerprints(config)
+    from sftpwarden.runtime.capabilities import READER
+
     verify = (
         "from sftpwarden.runtime.configuration import check_desired_provider; "
         f"check_desired_provider({CONTAINER_CONFIG_PATH!r}, "
@@ -145,6 +147,8 @@ def delivery_script(
         "from importlib import import_module; from importlib.util import find_spec; "
         "guard='sftpwarden.runtime.folder_delivery'; "
         f"required={config.provider.user_schema == 3!r}; "
+        "required and import_module('sftpwarden.runtime.capabilities')"
+        f".require_reader({READER!r}); "
         "(required or find_spec(guard)) and "
         "import_module(guard).check_delivery("
         f"Path({config.server.state_dir!r}), {snapshot.generation!r})"

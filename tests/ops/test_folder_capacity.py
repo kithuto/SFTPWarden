@@ -49,3 +49,30 @@ def test_workspace_aggregation_and_unknown_capacity(monkeypatch, tmp_path):
     monkeypatch.setattr(capacity.os, "statvfs", error)
     with pytest.raises(RuntimeError, match="Cannot verify"):
         capacity.volumes(needs)
+
+
+def test_conversion_reserves_space_for_sealed_manager(local_project_factory, tmp_path, monkeypatch):
+    import secrets
+
+    from sftpwarden.security.vault import Vault
+    from sftpwarden.services import folders
+    from sftpwarden.services.manager_storage import manager_for
+
+    _, entry = local_project_factory()
+    manager = manager_for(entry)
+    manager.install(Vault.create(manager.state.context, secrets.token_urlsafe(24))[0], "setup")
+    manager.disable()
+    service = folders.FolderService(entry)
+    monkeypatch.setattr(folders, "administrator_capacity", lambda parent, scope: scope)
+    backup = tmp_path / "fresh.tgz"
+    plan = {"scope": dict(entries=10, metadata=1200, expanded=3200)}
+    with pytest.raises(RuntimeError, match="matching recovery helper"):
+        service.capacity(plan, backup)
+    plan["scope"]["helper"] = folders.HELPER
+    service.capacity(plan, backup)
+    reserved = plan["administrator_capacity"]
+    assert reserved["expanded"] > 2 * plan["scope"]["expanded"]
+    assert reserved["metadata"] > plan["scope"]["metadata"]
+    plan["scope"]["metadata"] = capacity.ArchiveLimits().metadata
+    with pytest.raises(RuntimeError, match="metadata"):
+        service.capacity(plan, backup)

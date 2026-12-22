@@ -5,7 +5,9 @@ from __future__ import annotations
 import csv
 import io
 import json
+import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 from collections.abc import Iterator
@@ -240,7 +242,18 @@ def create_runtime_backup(
     if dry_run:
         return BackupResult(path=output, entries=entries)
     with state_transaction(Path(entry.config)), inspect_runtime(entry) as runtime:
-        entries = _entries(runtime.config, include_data=include_data)
-        with atomic_binary_output(output) as stream, stopped_runtime(runtime):
-            capture_runtime(runtime, stream, include_data=include_data)
-    return BackupResult(path=output, entries=entries)
+        from sftpwarden.services.restore_existing import verify_safety_archive
+
+        with tempfile.TemporaryDirectory(prefix="sftpwarden-capture-") as directory:
+            staged = Path(directory) / "capture.tar.gz"
+            with staged.open("xb") as stream, stopped_runtime(runtime):
+                staged.chmod(0o600)
+                capture_runtime(runtime, stream, include_data=include_data)
+            try:
+                manifest = verify_safety_archive(staged)
+            except (tarfile.TarError, OSError, ValueError):
+                raise RuntimeError("Runtime capture returned an invalid archive.") from None
+            manifest.require_runtime(include_data)
+            with staged.open("rb") as source, atomic_binary_output(output) as target:
+                shutil.copyfileobj(source, target)
+    return BackupResult(path=output, entries=manifest.entries)

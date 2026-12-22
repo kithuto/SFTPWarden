@@ -179,6 +179,11 @@ def update_project_config_data(
     """Validate and persist one project config mutation."""
     loaded = SFTPWardenConfig.model_validate(data)
     old_name = loaded.project.name
+    if path == "ftp.transport" and loaded.ftp.transport == "off" and value != "off" and not yes:
+        from sftpwarden.cli_commands.manager_input import terminal
+
+        if terminal():
+            value = choose_transport(value)
     if path.startswith("ftp.tls.") and not loaded.ftp.tls:
         raise SFTPWardenError("Select both TLS references together with 'config ftp'.")
     if path == "ftp.transport" and value != "explicit_tls":
@@ -356,6 +361,20 @@ def config_default_provider(provider: Annotated[str | None, typer.Argument()] = 
         handle_error(cli_error_from_exception(exc))
 
 
+def choose_transport(default: str) -> str:
+    """Allow an explicit transport decision before enabling the shared listener."""
+    while True:
+        value = str(
+            typer.prompt(
+                "Transport for all FTP accounts (plain FTP, explicit_tls for FTPS, off)",
+                default=default,
+            )
+        ).lower()
+        if value in ("plain", "explicit_tls", "off"):
+            return value
+        typer.echo("Select plain, explicit_tls or off.")
+
+
 @config_app.command("ftp")
 def configure_ftp(
     transport: Annotated[str | None, typer.Option(help="off, plain or explicit_tls")] = None,
@@ -366,6 +385,9 @@ def configure_ftp(
     advertised_address: Annotated[str | None, typer.Option()] = None,
     certificate_ref: Annotated[str | None, typer.Option()] = None,
     private_key_ref: Annotated[str | None, typer.Option()] = None,
+    accept_recovery_certificate: Annotated[
+        str | None, typer.Option("--accept-recovery-certificate", metavar="SHA256")
+    ] = None,
     context: Annotated[str | None, typer.Option("--context", "-c")] = None,
     config: Annotated[str | None, typer.Option("--config")] = None,
     dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
@@ -383,8 +405,8 @@ def configure_ftp(
     original = load_config(entry.config)
     data = original.ftp.model_dump()
     interactive = not (yes or json_output) and terminal()
-    if not transport and interactive:
-        transport = typer.prompt("Transport (off, plain, explicit_tls)", default=data["transport"])
+    if interactive and (not transport or (data["transport"] == "off" and transport != "off")):
+        transport = choose_transport(transport or data["transport"])
     if transport is None:
         raise SFTPWardenError("Select --transport off, plain or explicit_tls.")
     data["transport"] = transport
@@ -397,8 +419,12 @@ def configure_ftp(
     )
     if transport == "explicit_tls":
         data["tls"] = data["tls"] or {}
+        if accept_recovery_certificate is not None:
+            data["tls"]["recovery_certificate_sha256"] = accept_recovery_certificate.lower()
+        elif certificate_ref or private_key_ref:
+            data["tls"].pop("recovery_certificate_sha256", None)
         fields.update(certificate_ref=certificate_ref, private_key_ref=private_key_ref)
-    elif certificate_ref or private_key_ref:
+    elif certificate_ref or private_key_ref or accept_recovery_certificate is not None:
         raise SFTPWardenError("TLS references require explicit_tls.")
     else:
         data["tls"] = None

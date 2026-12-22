@@ -93,7 +93,7 @@ def tunnel(config, server, cleanup_stack):
 
 
 @pytest.mark.parametrize("mode", [KubernetesMode.MANIFESTS, KubernetesMode.HELM])
-@pytest.mark.parametrize("authority", ["generated", "secret"])
+@pytest.mark.parametrize("authority", ["generated", "secret", "ftps"])
 def test_cluster_capture_fresh_restore_and_configuration_activation(
     tmp_path,
     monkeypatch,
@@ -169,12 +169,81 @@ def test_cluster_capture_fresh_restore_and_configuration_activation(
                 },
                 action="create",
             )
+    alice = SFTPUser(username="alice", uid=2001, gid=2001, public_keys=[server.alice_public])
+    if authority == "ftps":
+        import secrets
+
+        from sftpwarden.config.access import FTPConfig, FTPReferences
+        from sftpwarden.security.passwords import hash_password
+
+        config.provider.user_schema = 3
+        config.ftp = FTPConfig(
+            host="127.0.0.1",
+            advertised_address="127.0.0.1",
+            port=2121,
+            passive_min_port=35100,
+            passive_max_port=35103,
+            transport="explicit_tls",
+            tls=FTPReferences(certificate_ref="operator-tls", private_key_ref="operator-tls"),
+        )
+        password = secrets.token_urlsafe(24)
+        alice = alice.model_copy(
+            update=dict(
+                ftp_enabled=True,
+                ftp_password_hash=hash_password(password),
+                password_scope="ftp_only",  # noqa: S106
+            )
+        )
+        key, cert = client / "tls.key", client / "tls.crt"
+        run_external(
+            [
+                "openssl",
+                "req",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-x509",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=localhost",
+                "-addext",
+                "subjectAltName=IP:127.0.0.1",
+                "-keyout",
+                str(key),
+                "-out",
+                str(cert),
+            ]
+        )
+        key.chmod(0o600)
+        write_resource(
+            config,
+            dict(
+                apiVersion="v1", kind="Namespace", metadata=dict(name=config.kubernetes.namespace)
+            ),
+            action="create",
+        )
+
+        def provision(selected):
+            write_resource(
+                selected,
+                dict(
+                    apiVersion="v1",
+                    kind="Secret",
+                    type="kubernetes.io/tls",
+                    metadata=dict(name="operator-tls", namespace=selected.kubernetes.namespace),
+                    data={p.name: base64.b64encode(p.read_bytes()).decode() for p in (cert, key)},
+                ),
+                action="create",
+            )
+
+        provision(config)
     write_config(root / "sftpwarden.yaml", config)
     provider_from_config(root, config).write(
         ProviderUsers(
-            schema_version=2,
+            schema_version=config.provider.user_schema,
             users=[
-                SFTPUser(username="alice", uid=2001, gid=2001, public_keys=[server.alice_public]),
+                alice,
                 SFTPUser(
                     username="control", uid=2002, gid=2002, public_keys=[server.control_public]
                 ),
@@ -242,7 +311,35 @@ def test_cluster_capture_fresh_restore_and_configuration_activation(
     result = restore_backup(context_name="recovered", backup_path=str(archive), include_data=True)
     assert result.target_state == "empty" and result.safety_backup is None
     assert get_resource(destination, "statefulset", "runtime") is None
+    if authority == "ftps":
+        assert get_resource(destination, "secret", "operator-tls") is None
+        provision(destination)
     apply_kubernetes_deployment(target_context, destination)
+    if authority == "ftps":
+        probe = """
+import io,ssl,ftplib,sys
+class Client(ftplib.FTP_TLS):
+    def ntransfercmd(self,cmd,rest=None):
+        conn,size=ftplib.FTP.ntransfercmd(self,cmd,rest)
+        wrapped=self.context.wrap_socket(conn,server_hostname=self.host,session=self.sock.session)
+        return wrapped,size
+context=ssl.create_default_context(cafile="/run/sftpwarden-tls/tls.crt")
+with Client(timeout=10,context=context) as ftp:
+    ftp.connect("127.0.0.1",2121)
+    ftp.login("alice",sys.stdin.read())
+    ftp.prot_p()
+    result=io.BytesIO()
+    ftp.retrbinary("RETR /upload/payload.txt",result.write)
+    sys.stdout.buffer.write(result.getvalue())
+"""
+        assert (
+            request(
+                destination,
+                ["exec", "-i", "runtime-0", "-c", "sftpwarden", "--", "python", "-c", probe],
+                password.encode(),
+            )
+            == payload.read_bytes()
+        )
     close = tunnel(destination, server, cleanup_stack)
     assert server.connect("control").returncode == 0
     downloaded = client / "downloaded.txt"

@@ -44,7 +44,10 @@ class ProviderSchemaReconciliation:
 
     def as_dict(self) -> dict[str, object]:
         """Return a JSON-compatible representation."""
+        from sftpwarden.services.reader_compatibility import requirements
+
         return {
+            **requirements(self.to_schema),
             "changed": self.changed,
             "from_schema": self.from_schema,
             "to_schema": self.to_schema,
@@ -135,6 +138,10 @@ def _reconcile_provider_schema(
     current_config = load_config(entry.config)
     if not plan.result.changed:
         if current_config.provider.user_schema != config.provider.user_schema:
+            if config.provider.user_schema == 3:
+                from sftpwarden.services.reader_compatibility import check_deployed
+
+                check_deployed(entry, current_config)
             update_project_field(
                 entry.config,
                 "provider.user_schema",

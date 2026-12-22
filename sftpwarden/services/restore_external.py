@@ -198,7 +198,7 @@ def rebind_archive(
     document = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
     # This copy goes to a runtime helper. The CLI restores the manager separately.
     document.pop("password_manager", None)
-    document.pop("manager_required", None)
+    document["manager_required"] = "absent"
     members = dict(manifest.members)
     if config.docker.compose_file not in members:
         members[config.docker.compose_file] = {"type": "file", "mode": 0o600, "uid": 0, "gid": 0}
@@ -225,6 +225,9 @@ def rebind_archive(
                     inventory[name] = member_metadata(member, digest)
             document["members"] = inventory
             document["provider_destination"] = destination_fingerprint(provider)
+            from sftpwarden.services.recovery_contract import seal
+
+            seal(document)
             payload = json.dumps(document, sort_keys=True).encode()
             header = tarfile.TarInfo("manifest.json")
             header.mode, header.size = 0o600, len(payload)

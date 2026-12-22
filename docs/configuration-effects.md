@@ -64,6 +64,7 @@ Enrollment, sealing, recovery and reset do not change running accounts.
 | `provider.collection` | MongoDB collection selection | Deploy runtime config; missing/replaced collection is an error, not empty policy. |
 | `shared_folders` | Deploy | Define new shared roots before assigning members. Refresh applies v3 membership changes against deployed definitions. Convert existing private roots with [reviewed maintenance](cli-reference.md#shared-folder-maintenance). Retire before removing a retained definition. Reuse after destruction requires a fresh managed generation. |
 | `ftp` | Deployment snapshot | Off by default. The 1.5 runtime supports a single optional transport. Use `config ftp` and deploy explicitly. Refresh cannot change the listener. |
+| `ftp.tls.recovery_certificate_sha256` | Explicit FTPS recovery approval | Approves a replacement leaf for a pending restore. The runtime verifies the mounted chain and key before activation. A fresh runtime backup records the actual chain and clears this approval. |
 | `provider.user_schema` | Schema reconciliation | Explicit migration or deploy; verify schema and retained users/keys. Reads never migrate. |
 
 ### Logging and Compose

@@ -20,6 +20,7 @@ from sftpwarden.runtime.folder_review import host_identity
 from sftpwarden.services.backup_manifest import validate_backup_manifest
 from sftpwarden.services.folder_target import Payload, selected_target
 from sftpwarden.services.recovery_capacity import administrator_capacity
+from sftpwarden.services.recovery_contract import HELPER, data_revision
 from sftpwarden.services.restore_target import recovery_metadata
 from sftpwarden.utils.archives import extract_private_archive
 from sftpwarden.utils.errors import RuntimeError
@@ -37,6 +38,25 @@ def verify_conversion_archive(path: Path, plan: Payload) -> str:
             headers = extract_private_archive(archive, root, private_staging=True)
         manifest = validate_backup_manifest(root, headers)
         recovery_metadata(root, manifest, manifest.entries)
+        scope = plan.get("scope", {})
+        if not isinstance(scope, dict):
+            raise RuntimeError("Missing recovery inventory.")
+        overhead = (
+            len(json.dumps(manifest.manager.model_dump_json()).encode()) + 256
+            if manifest.manager
+            else 0
+        )
+        if (
+            manifest.kind != "conversion"
+            or scope.get("helper") != HELPER
+            or scope.get("ftps") != json.loads((root / "manifest.json").read_bytes()).get("ftps")
+            or scope.get("data_revision") != data_revision(manifest.members)
+            or len(headers) > scope["entries"]
+            or sum(h.size for h in headers.values()) > scope["expanded"] + overhead
+            or max(headers[n].size for n in ("manifest.json", "provider/users.json"))
+            > scope["metadata"] + overhead
+        ):
+            raise RuntimeError("Recovery inventory exceeds or differs from the reviewed scope.")
         if (
             not {"data", "state", "host_keys"} <= set(manifest.entries)
             or revision(manifest.users) != plan["provider"]
@@ -156,6 +176,8 @@ class FolderService:
 
         manager = manager_for(entry, self.target.config)
         scope = plan["scope"].copy()
+        if scope.get("helper") != HELPER:
+            raise RuntimeError("Deploy a matching recovery helper before conversion.")
         if manager.raw:
             overhead = len(json.dumps(snapshot(manager)).encode()) + 128
             scope["metadata"] += overhead

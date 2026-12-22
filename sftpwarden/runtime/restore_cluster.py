@@ -69,7 +69,7 @@ def receive(*, include_data: bool) -> None:
             check_source_tree(path)
             if not path.is_dir() or any(path.iterdir()):
                 raise RuntimeError("Every selected recovery volume must be empty.")
-        write_recovery_record(source, metadata, config)
+        write_recovery_record(source, metadata, config, uploads=manifest.uploads)
         blocker = destinations["state"] / BLOCK_FILE
         atomic_bytes(blocker, b'{"format":1,"phase":"restoring_new_volumes"}')
         completed = []
@@ -104,6 +104,9 @@ def receive(*, include_data: bool) -> None:
             blocker.unlink()
             sync_directory(blocker.parent)
             apply_recovery_metadata(config)
+            from sftpwarden.services.recovery_contract import receipt
+
+            sys.stdout.buffer.write(receipt(packed, include_data))
         except Exception:
             atomic_bytes(
                 blocker,

@@ -83,6 +83,7 @@ class DeploymentPlan:
     namespace: str | None
     release: str | None
     actions: list[DeployAction]
+    schema: int | None = None
 
     def text(self) -> str:
         """Render a human-readable plan."""
@@ -94,6 +95,10 @@ class DeploymentPlan:
             lines.append(f"Namespace: {self.namespace}")
         if self.release:
             lines.append(f"Release: {self.release}")
+        if self.schema == 3:
+            from sftpwarden.services.reader_compatibility import IMPACT
+
+            lines.append(IMPACT)
         lines.append("Actions:")
         for action in self.actions:
             lines.append(f"- {action.description}")
@@ -105,7 +110,10 @@ class DeploymentPlan:
 
     def as_dict(self) -> dict[str, Any]:
         """Return a JSON-compatible plan."""
+        from sftpwarden.services.reader_compatibility import requirements
+
         return {
+            **requirements(self.schema or 0),
             "context": self.context,
             "target": self.target,
             "mode": self.mode,
@@ -140,7 +148,19 @@ def apply_deployment_plan(context: ContextEntry, *, runner: CommandRunner = run)
             context.remote,
             runner=None if runner is run else lambda command: runner(command, cwd=None),
         ):
-            _run_actions(plan, runner=runner, cwd=context.root, context=context)
+            from sftpwarden.services import deployment_upgrade, reader_compatibility
+
+            remote_config = deployment_upgrade.context_config(context)
+            if remote_config.provider.user_schema == 3:
+                reader_compatibility.check_deployed(context, remote_config)
+                reader_compatibility.compose_candidate(context, remote_config, runner)
+            _run_actions(
+                plan,
+                runner=runner,
+                cwd=context.root,
+                context=context,
+                prepared_image=remote_config.provider.user_schema == 3,
+            )
         return f"Deployed {context.name} with Docker Compose."
     config = _context_config(context)
     if config.deploy.target == DeployTarget.KUBERNETES:
@@ -155,9 +175,22 @@ def apply_deployment_plan(context: ContextEntry, *, runner: CommandRunner = run)
         else nullcontext()
     )
     with lock:
+        from sftpwarden.services import reader_compatibility as readers
+
+        if config.provider.user_schema == 3 and context.remote:
+            readers.check_deployed(context, config)
+            readers.compose_candidate(context, config, runner)
         prepare_compose_deployment(context)
+        if config.provider.user_schema == 3 and not context.remote:
+            readers.compose_candidate(context, config, runner)
         plan = compose_deployment_plan(context)
-        _run_actions(plan, runner=runner, cwd=context.root, context=context)
+        _run_actions(
+            plan,
+            runner=runner,
+            cwd=context.root,
+            context=context,
+            prepared_image=config.provider.user_schema == 3,
+        )
         complete_compose_deployment(context)
     return f"Deployed {context.name} with Docker Compose."
 
@@ -216,6 +249,10 @@ def _apply_kubernetes_deployment(
     config.kubernetes.kube_context = selected.kubernetes.kube_context
     name = kubernetes_resource_name(config.kubernetes.release)
     previous = get_resource(config, "pod", name + "-0")
+    if config.provider.user_schema == 3:
+        from sftpwarden.services.reader_compatibility import cluster_candidate
+
+        cluster_candidate(config)
     prepare_identity(config)
     from sftpwarden.render.kubernetes import bootstrap_name
     from sftpwarden.services.kubernetes_delivery import prepare_inputs, retire_inputs
@@ -284,6 +321,7 @@ def compose_deployment_plan(context: ContextEntry) -> DeploymentPlan:
         context=context.name,
         target=DeployTarget.COMPOSE.value,
         mode="compose",
+        schema=configured.provider.user_schema if context.root and context.config else None,
         namespace=None,
         release=None,
         actions=actions
@@ -315,6 +353,7 @@ def kubernetes_deployment_plan(
         context=context.name,
         target=DeployTarget.KUBERNETES.value,
         mode=KubernetesMode.MANIFESTS.value,
+        schema=loaded.provider.user_schema,
         namespace=loaded.kubernetes.namespace,
         release=loaded.kubernetes.release,
         actions=[
@@ -368,6 +407,7 @@ def helm_deployment_plan(
         context=context.name,
         target=DeployTarget.KUBERNETES.value,
         mode=KubernetesMode.HELM.value,
+        schema=loaded.provider.user_schema,
         namespace=loaded.kubernetes.namespace,
         release=loaded.kubernetes.release,
         actions=[
@@ -550,12 +590,17 @@ def _run_actions(
     runner: CommandRunner,
     cwd: str | None,
     context: ContextEntry | None = None,
+    prepared_image: bool = False,
 ) -> None:
     """Execute all command-bearing deployment actions in order."""
     for action in plan.actions:
         if not action.command:
             continue
         command = action.command
+        if prepared_image:
+            if command[-1] == "pull" or (command[0] == "ssh" and command[-1].endswith(" pull")):
+                continue
+            command = [item for item in command if item != "--build"]
         if context and command[-1].endswith("sftpwarden.runtime.ftp_preflight"):
             from sftpwarden.services.ftp_delivery import probe_bindings
 

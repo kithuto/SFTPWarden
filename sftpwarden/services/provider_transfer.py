@@ -10,11 +10,13 @@ from typing import Literal, cast
 import yaml
 
 from sftpwarden.config import (
+    FILE_PROVIDER_TYPES,
     DeployTarget,
     ProviderType,
     RemoteStorage,
     SFTPWardenConfig,
     load_config,
+    provider_local_path,
 )
 from sftpwarden.contexts import ContextEntry, ContextType, resolve_context
 from sftpwarden.providers import BaseProvider, provider_from_config
@@ -210,8 +212,21 @@ def export_provider_users(
     if not output and any(u.ftp_password_hash for u in users.users):
         raise ProviderError("Export restricted credentials only to a private output file.")
     text = serialize_users(users, fmt)
+    if deserialize_users(text, fmt) != users:
+        raise ProviderError("Export would lose provider fields. Choose a lossless format.")
     if output:
-        write_private_text(Path(output), text)
+        destination = Path(output)
+        config = load_config(entry.config)
+        protected = [Path(entry.config)]
+        if config.provider.type in FILE_PROVIDER_TYPES:
+            protected.append(provider_local_path(Path(entry.root), config))
+        if any(
+            destination.resolve() == path.resolve()
+            or (destination.exists() and path.exists() and destination.samefile(path))
+            for path in protected
+        ):
+            raise ProviderError("Export must use a separate output file.")
+        write_private_text(destination, text)
     return entry, text
 
 

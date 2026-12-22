@@ -813,3 +813,8 @@ in that family and matches the certificate. Publish 1 to 64 consecutive
 passive TCP ports and a distinct control port. NodePort requires the same
 internal and external FTP numbers in the cluster range. Check all routes with
 a real transfer. See [transport security](security.md#legacy-ftp-in-the-15-runtime).
+
+During FTPS recovery, `ftp.tls.recovery_certificate_sha256` accepts a
+reviewed leaf SHA-256 digest as 64 lowercase hexadecimal characters. Use
+`config ftp --accept-recovery-certificate` to set it. Omit it for normal
+deployments. See [the recovery example](recovery.md#optional-ftp-runtime-recovery-in-15).

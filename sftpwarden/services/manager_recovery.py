@@ -11,6 +11,7 @@ from typing import Any
 
 from sftpwarden.services.password_manager import Manager, State
 from sftpwarden.services.recovery_capacity import archive_limits
+from sftpwarden.services.recovery_contract import check_revision, seal
 from sftpwarden.utils.archives import MAX_METADATA_BYTES
 from sftpwarden.utils.errors import RuntimeError
 from sftpwarden.utils.persistence import atomic_binary_output
@@ -46,12 +47,19 @@ def validate(document: dict[str, Any]) -> State | None:
     return state
 
 
-def rewrite(source: Path, output: Path, manager: Manager | None) -> None:
+def rewrite(
+    source: Path, output: Path, manager: Manager | None, *, owner: tuple[int, int] | None = None
+) -> None:
     """Stream without extraction. Strip administrative material for a runtime restore."""
     found = False
+    if manager:
+        from sftpwarden.services.recovery_capacity import volumes
+
+        overhead = len(json.dumps(snapshot(manager)).encode()) + 65536
+        volumes([(output.parent, source.stat().st_size + overhead, 1)])
     with (
         tarfile.open(source, "r:gz") as original,
-        atomic_binary_output(output) as out,
+        atomic_binary_output(output, owner=owner) as out,
         tarfile.open(fileobj=out, mode="w:gz") as archive,
     ):
         for member in original:
@@ -61,6 +69,7 @@ def rewrite(source: Path, output: Path, manager: Manager | None) -> None:
                     raise RuntimeError("Invalid archive manifest.")
                 found = True
                 document = json.load(data)
+                check_revision(document)
                 if manager:
                     document["password_manager"] = snapshot(manager)
                     document["manager_required"] = manager.state.mode
@@ -68,7 +77,8 @@ def rewrite(source: Path, output: Path, manager: Manager | None) -> None:
                 else:
                     validate(document)
                     document.pop("password_manager", None)
-                    document.pop("manager_required", None)
+                    document["manager_required"] = "absent"
+                seal(document)
                 payload = json.dumps(document, sort_keys=True).encode()
                 member.size = len(payload)
                 members = document["members"]

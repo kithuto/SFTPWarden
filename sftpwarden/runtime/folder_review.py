@@ -25,8 +25,10 @@ from sftpwarden.runtime.recovery import (
     shared_metadata,
     validate_data_owner,
 )
+from sftpwarden.services.backup_inventory import Inventory
 from sftpwarden.services.provider_transfer import serialize_users
 from sftpwarden.services.recovery_capacity import archive_limits, volumes
+from sftpwarden.services.recovery_contract import HELPER, data_revision
 from sftpwarden.users import ProviderUsers, SFTPUser
 from sftpwarden.users.service import find_user, upsert_user
 from sftpwarden.utils.archives import archive_path_key, archive_relative_path, check_source_tree
@@ -137,6 +139,7 @@ def capture_scope(
         sizes[name] = size
 
     add("data", 0)
+    reviewed: Inventory = {}
     for child in root.iterdir():
         objects = tree if child.name == source else inventory(root, child.name)
         for path, item in objects.items():
@@ -155,7 +158,23 @@ def capture_scope(
                 validate_data_owner(name, (item["uid"], item["gid"]), state)
                 if item["mode"] & 0o7000:
                     raise RuntimeError("Unsupported private recovery permissions.")
+            reviewed[name] = dict(
+                uid=item["uid"],
+                gid=item["gid"],
+                mode=item["mode"] & 0o777,
+                type="directory" if item["directory"] else "file",
+                size=item["size"],
+                sha256=item["sha256"],
+            )
             add(name, item["size"])
+    from sftpwarden.runtime.recovery import validated_metadata
+
+    validated_metadata(
+        reviewed,
+        state,
+        config,
+        {u.username: u.upload_dir for u in users.users if u.upload_dir and not u.shared_folder},
+    )
     state_size = 0
     for base, prefix in ((directory, "state"), (keys, "host_keys")):
         add(prefix, 0)
@@ -185,6 +204,13 @@ def capture_scope(
     else:
         add("provider/ftp.key", 32)
     snapshot = len(serialize_users(users, "json").encode())
+    ftps = None
+    if config.ftp.tls:
+        from sftpwarden.runtime.ftp_recovery import MARKER
+        from sftpwarden.runtime.ftp_recovery import identity as tls_identity
+
+        ftps = tls_identity(config.ftp)
+        add(f"state/{MARKER}", len(json.dumps(ftps).encode()))
     add("provider/users.json", snapshot)
     # Reserve YAML quoting, Compose interpolation, tar records and the full
     # indented JSON member inventory, including escaping and large numeric IDs.
@@ -206,6 +232,10 @@ def capture_scope(
     )
     return dict(
         host_identity=identity,
+        helper=HELPER,
+        ftps=ftps,
+        data_revision=data_revision(reviewed),
+        mounts=digest([(p.stat().st_dev, p.stat().st_ino) for p in (root, directory, keys)]),
         entries=entries,
         expanded=expanded,
         metadata=metadata,
@@ -352,6 +382,9 @@ def preview(
             scope=capture_scope(config, users, state, name, tree),
         )
         result["host_identity"] = result["scope"]["host_identity"]
+        result["recovery"] = {
+            k: result["scope"][k] for k in ("helper", "data_revision", "mounts", "ftps")
+        }
         uids = {u.uid for u in state.users.values()}
         present = {u.username for u in users.users}
         admitted = group_members(config.server.group)

@@ -951,6 +951,43 @@ def test_direct_cluster_commands_refuse_cross_target_ftp(project, monkeypatch):
     assert "deployment target" in run("kube", "apply", "--yes", ok=False)
 
 
+def test_activation_prompts_even_with_transport_and_checks_recovery_pin(project, monkeypatch):
+    root, _, _, _, run = setup(project)
+    path = root / "sftpwarden.yaml"
+    original = path.read_bytes()
+    monkeypatch.setattr(manager_input, "terminal", lambda: True)
+    answers = ["invalid", "explicit_tls"]
+    monkeypatch.setattr(ftp_activation.typer, "prompt", lambda *a, **kw: answers.pop(0))
+    args = (
+        "config",
+        "ftp",
+        "--transport",
+        "plain",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "2121",
+        "--passive-min-port",
+        "30001",
+        "--passive-max-port",
+        "30003",
+        "--advertised-address",
+        "127.0.0.1",
+        "--certificate-ref",
+        "chain",
+        "--private-key-ref",
+        "key",
+        "--accept-recovery-certificate",
+    )
+    run(*args, "A" * 64, "--dry-run")
+    assert not answers and path.read_bytes() == original
+    args = (*args[:3], "explicit_tls", *args[4:])
+    run(*args, "invalid", "--yes", ok=False)
+    assert path.read_bytes() == original
+    run(*args, "A" * 64, "--yes")
+    assert load_config(path).ftp.tls.recovery_certificate_sha256 == "a" * 64
+
+
 def test_guided_transport_review_and_global_removal(project, monkeypatch):
     from sftpwarden.config import write_config
 

@@ -48,6 +48,9 @@ class FTPReferences(BaseModel):
     model_config = ConfigDict(extra="forbid")
     certificate_ref: str
     private_key_ref: str
+    recovery_certificate_sha256: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda v: v is None
+    )
 
     @field_validator("certificate_ref", "private_key_ref")
     @classmethod

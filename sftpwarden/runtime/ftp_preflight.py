@@ -46,6 +46,9 @@ def main() -> None:
     """Redact provider, secret and network diagnostics on failure."""
     try:
         config = load_config(os.environ["SFTPWARDEN_CONFIG"])
+        from sftpwarden.runtime.ftp_recovery import verify
+
+        verify(config.ftp, Path(config.server.state_dir))
         if config.ftp.transport != "off":
             render(config.ftp)
             verify_storage(Path(config.server.data_dir))

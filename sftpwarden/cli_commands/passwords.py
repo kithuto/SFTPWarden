@@ -360,6 +360,10 @@ def preference(
     if config.provider.query or account.users.schema_version != 3:
         raise ProviderError("Use a writable schema v3 provider or provision upstream.")
     updated = user.model_copy(update={"ftp_enabled": enabled})
+    if enabled and not as_json and live and live.transport != "off":
+        typer.echo(
+            "Active transport: " + ("FTPS" if live.transport == "explicit_tls" else "plain FTP")
+        )
     issue = None
     if missing and enabled:
         if as_json:

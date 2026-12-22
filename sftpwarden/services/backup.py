@@ -25,9 +25,10 @@ from sftpwarden.providers import provider_for_config, provider_from_config
 from sftpwarden.providers.destination import destination_fingerprint
 from sftpwarden.providers.schema import require_configured_schema
 from sftpwarden.runtime.core import RuntimeState, effective_users
+from sftpwarden.runtime.folder_delivery import revision
 from sftpwarden.runtime.folders import resolve_history
 from sftpwarden.security.sql_credentials import KEY_FILE
-from sftpwarden.services import manager_recovery
+from sftpwarden.services import manager_recovery, recovery_contract
 from sftpwarden.services.backup_inventory import Inventory, OwnershipReader, add_payload, add_source
 from sftpwarden.services.backup_manifest import validate_backup_manifest
 from sftpwarden.services.manager_storage import LocalStore, manager_for
@@ -35,6 +36,7 @@ from sftpwarden.services.password_manager import Manager
 from sftpwarden.services.provider_transfer import serialize_users
 from sftpwarden.services.recovery_capacity import ArchiveLimits, archive_limits
 from sftpwarden.services.restore_target import inspect_empty_target, publish_fresh_files
+from sftpwarden.users import ProviderUsers
 from sftpwarden.users.policy import runtime_fingerprint
 from sftpwarden.utils._version import get_version
 from sftpwarden.utils.archives import (
@@ -52,7 +54,7 @@ from sftpwarden.utils.persistence import atomic_binary_output, file_lock
 from sftpwarden.utils.sqlite import snapshot_sqlite
 from sftpwarden.utils.state_transactions import state_transaction
 
-BACKUP_SCHEMA_VERSION = 2
+BACKUP_SCHEMA_VERSION = recovery_contract.FORMAT
 
 
 @dataclass(frozen=True)
@@ -97,8 +99,6 @@ def create_backup(
         return _capture(entry, output, include_data, dry_run, maintenance)
     manager = manager_for(entry)
     target = Path(output) if output else default_backup_path(entry.name)
-    if not manager.raw:
-        return _capture(entry, output, include_data, dry_run, maintenance)
     if entry.config:
         selected = load_config(entry.config)
         paths = [Path(entry.config), Path(entry.root) / selected.docker.compose_file]
@@ -111,6 +111,8 @@ def create_backup(
         for part in ("data", "state", "host_keys", "provider", ".sftpwarden-manager")
     ):
         raise RuntimeError("Backup output must be outside managed storage.")
+    if not manager.raw:
+        return _capture(entry, output, include_data, dry_run, maintenance)
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".sftpwarden-capture-") as work:
         staged = Path(work) / "capture.tar.gz"
@@ -194,6 +196,7 @@ def restore_backup(
     target_root: str | None = None,
     maintenance: bool = False,
     provider_context: str | None = None,
+    warn: Callable[[str], None] | None = None,
 ) -> BackupResult:
     """Restore a SFTPWarden project backup.
 
@@ -230,6 +233,13 @@ def restore_backup(
         with tarfile.open(archive_path, "r:gz") as archive:
             headers = safe_extract(archive, tmp_path, private_staging=True)
         manifest = validate_backup_manifest(tmp_path, headers)
+        without_data = not include_data or "data" not in manifest.entries
+        shared_without_data = bool(manifest.config.shared_folders) and without_data
+        if shared_without_data and warn:
+            warn(
+                "Warning: shared folders will be empty. Use --include-data on both backup "
+                "and restore to recover documents."
+            )
         if manifest.manager:
             clean = tmp_path / "runtime-only.tar.gz"
             manager_recovery.rewrite(archive_path, clean, None)
@@ -353,6 +363,17 @@ def restore_backup(
             )
             from sftpwarden.services.restore_existing import restore_existing_files
 
+            if shared_without_data or (
+                without_data
+                and (
+                    (selected is not None and selected.shared_folders)
+                    or (root / "data" / ".shared").exists()
+                )
+            ):
+                raise RuntimeError(
+                    "Shared recovery without documents requires an empty destination. Use --root."
+                )
+
             try:
                 restored_root, safety = restore_existing_files(
                     entry,
@@ -428,6 +449,7 @@ def write_backup_archive(
     consistency: str = "provider-snapshot-only",
     topology: str = "project-files",
     applied_fingerprint: str | None = None,
+    live_provider_path: Path | None = None,
 ) -> None:
     """Write a backup archive from a prepared root directory.
 
@@ -485,8 +507,19 @@ def write_backup_archive(
             else:
                 users = require_configured_schema(provider)
 
+        evaluated = datetime.now(UTC)
+
         def verify_policy() -> None:
-            if require_configured_schema(provider) != users:
+            if live_provider_path is not None:
+                live = provider_for_config(config.provider, live_provider_path)
+                live.project = config
+                live.state_dir = state_dir
+                if require_configured_schema(live) != users:
+                    raise RuntimeError("Mounted provider changed during capture.")
+            if (
+                load_config(selected_config) != config
+                or require_configured_schema(provider) != users
+            ):
                 raise RuntimeError(
                     "Provider changed during recovery capture; no archive was published."
                 )
@@ -512,6 +545,9 @@ def write_backup_archive(
             include_data=include_data,
             config_path=selected_config,
             users_json=serialize_users(users, "json"),
+            users=users,
+            evaluated=evaluated,
+            applied=applied_fingerprint is not None and "state" in entries,
             provider_path=provider_path,
             physical_snapshot=physical_snapshot,
             stream=stream,
@@ -539,6 +575,9 @@ def _write_prepared_archive(
     include_data: bool,
     config_path: Path,
     users_json: str,
+    users: ProviderUsers,
+    evaluated: datetime,
+    applied: bool,
     provider_path: Path | None,
     physical_snapshot: Path | None,
     stream: BinaryIO | None,
@@ -573,9 +612,13 @@ def _write_prepared_archive(
         required.append(provider_path.relative_to(root).as_posix())
     if any(name not in normalized.values() for name in required):
         raise RuntimeError("Backup entries omit required configuration or provider files.")
-    manifest = {
+    kind = "conversion" if consistency == "fenced-runtime" else "runtime" if applied else "project"
+    manifest: dict[str, Any] = {
         "schema_version": BACKUP_SCHEMA_VERSION,
-        "created_at": datetime.now(UTC).isoformat(),
+        "kind": kind,
+        "helper": recovery_contract.HELPER,
+        "provider_revision": revision(users),
+        "created_at": evaluated.isoformat(),
         "manager_required": "absent",
         "sftpwarden_version": get_version(),
         "context": context_name,
@@ -600,11 +643,25 @@ def _write_prepared_archive(
                 source = physical_snapshot
             add_source(archive, source, relative, inventory, ownership=ownership)
         add_payload(archive, "provider/users.json", users_json.encode("utf-8"), inventory)
+        if applied and (tls := load_config(config_path).ftp).tls:
+            from sftpwarden.runtime.ftp_recovery import MARKER, identity
+
+            manifest["ftps"] = identity(tls)
+            add_payload(
+                archive, f"state/{MARKER}", json.dumps(manifest["ftps"]).encode(), inventory
+            )
         if recovery_key is not None:
             add_payload(archive, "provider/ftp.key", recovery_key, inventory)
         if verify_policy is not None:
             verify_policy()
         manifest["members"] = inventory
+        if applied:
+            config = load_config(config_path)
+            state = RuntimeState.load(sources.get("state", root / "state") / "state.json")
+            manifest["runtime"] = recovery_contract.runtime_evidence(
+                state, config, users, inventory, evaluated, include_data=include_data
+            )
+        recovery_contract.seal(manifest)
         manifest_text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
         metadata_size = len(manifest_text.encode("utf-8"))
         archive_limits(

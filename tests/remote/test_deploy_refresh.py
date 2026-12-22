@@ -26,6 +26,7 @@ from sftpwarden.contexts import (
 from sftpwarden.providers import empty_provider_text
 from sftpwarden.refresh.core import refresh_context
 from sftpwarden.remote.deploy import deploy_context
+from sftpwarden.services.reader_compatibility import READER, compose_candidate
 from sftpwarden.utils.errors import ContextError
 from sftpwarden.utils.errors import RuntimeError as SFTPWardenRuntimeError
 from sftpwarden.utils.paths import contexts_path
@@ -117,7 +118,7 @@ def test_deploy_remote_only_dry_run_validates_remote_files(
     assert "--build" not in output
 
 
-def test_deploy_context_accepts_injected_runner(tmp_path: Path) -> None:
+def test_deploy_context_accepts_injected_runner(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path / "dev-project"
     root.mkdir()
     config = default_project_config("dev")
@@ -126,14 +127,21 @@ def test_deploy_context_accepts_injected_runner(tmp_path: Path) -> None:
     entry = local_context("dev", root, config.provider.type)
     calls: list[tuple[list[str], str | None]] = []
 
-    def fake_runner(command: list[str], *, cwd: str | None = None) -> None:
+    monkeypatch.setattr(
+        "sftpwarden.services.reader_compatibility.compose_candidate", compose_candidate
+    )
+
+    def fake_runner(command: list[str], *, cwd: str | None = None) -> str:
         calls.append((command, cwd))
+        return READER if "run" in command else ""
 
     result = deploy_context(entry, runner=fake_runner)
 
     assert result == "Deployed dev."
     assert calls[0][0] == ["docker", "compose", "version"]
-    assert calls[1][0] == [
+    assert calls[1][0][-2:] == ["build", "sftpwarden"]
+    assert calls[2][0][-1] == "sftpwarden.runtime.capabilities"
+    assert calls[4][0] == [
         "docker",
         "compose",
         "-f",
@@ -144,9 +152,8 @@ def test_deploy_context_accepts_injected_runner(tmp_path: Path) -> None:
         "--wait",
         "--wait-timeout",
         "90",
-        "--build",
     ]
-    assert calls[2][0] == ["docker", "compose", "-f", "docker-compose.yml", "ps", "sftpwarden"]
+    assert calls[5][0] == ["docker", "compose", "-f", "docker-compose.yml", "ps", "sftpwarden"]
     assert {cwd for _, cwd in calls} == {str(root)}
 
 
@@ -164,8 +171,13 @@ def test_deploy_context_pulls_packaged_runtime_image(
     entry = local_context("dev", root, config.provider.type)
     calls: list[tuple[list[str], str | None]] = []
 
-    def fake_runner(command: list[str], *, cwd: str | None = None) -> None:
+    monkeypatch.setattr(
+        "sftpwarden.services.reader_compatibility.compose_candidate", compose_candidate
+    )
+
+    def fake_runner(command: list[str], *, cwd: str | None = None) -> str:
         calls.append((command, cwd))
+        return READER if "run" in command else ""
 
     result = deploy_context(entry, runner=fake_runner)
     compose_text = (root / "docker-compose.yml").read_text(encoding="utf-8")
@@ -174,7 +186,8 @@ def test_deploy_context_pulls_packaged_runtime_image(
     assert "ghcr.io/kithuto/sftpwarden:9.9.9" in compose_text
     assert "--build" not in " ".join(" ".join(command) for command, _cwd in calls)
     assert calls[1][0] == ["docker", "compose", "-f", "docker-compose.yml", "pull"]
-    assert calls[2][0] == [
+    assert calls[2][0][-1] == "sftpwarden.runtime.capabilities"
+    assert calls[4][0] == [
         "docker",
         "compose",
         "-f",

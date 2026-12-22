@@ -14,6 +14,13 @@ independently of its number; a major release need not break existing deployments
 
 ### In development
 
+- Write manifest v3 backups and read earlier v1 and v2 archives. Restore
+  shared files with their retained owners and verify FTPS identity before
+  activation. Use `--include-data` on capture and restore for all documents.
+- Check deployed readers before schema v3 migration and verify candidate
+  images and Helm charts before delivery. Interactive activation asks which
+  FTP transport to use. SFTP remains the recommended default.
+
 - Enable a context password manager during setup or upgrade, with encrypted
   recovery, optional short-lived device grants and individually confirmed
   password retrieval. Unattended setup requires protected inputs or explicit

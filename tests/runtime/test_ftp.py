@@ -193,3 +193,131 @@ def test_credential_free_control_probe(monkeypatch, material):
     for success in (False, True, False, False):
         assert ftp.accepting(2121, False, True) is success
     assert [c.args for c in stream.sendall.call_args_list] == [(b"AUTH TLS\r\n",)] * 3
+
+
+def test_ftps_capture_requires_stable_provider_and_matching_identity(
+    local_project_factory, tmp_path, material, monkeypatch
+):
+    import hashlib
+    import json
+    import tarfile
+
+    from sftpwarden.config import load_config, write_config
+    from sftpwarden.config.access import SharedFolder
+    from sftpwarden.runtime.core import RuntimeState
+    from sftpwarden.runtime.folders import FolderState
+    from sftpwarden.services.backup import safe_extract, write_backup_archive
+    from sftpwarden.services.recovery_contract import validate_contract
+    from sftpwarden.services.restore_existing import verify_safety_archive
+    from sftpwarden.users import ProviderUsers
+    from sftpwarden.users.policy import runtime_fingerprint
+
+    root, entry = local_project_factory()
+    config = load_config(entry.config)
+    der = material[0]()
+    config.ftp = settings(
+        transport="explicit_tls", tls=dict(certificate_ref="chain", private_key_ref="key")
+    )
+    config.shared_folders["acme"] = SharedFolder(upload_dir="upload")
+    write_config(entry.config, config)
+    users = ProviderUsers(schema_version=3, users=[])
+    fingerprint = runtime_fingerprint(config, users)
+    state = RuntimeState({}, fingerprint=fingerprint)
+    state.folders["acme"] = FolderState(
+        relative_root=".shared/acme", gid=2040, upload_dir="upload", owners=[], pending=False
+    )
+    (root / "state").mkdir(exist_ok=True)
+    state.save(root / "state/state.json")
+    (root / "host_keys").mkdir(exist_ok=True)
+    (root / "host_keys/ssh_host_ed25519_key").write_bytes(b"synthetic")
+    monkeypatch.setattr(
+        "sftpwarden.runtime.host_keys.read_keys",
+        lambda _: {"ssh_host_ed25519_key": (b"synthetic", b"public")},
+    )
+    path = tmp_path / "recovery.tgz"
+
+    def capture(live):
+        write_backup_archive(
+            output_path=path,
+            root=root,
+            entries=["sftpwarden.yaml", "users.yaml", "state", "host_keys"],
+            context_name=entry.name,
+            provider_type="yaml",
+            include_data=False,
+            applied_fingerprint=fingerprint,
+            live_provider_path=live,
+        )
+
+    capture(root / "users.yaml")
+    verified = verify_safety_archive(path)
+    verified.require_runtime(False)
+    with pytest.raises(RuntimeError, match="Incomplete recovery"):
+        verified.require_runtime(True)
+    stage = tmp_path / "verify"
+    stage.mkdir()
+    with tarfile.open(path) as archive:
+        safe_extract(archive, stage, private_staging=True)
+    marker = stage / "state/ftps-recovery.json"
+    document = json.loads((stage / "manifest.json").read_bytes())
+    assert (
+        json.loads(marker.read_bytes())
+        == document["ftps"]
+        == dict(endpoint="127.0.0.1", chain=[hashlib.sha256(der).hexdigest()])
+    )
+    assert all(
+        ftp.PRIVATE_KEY.read_bytes() not in item.read_bytes()
+        for item in stage.rglob("*")
+        if item.is_file()
+    )
+    marker.write_text("{}")
+    with pytest.raises(RuntimeError, match="Inconsistent FTPS"):
+        validate_contract(stage, document, config, users)
+    previous = path.read_bytes()
+    changed = tmp_path / "changed.yaml"
+    changed.write_text("schema_version: 3\nusers:\n - username: alice\n   disabled: true\n")
+    with pytest.raises(RuntimeError, match="Mounted provider"):
+        capture(changed)
+    assert path.read_bytes() == previous
+
+
+def test_conversion_review_accounts_for_ftps_and_shared_metadata(material, tmp_path, monkeypatch):
+    from sftpwarden.config import default_project_config
+    from sftpwarden.runtime import folder_review
+    from sftpwarden.runtime.core import RuntimeState
+    from sftpwarden.users import ProviderUsers
+
+    config = default_project_config("files")
+    config.server.data_dir = str(tmp_path / "data")
+    config.server.state_dir = str(tmp_path / "state")
+    config.server.host_keys_dir = str(tmp_path / "keys")
+    for path in ("data/.shared", "state", "keys"):
+        (tmp_path / path).mkdir(parents=True)
+    provider = tmp_path / "users.yaml"
+    provider.write_text("schema_version: 3\nusers: []\n")
+    config.provider.path = str(provider)
+    monkeypatch.setattr(folder_review, "volumes", lambda *_: [])
+    monkeypatch.setattr(folder_review, "host_identity", lambda keys: "verified")
+    root = dict(uid=0, gid=0, mode=0o755, directory=True, size=0, sha256="")
+    monkeypatch.setattr(folder_review, "inventory", lambda *_: {"": root})
+
+    def review():
+        return folder_review.capture_scope(
+            config, ProviderUsers(schema_version=3, users=[]), RuntimeState({}), "private", {}
+        )
+
+    before = review()
+    config.ftp = settings(
+        transport="explicit_tls", tls=dict(certificate_ref="chain", private_key_ref="key")
+    )
+    material[0]()
+    after = review()
+    assert after["entries"] == before["entries"] + 1
+    assert after["ftps"]["chain"] and before["ftps"] is None
+    assert after["data_revision"] == before["data_revision"]
+    (tmp_path / "state/ftps-recovery.json").touch()
+    with pytest.raises(RuntimeError, match="collision"):
+        review()
+    (tmp_path / "state/ftps-recovery.json").unlink()
+    root["mode"] = 0o777
+    with pytest.raises(RuntimeError, match="shared recovery"):
+        review()

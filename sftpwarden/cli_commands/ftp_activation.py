@@ -87,6 +87,12 @@ def configure(
         result["warning"] = PLAIN_WARNING
     if dry:
         return result
+    if deploy and not yes and not quiet and (not live or live.transport == "off"):
+        from sftpwarden.cli_commands.config import choose_transport
+        from sftpwarden.cli_commands.manager_input import terminal
+
+        if terminal() and choose_transport(desired.ftp.transport) != desired.ftp.transport:
+            raise ProviderError("Set the selected transport with 'config ftp' before deploying.")
     if not quiet and desired.ftp.transport == "plain":
         typer.echo(PLAIN_WARNING)
     if desired.ftp.transport == "plain" and (not live or live.transport != "plain"):

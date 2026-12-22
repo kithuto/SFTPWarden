@@ -117,12 +117,13 @@ def test_verify_full_safety_archive_against_approved_state(local_project_factory
     provider.write(
         ProviderUsers(schema_version=3, users=[SFTPUser(username="alice", disabled=True)])
     )
-    state = RuntimeState({"alice": RuntimeUserState(1500, 1500, True)})
+    fingerprint = runtime_fingerprint(cfg, effective_users(cfg, provider.read(), datetime.now(UTC)))
+    state = RuntimeState({"alice": RuntimeUserState(1500, 1500, True)}, fingerprint=fingerprint)
     state_path = root / "state/state.json"
     for name in ("state", "data/alice", "host_keys"):
         (root / name).mkdir(parents=True, exist_ok=True)
     state.save(state_path)
-    (root / "host_keys/identity").write_bytes(b"synthetic")
+    (root / "host_keys/ssh_host_ed25519_key").write_bytes(b"synthetic")
     archive = root.parent / "point.tgz"
     write_backup_archive(
         output_path=archive,
@@ -132,8 +133,16 @@ def test_verify_full_safety_archive_against_approved_state(local_project_factory
         context_name=entry.name,
         include_data=True,
         ownership=lambda *a: (0, 0),
+        applied_fingerprint=fingerprint,
+        consistency="fenced-runtime",
     )
-    monkeypatch.setattr(folders, "host_identity", lambda keys: (keys / "identity").read_text())
+    monkeypatch.setattr(
+        folders, "host_identity", lambda keys: (keys / "ssh_host_ed25519_key").read_text()
+    )
+    monkeypatch.setattr(
+        "sftpwarden.runtime.host_keys.read_keys",
+        lambda path: {"ssh_host_ed25519_key": (b"synthetic", b"public")},
+    )
     plan = dict(
         state=digest(json.loads(state_path.read_bytes())),
         provider=revision(provider.read()),
@@ -145,6 +154,17 @@ def test_verify_full_safety_archive_against_approved_state(local_project_factory
             )
         },
     )
+    from sftpwarden.services.recovery_contract import HELPER, data_revision
+
+    with tarfile.open(archive) as packed:
+        manifest = json.load(packed.extractfile("manifest.json"))
+    plan["scope"] = dict(
+        helper=HELPER,
+        data_revision=data_revision(manifest["members"]),
+        entries=len(manifest["members"]) + 1,
+        expanded=10**6,
+        metadata=10**6,
+    )
     if os.name != "posix":
         with pytest.raises(RuntimeError, match="private"):
             folders.verify_conversion_archive(archive, plan)
@@ -153,7 +173,11 @@ def test_verify_full_safety_archive_against_approved_state(local_project_factory
         folders.verify_conversion_archive(archive, plan)
         == hashlib.sha256(archive.read_bytes()).hexdigest()
     )
-    for key in ("provider", "state", "host_identity", "before"):
+    for key in ("helper", "data_revision", "metadata", "expanded", "entries", "ftps"):
+        changed = dict(plan["scope"], **{key: 0})
+        with pytest.raises(RuntimeError, match="inventory"):
+            folders.verify_conversion_archive(archive, {**plan, "scope": changed})
+    for key in ("provider", "state", "host_identity", "before", "scope"):
         with pytest.raises(RuntimeError, match="recovery point|inventory"):
             folders.verify_conversion_archive(
                 archive, {**plan, key: {} if key == "before" else "drift"}

@@ -71,6 +71,12 @@ def capture(
             else:
                 os.environ.pop(name, None)
     state_path = Path(config.server.state_dir) / "state.json"
+    from sftpwarden.runtime.ftp_recovery import MARKER
+
+    if (state_path.parent / MARKER).exists():
+        raise RuntimeError("Finish FTPS recovery before capture.")
+    if config.ftp.tls:
+        config.ftp.tls.recovery_certificate_sha256 = None
     if (state_path.parent / "folder-operation.json").exists() and not fenced:
         raise RuntimeError("Resume folder maintenance before creating a backup.")
     if not state_path.is_file():
@@ -177,6 +183,7 @@ def capture(
             else "stopped-runtime; external-writers-paused-by-operator",
             topology=topology,
             applied_fingerprint=state.fingerprint,
+            live_provider_path=original_provider if provider_entries else None,
         )
 
 

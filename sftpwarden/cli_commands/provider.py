@@ -165,6 +165,11 @@ def provider_schema_show(
         schema_result = plan_provider_schema_reconciliation(_entry, project_config)
         data = {
             "configured_user_schema": project_config.provider.user_schema,
+            **{
+                k: v
+                for k, v in schema_result.as_dict().items()
+                if k in ("required_reader", "migration_impact")
+            },
             "provider_user_schema": schema_result.from_schema,
             "user_count": schema_result.users,
             "provider_type": project_config.provider.type.value,
@@ -238,6 +243,8 @@ def provider_schema_migrate(
             print_json(result)
             return
         if result["changed"]:
+            if dry_run and result.get("migration_impact"):
+                typer.echo(result["migration_impact"])
             action = "Would migrate" if dry_run else "Migrated"
             print_success(
                 f"{action} provider schema v{result['from_schema']} -> v{result['to_schema']}."
@@ -306,6 +313,8 @@ def migrate_provider_schema(
 ) -> dict[str, object]:
     """Migrate the selected provider to a schema version."""
     target_schema = user_schema(to_schema)
+    from sftpwarden.services.reader_compatibility import IMPACT, requirements
+
     entry, project_config, provider = resolve_provider_context(
         context_name=context,
         config_path=config,
@@ -323,6 +332,7 @@ def migrate_provider_schema(
     if dry_run:
         return {
             "changed": planned.changed,
+            **requirements(to_schema),
             "from_schema": planned.from_schema,
             "to_schema": target_schema.version,
             "backup_path": None,
@@ -330,6 +340,8 @@ def migrate_provider_schema(
             "users": planned.users,
         }
     config_changed = entry.config and project_config.provider.user_schema != target_schema.version
+    if planned.changed and not yes and to_schema == 3:
+        typer.echo(IMPACT, err=True)
     if (
         planned.changed
         and not yes
@@ -343,6 +355,7 @@ def migrate_provider_schema(
     )
     return {
         "changed": result.changed or bool(config_changed),
+        **requirements(to_schema),
         "from_schema": result.from_schema,
         "to_schema": target_schema.version,
         "backup_path": result.backup_path,

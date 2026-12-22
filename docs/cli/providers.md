@@ -156,6 +156,12 @@ next deploy/apply/upgrade will run it.
 
 ## `sftpwarden provider schema migrate`
 
+Keep the current schema while upgrading and deploying the runtime, watcher
+and Helm chart. Review `--to 3 --dry-run --json` for `required_reader` and
+`migration_impact`. A migration or retry checks the installed readers before
+publishing v3. Keep a complete backup from before migration. An export must
+round-trip all account fields and use a separate output file.
+
 Explicitly migrates provider users forward to a target user schema.
 
 ```bash

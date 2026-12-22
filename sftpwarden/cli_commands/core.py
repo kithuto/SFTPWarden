@@ -739,6 +739,7 @@ def restore(
             dry_run=dry_run,
             target_root=root,
             provider_context=provider_context,
+            warn=lambda message: typer.echo(message, err=True),
             maintenance=maintenance,
         )
         data = {

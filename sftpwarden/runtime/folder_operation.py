@@ -172,6 +172,8 @@ class Maintenance:
             self.op["capacity"] = capture_scope(
                 self.config, self.users, self.state, plan["source"], plan["before"]
             )
+            if any(self.op["capacity"][key] != value for key, value in plan["recovery"].items()):
+                raise RuntimeError("Recovery inventory or mounts changed while fencing.")
         self.save("fenced")
         return status(self.op)
 

@@ -341,7 +341,7 @@ def test_backup_default_names_cannot_overwrite_another_safety_point():
     assert len({default_backup_path("pre-restore") for _ in range(20)}) == 20
 
 
-@pytest.mark.parametrize("failure", [None, "capture", "verify", "publish"])
+@pytest.mark.parametrize("failure", [None, "capture", "verify", "publish", "legacy-helper"])
 @pytest.mark.parametrize("running", [True, False])
 def test_runtime_restore_resumes_only_before_any_replacement(
     local_project_factory,
@@ -370,6 +370,8 @@ def test_runtime_restore_resumes_only_before_any_replacement(
     (root / "host_keys").mkdir()
     (root / "host_keys" / "synthetic-key").write_text("synthetic fixture")
     archive = root.parent / "runtime.tar.gz"
+    # This fixture models a pre-1.5 archive, without a verified live fingerprint.
+    monkeypatch.setattr("sftpwarden.services.backup.BACKUP_SCHEMA_VERSION", 2)
     write_backup_archive(
         output_path=archive,
         root=root,
@@ -384,6 +386,46 @@ def test_runtime_restore_resumes_only_before_any_replacement(
         provider_type="yaml",
         include_data=False,
         ownership=lambda *_args: (0, 0),
+    )
+    # The input may be legacy, while the newly captured rollback archive must be current.
+    from sftpwarden.services import manager_recovery
+    from sftpwarden.services.manager_storage import manager_for
+    from sftpwarden.users.policy import runtime_fingerprint
+
+    manager = manager_for(entry)
+    if running:
+        import secrets
+
+        from sftpwarden.security.vault import Vault
+
+        manager.install(Vault.create(manager.state.context, secrets.token_urlsafe(24))[0], "setup")
+        manager.disable()
+        managed = root.parent / "managed.tar.gz"
+        manager_recovery.rewrite(archive, managed, manager)
+        archive = managed
+    monkeypatch.setattr("sftpwarden.services.backup.BACKUP_SCHEMA_VERSION", 3)
+    fingerprint = runtime_fingerprint(config, provider_from_config(root, config).read())
+    RuntimeState(users={}, fingerprint=fingerprint).save(root / "state" / "state.json")
+    key = "ssh_host_ed25519_key"
+    (root / "host_keys" / "synthetic-key").rename(root / "host_keys" / key)
+    monkeypatch.setattr(
+        "sftpwarden.runtime.host_keys.read_keys", lambda _: {key: (b"test", b"key")}
+    )
+    current = root.parent / "current.tar.gz"
+    write_backup_archive(
+        output_path=current,
+        root=root,
+        entries=[
+            "sftpwarden.yaml",
+            "docker-compose.yml",
+            "provider/users.yaml",
+            "state",
+            "host_keys",
+        ],
+        context_name=entry.name,
+        provider_type="yaml",
+        include_data=False,
+        applied_fingerprint=fingerprint,
     )
     paths = {
         config.server.data_dir: root / "data",
@@ -413,7 +455,7 @@ def test_runtime_restore_resumes_only_before_any_replacement(
         effects.append("capture")
         if failure == "capture":
             raise RuntimeError("capture failed")
-        stream.write(archive.read_bytes())
+        stream.write((archive if failure == "legacy-helper" else current).read_bytes())
 
     verify = restore_existing.verify_safety_archive
 
@@ -443,9 +485,16 @@ def test_runtime_restore_resumes_only_before_any_replacement(
         with pytest.raises(RuntimeError):
             restore_backup(context_name=entry.name, backup_path=str(archive), maintenance=True)
     else:
-        restore_backup(context_name=entry.name, backup_path=str(archive), maintenance=True)
+        result = restore_backup(context_name=entry.name, backup_path=str(archive), maintenance=True)
+        protected = verify(result.safety_backup)
+        assert protected.kind == "runtime"
+        if running:
+            assert (
+                protected.manager.mode == "sealed"
+                and protected.manager.vault == manager.state.vault
+            )
     assert ("stop" in effects) is running
-    assert ("resume" in effects) is (running and failure in {"capture", "verify"})
+    assert ("resume" in effects) is (running and failure in {"capture", "verify", "legacy-helper"})
     assert (root / "state" / BLOCK_FILE).exists() is (failure == "publish")
-    if failure in {"capture", "verify"}:
+    if failure in {"capture", "verify", "legacy-helper"}:
         assert not (root / restore_existing.JOURNAL).exists()

@@ -25,6 +25,15 @@ class SchemaTransition(BaseModel):
     source: ProviderUsers
     target: ProviderUsers
     backup_path: str | None = None
+    access_revision: str | None = None
+
+
+def _access_revision(config: SFTPWardenConfig) -> str:
+    from sftpwarden.runtime.folder_delivery import digest
+
+    return digest(
+        config.model_dump(mode="json", include={"shared_folders", "ftp", "isolation", "auth"})
+    )
 
 
 def transition_path(entry: ContextEntry) -> Path:
@@ -64,6 +73,8 @@ def require_no_pending_transition(entry: ContextEntry) -> None:
 
 def check_transition_config(record: SchemaTransition, config: SFTPWardenConfig) -> None:
     """Reject provider retargeting and downgrades without exposing its settings."""
+    if record.access_revision is not None and record.access_revision != _access_revision(config):
+        raise ProviderError("Access settings changed during schema migration.")
     if record.provider.model_dump(exclude={"user_schema"}) != config.provider.model_dump(
         exclude={"user_schema"}
     ) or config.provider.user_schema not in {
@@ -102,11 +113,16 @@ def publish_schema_transition(
             raise ProviderError("Provider schema migrations are forward-only.")
         if current.provider.query:
             raise ProviderError("A custom projection cannot publish schema changes.")
+        if target.schema_version == 3:
+            from sftpwarden.services.reader_compatibility import check_deployed
+
+            check_deployed(entry, current)
         record = SchemaTransition(
             provider=current.provider,
             source=source,
             target=target,
             backup_path=backup_path,
+            access_revision=_access_revision(current) if target.schema_version == 3 else None,
         )
         write_private_text(path, record.model_dump_json())
         try:
@@ -137,6 +153,10 @@ def resume_schema_transition(entry: ContextEntry, config: SFTPWardenConfig) -> S
         current = load_config(entry.config)
         check_transition_config(record, current)
         check_transition_config(record, config)
+        if record.target.schema_version == 3:
+            from sftpwarden.services.reader_compatibility import check_deployed
+
+            check_deployed(entry, current)
         source_config = current.model_copy(
             update={
                 "provider": current.provider.model_copy(

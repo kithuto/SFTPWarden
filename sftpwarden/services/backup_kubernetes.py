@@ -32,7 +32,12 @@ if TYPE_CHECKING:
 _APPLIED = """
 import json, os, pathlib
 record = json.loads(pathlib.Path('/run/sftpwarden/applied-config.json').read_text())
-print(json.dumps({'applied': record, 'environment': dict(os.environ)}))
+payload={'applied': record, 'environment': dict(os.environ)}
+if record['config'].get('ftp',{}).get('transport')=='explicit_tls':
+    from sftpwarden.runtime.ftp_recovery import identity
+    from sftpwarden.config.access import FTPConfig
+    payload['ftps']=identity(FTPConfig.model_validate(record['config']['ftp']))
+print(json.dumps(payload))
 """
 
 _PREPARE = r"""
@@ -40,6 +45,11 @@ import base64, json, pathlib, sys
 from sftpwarden.runtime.host_keys import REQUIRE_EXISTING, prepare_host_keys
 from sftpwarden.utils.persistence import atomic_bytes
 payload = json.load(sys.stdin)
+if 'ftps' in payload:
+    from sftpwarden.runtime.ftp_recovery import identity
+    from sftpwarden.config.access import FTPConfig
+    if identity(FTPConfig.model_validate(payload['applied']['config']['ftp']))!=payload['ftps']:
+        raise SystemExit(1)
 atomic_bytes(pathlib.Path('/applied.json'), json.dumps(payload['applied']).encode())
 environment = [k+'='+v for k,v in payload['environment'].items()]
 atomic_bytes(pathlib.Path('/container.json'), json.dumps({'Config': {'Env': environment}}).encode())
@@ -80,6 +90,20 @@ def capture_specification(
             )
         volumes.append(source)
         mounts.append({**mount, "readOnly": True})
+    from sftpwarden.render.kubernetes import tls_sources
+
+    for label, secret, key in tls_sources(applied):
+        source = originals.get(label, {}).get("secret", {})
+        mount = dict(name=label, subPath=key, mountPath=f"/run/sftpwarden-tls/{key}", readOnly=True)
+        if source.get("secretName") != secret or mount not in runtime["volumeMounts"]:
+            raise RuntimeError("FTPS recovery mounts differ from the applied configuration.")
+        volumes.append(
+            dict(
+                name=label,
+                secret=dict(secretName=secret, defaultMode=384, items=[dict(key=key, path=key)]),
+            )
+        )
+        mounts.append(mount)
     volumes.append({"name": "captured-keys", "emptyDir": {"medium": "Memory"}})
     mounts.append({"name": "captured-keys", "mountPath": applied.server.host_keys_dir})
     return {
@@ -272,6 +296,7 @@ def create_kubernetes_backup(
             if result.returncode:
                 raise RuntimeError("Kubernetes recovery capture failed; no backup was published.")
             manifest = verify_safety_archive(staged)
+            manifest.require_runtime(include_data)
         finally:
             try:
                 owned = get_resource(config, "pod", helper)

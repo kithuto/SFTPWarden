@@ -36,8 +36,8 @@ class CommandRunner(Protocol):
         Optional working directory.
     """
 
-    def __call__(self, command: list[str], *, cwd: str | None = None) -> None:
-        """Execute one deployment command."""
+    def __call__(self, command: list[str], *, cwd: str | None = None) -> str | None:
+        """Return captured stdout for probes and raise on unsuccessful commands."""
         ...
 
 
@@ -515,8 +515,8 @@ def deploy_context(
     else:
 
         def adapted_runner(args: list[str], *, cwd: str | None = None) -> CommandResult:
-            command_runner(args, cwd=cwd if context.type == ContextType.LOCAL else None)
-            return CommandResult(args=args, returncode=0, stdout="", stderr="")
+            output = runner(args, cwd=cwd if context.type == ContextType.LOCAL else None)
+            return CommandResult(args=args, returncode=0, stdout=output or "", stderr="")
 
         apply_deployment_plan(context, runner=adapted_runner)
     return f"Deployed {context.name}."

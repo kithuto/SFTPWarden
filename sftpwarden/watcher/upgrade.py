@@ -14,6 +14,7 @@ import yaml
 from packaging.version import Version
 
 from sftpwarden.config.global_config import load_global_config
+from sftpwarden.runtime.capabilities import READER
 from sftpwarden.system.commands import run_checked
 from sftpwarden.utils._version import get_version
 from sftpwarden.utils.errors import ContextError
@@ -56,7 +57,9 @@ def process_is_current(receipt: dict[str, Any], target: str) -> bool:
         reject_symlink(process_path())
         process = json.loads(process_path().read_text(encoding="utf-8"))
         return bool(
-            process["instance"] == receipt["process"]["instance"]
+            process["instance"]
+            and (not receipt or process["instance"] == receipt["process"]["instance"])
+            and process.get("reader") == READER
             and process["version"] == target
             and 0 <= time.time() - process["heartbeat"] < 10
         )
@@ -120,6 +123,7 @@ def watcher_upgrade_plan(target: str | None = None) -> dict[str, Any]:
         raise ContextError("A newer watcher is installed; use its matching CLI.")
     changed = (
         receipt.get("status") != "complete"
+        or receipt.get("reader") != READER
         or receipt.get("version") != target
         or receipt.get("fingerprint") != digest
         or not path.exists()
@@ -150,6 +154,7 @@ def verify_process(target: str, started: float, previous: str | None) -> dict[st
             record = json.loads(path.read_text(encoding="utf-8"))
             if (
                 record["version"] == target
+                and record.get("reader") == READER
                 and record["started"] >= started
                 and record["instance"] != previous
                 and 0 <= time.time() - record["heartbeat"] < 10
@@ -293,7 +298,13 @@ def upgrade_watcher() -> dict[str, Any]:
                 pending["stop_step"] = 0
                 atomic_bytes(installation_receipt(), json.dumps(pending).encode())
                 process = verify_process(get_version(), started, previous)
-            result = {**plan, "status": "complete", "version": get_version(), "process": process}
+            result = {
+                **plan,
+                "status": "complete",
+                "version": get_version(),
+                "process": process,
+                "reader": READER,
+            }
             atomic_bytes(installation_receipt(), json.dumps(result).encode())
             return result
         except Exception:

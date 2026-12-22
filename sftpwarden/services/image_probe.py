@@ -15,9 +15,12 @@ VERSION_PROBE = [
 ]
 
 
-def probe_version(execute: Callable[[list[str]], str], image: str) -> str:
+def probe_version(
+    execute: Callable[[list[str]], str], image: str, *, command: list[str] | None = None
+) -> str:
     """Remove the probe and its anonymous volumes even after a client timeout."""
     nonce = uuid4().hex
+    probe = command or VERSION_PROBE
     label = f"sftpwarden.io/version-probe={nonce}"
     try:
         return execute(
@@ -33,9 +36,9 @@ def probe_version(execute: Callable[[list[str]], str], image: str) -> str:
                 "none",
                 "--read-only",
                 "--entrypoint",
-                VERSION_PROBE[0],
+                probe[0],
                 image,
-                *VERSION_PROBE[1:],
+                *probe[1:],
             ]
         )
     finally:

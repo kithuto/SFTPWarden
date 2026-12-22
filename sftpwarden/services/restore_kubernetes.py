@@ -51,7 +51,9 @@ def restore_new_cluster(
         if protected_provider(entry, manifest) != config.provider:
             raise RuntimeError("The selected provider changed after separate recovery.")
     runtime = kubernetes_runtime_config(config)
-    fields = ("server", "auth", "isolation", "uid_gid", "sync")
+    fields = ("server", "auth", "isolation", "uid_gid", "sync", "shared_folders")
+    if runtime.ftp.model_dump(exclude={"tls"}) != manifest.config.ftp.model_dump(exclude={"tls"}):
+        raise RuntimeError("Cluster FTP policy differs from the recovery point.")
     for field in fields if external else ("provider", *fields):
         if getattr(runtime, field) != getattr(manifest.config, field):
             raise RuntimeError(
@@ -190,16 +192,19 @@ def restore_new_cluster(
             ]
             if include_data:
                 command.append("--include-data")
+            from sftpwarden.services.recovery_contract import receipt
+
+            expected = receipt(archive, include_data)
             with archive.open("rb") as stream:
                 result = subprocess.run(
                     kubectl_command(config, command, namespace=config.kubernetes.namespace),
                     stdin=stream,
-                    stdout=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     timeout=300,
                     check=False,
                 )
-            if result.returncode:
+            if result.returncode or result.stdout != expected:
                 raise RuntimeError(
                     "Cluster file recovery failed; retain these PVCs and inspect the "
                     "private recovery marker before activation."

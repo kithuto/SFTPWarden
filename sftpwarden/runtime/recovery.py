@@ -44,6 +44,7 @@ def validated_metadata(
     members: Mapping[str, object],
     state: RuntimeState,
     config: SFTPWardenConfig,
+    uploads: Mapping[str, str] | None = None,
 ) -> dict[str, RecoveryMember]:
     """Limit data ownership to retained identities and privileged operational roots."""
     result: dict[str, RecoveryMember] = {}
@@ -67,11 +68,18 @@ def validated_metadata(
                     name, member.uid, member.gid, member.mode, member.type == "directory", state
                 )
             elif len(parts) <= 2:
+                if member.type != "directory" or (len(parts) == 2 and parts[1] not in state.users):
+                    raise RuntimeError("Unknown private recovery root.")
                 member.uid = member.gid = 0
                 if member.type == "directory":
                     member.mode = int(config.isolation.root_permissions, 8)
             else:
                 validate_data_owner(name, (member.uid, member.gid), state)
+                upload = (uploads or {}).get(parts[1], config.isolation.upload_dir)
+                if upload.startswith("/".join(parts[2:]) + "/") and (
+                    member.type != "directory" or member.uid or member.gid or member.mode & 0o022
+                ):
+                    raise RuntimeError("Untrusted private chroot ancestor.")
         else:
             raise RuntimeError("Recovery metadata includes an unmanaged destination.")
         if name in {f"state/{RECOVERY_FILE}", f"state/{STATUS_FILE}", f"state/{BLOCK_FILE}"}:
@@ -137,6 +145,7 @@ def write_recovery_record(
     config: SFTPWardenConfig,
     *,
     requires_recreate: bool = False,
+    uploads: Mapping[str, str] | None = None,
 ) -> None:
     """Retain validated ownership for application in the Linux runtime at activation."""
     if not metadata:
@@ -145,7 +154,7 @@ def write_recovery_record(
     if not state_file.is_file():
         raise RuntimeError("Runtime recovery requires the retained state and UID/GID mappings.")
     state = RuntimeState.load(state_file)
-    members = validated_metadata(metadata, state, config)
+    members = validated_metadata(metadata, state, config, uploads)
     roots = {
         "data": config.server.data_dir,
         "state": config.server.state_dir,
@@ -158,6 +167,7 @@ def write_recovery_record(
                 "format": 1,
                 "roots": roots,
                 "requires_recreate": requires_recreate,
+                "uploads": uploads or {},
                 "members": {name: item.model_dump() for name, item in members.items()},
             },
             sort_keys=True,
@@ -223,7 +233,7 @@ def apply_recovery_metadata(config: SFTPWardenConfig) -> None:
         if record.get("requires_recreate") and APPLIED_CONFIG_PATH.exists():
             raise RuntimeError("Restored files require explicit deployment into a new container.")
         state = RuntimeState.load(directory / "state.json")
-        members = validated_metadata(record["members"], state, config)
+        members = validated_metadata(record["members"], state, config, record.get("uploads"))
         roots = {}
         for name in {archive_relative_path(name).parts[0] for name in members}:
             root_fd = os.open(locations[name], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)

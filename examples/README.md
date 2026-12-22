@@ -9,6 +9,12 @@ with a password and then explains the recommended SSH key setup.
 
 ## Choose an example
 
+For private and shared file recovery, run
+`sftpwarden backup --maintenance --include-data --output full.tar.gz` and
+`sftpwarden restore full.tar.gz --root ./recovered --include-data`.
+Review the restored project before deployment. For an FTPS replacement,
+follow the [certificate verification example](../docs/recovery.md#optional-ftp-runtime-recovery-in-15).
+
 | Directory | Use it for |
 | --- | --- |
 | [yaml](yaml/README.md) | The simplest file-based setup; YAML is the default. |

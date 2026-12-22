@@ -27,6 +27,9 @@ def supervise(config_path: str, command: list[str]) -> int:
     config = prepare_runtime_configuration(config_path)
     directory = Path(config.server.state_dir)
     gate.initialize()
+    from sftpwarden.runtime.ftp_recovery import verify
+
+    pending_identity = verify(config.ftp, directory)
     if config.ftp.transport != "off":
         from sftpwarden.runtime.ftp_preflight import verify_storage
 
@@ -81,6 +84,8 @@ def supervise(config_path: str, command: list[str]) -> int:
             if any(child.poll() is not None for child in children):
                 return 1
             gate.startup(directory, lifecycle)
+            if pending_identity:
+                pending_identity.unlink()
             lifecycle["phase"] = "running"
             lifecycle["heartbeat"] = time.monotonic()
             atomic_json(directory / "lifecycle.json", lifecycle)
