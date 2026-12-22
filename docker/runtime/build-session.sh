@@ -27,6 +27,8 @@ for file in $source; do
     esac
 done
 patch --batch --forward --fuzz=0 -p1 < /shared-sftp.patch > /tmp/patch-log
+cp /admit.c .
+patch --batch --forward --fuzz=0 -p1 < /admission.patch >> /tmp/patch-log
 if grep -E 'offset|fuzz' /tmp/patch-log; then exit 1; fi
 CBUILD=$(gcc -dumpmachine)
 CHOST=$CBUILD

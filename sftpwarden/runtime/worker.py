@@ -21,7 +21,7 @@ def main() -> int:
         else:
             run_sync_loop(sys.argv[1])
     except KeyboardInterrupt:
-        return 0
+        return int(sys.argv[1:2] == ["--once"])
     except Exception:  # noqa: BLE001
         print("Runtime reconciliation failed.", file=sys.stderr)
         return 1

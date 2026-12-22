@@ -37,10 +37,15 @@ def configure(
     live = deployed(entry)
     applied = original.model_copy(update={"ftp": live}) if live else None
     plan = review(desired, users, applied)
+    result = asdict(plan)
+    if desired.ftp.transport == "plain":
+        from sftpwarden.runtime.ftp import PLAIN_WARNING
+
+        result["warning"] = PLAIN_WARNING
     if dry:
-        return asdict(plan)
+        return result
     if not quiet and desired.ftp.transport == "plain":
-        typer.echo("Warning: plain FTP transmits passwords and data without encryption.")
+        typer.echo(PLAIN_WARNING)
     global_on = desired.ftp.enable_for_all_users
     if global_on and plan.blockers:
         raise ProviderError(" ".join(plan.blockers))
@@ -76,11 +81,11 @@ def configure(
             "FTP preference saved. No listener or new global access is active. "
             "Configure transport and deploy with a compatible runtime."
         )
-    return asdict(plan)
+    return result
 
 
 def deploy_check(entry: ContextEntry, *, dry_run: bool, unattended: bool) -> dict[str, Any] | None:
-    """Refuse listener deployment before the admission-capable runtime is available."""
+    """Keep deployment blocked until managed transport delivery is available."""
     if not entry.config:
         return None
     config = load_config(entry.config)
@@ -91,7 +96,7 @@ def deploy_check(entry: ContextEntry, *, dry_run: bool, unattended: bool) -> dic
     )
     if not dry_run and config.ftp.transport != "off":
         raise ProviderError(
-            "FTP admission is not available in this runtime. Staged credentials remain private."
+            "FTP admission via managed deployment is pending W6. Staged credentials remain private."
         )
     if dry_run and not unattended:
         typer.echo(f"FTP preflight: {plan}")

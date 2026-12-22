@@ -14,7 +14,8 @@ from sftpwarden.providers.schema import require_configured_schema
 from sftpwarden.runtime import core
 from sftpwarden.runtime.configuration import load_runtime_config
 from sftpwarden.runtime.folder_delivery import OPERATION, revision
-from sftpwarden.runtime.lifecycle import runtime_lock
+from sftpwarden.runtime.lifecycle import read_json, runtime_lock
+from sftpwarden.runtime.probes import probe_runtime
 from sftpwarden.users import SFTPUser
 from sftpwarden.users.service import find_user
 from sftpwarden.utils.constants import CONTAINER_CONFIG_PATH
@@ -45,6 +46,10 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
             schema=users.schema_version,
             applied=not writer
             and not state.pending
+            and (
+                not read_json(directory / "lifecycle.json").get("joint")
+                or probe_runtime(directory)[0]
+            )
             and not core.build_runtime_plan(config, users, state).changed,
         )
         if request["action"] == "inspect":

@@ -5,7 +5,7 @@ umask 077
 work=$(mktemp -d)
 trap 'test -z "${pid:-}" || kill "$pid" 2>/dev/null || true; rm -rf "$work"' EXIT
 cd "$work"
-mkdir -p /run/sftpwarden
+mkdir -p /run/sftpwarden/sessions
 mkdir -m 755 /data/jail
 groupadd sftpwarden_users
 groupadd -g 49000 swf.49000
@@ -16,6 +16,8 @@ chmod 2770 /data/jail/upload
 ssh-keygen -q -t ed25519 -N '' -f host
 ssh-keygen -q -t ed25519 -N '' -f client
 install -m 644 client.pub /etc/sftpwarden/authorized_keys/probe
+fp=$(ssh-keygen -lf client.pub | awk '{print $2}')
+echo "probe $(id -u probe) $(id -g probe) 49000 sftpwarden_users key $fp 0 - /data/jail" >/run/sftpwarden/access
 sed '/^HostKey /d' /etc/ssh/sshd_config > config
 echo "127.0.0.1 $(cat host.pub)" > known
 /usr/sbin/sshd -D -e -o ListenAddress=127.0.0.1 -f "$work/config" -h "$work/host" &

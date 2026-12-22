@@ -169,7 +169,8 @@ sftpwarden user update alice --enabled
 ## `sftpwarden user disable`
 
 Disables an entire user. After successful refresh, new password and key logins
-are denied. Existing sessions continue; see [revocation](../named-keys.md#revocation-and-expiry).
+are denied. The 1.5 runtime also ends affected sessions on
+[revocation](../named-keys.md#revocation-and-expiry).
 
 ```bash
 sftpwarden user disable alice
@@ -300,9 +301,11 @@ on the new value.
 
 ## Optional legacy FTP preparation
 
-SFTP remains recommended. The W4 development build prepares credentials
-and selection only. The FTP listener and joint grant admission are pending
-in W5. A saved preference cannot establish a working FTP connection.
+SFTP remains recommended. The development CLI prepares credentials and
+selection. Publishing ports, mounting TLS credentials and delivering the
+global batch are pending in W6. A saved preference cannot start the
+[optional runtime listener](../security.md#legacy-ftp-in-the-15-runtime).
+Preview, apply and status output warn when the selected transport is plain FTP.
 
 | Command | Effect |
 | --- | --- |

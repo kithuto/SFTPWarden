@@ -328,6 +328,10 @@ def preference(
         read_only=bool(config.provider.query),
         migration=account.users.schema_version != 3,
     )
+    if config.ftp.transport == "plain" or (live and live.transport == "plain"):
+        from sftpwarden.runtime.ftp import PLAIN_WARNING
+
+        data["warning"] = PLAIN_WARNING
     if dry or enabled is None:
         display(data, as_json)
         return

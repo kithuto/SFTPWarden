@@ -109,7 +109,8 @@ use `docker.compose_file`; remote operations use the context's
 
 Invalid provider data preserves the last applied policy. Removing the last
 usable credential is a valid revocation and denies new sessions after application.
-Existing sessions continue. See [key validation](named-keys.md#public-key-validation),
+The 1.5 runtime also closes sessions using the withdrawn credential. See
+[key validation](named-keys.md#public-key-validation),
 [revocation](named-keys.md#revocation-and-expiry) and
 [runtime health](cli/runtime.md#sftpwarden-runtime-health) for the detailed rules.
 
@@ -194,7 +195,9 @@ Existing sessions continue. See [key validation](named-keys.md#public-key-valida
 
 These commands target the active context. Use `--context NAME` to select another
 one. Add `--json` for structured output. Check [storage requirements](security.md#shared-sftp-storage)
-before deploying schema v3. SFTP is the supported transport in this development build.
+before deploying schema v3. Managed deployments still use SFTP. The
+[legacy FTP commands](cli/users.md#optional-legacy-ftp-preparation) warn about
+unencrypted transport in previews, changes and status output.
 
 | Command | Effect |
 | --- | --- |

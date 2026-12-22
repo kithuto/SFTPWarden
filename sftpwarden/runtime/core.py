@@ -403,7 +403,13 @@ def effective_users(config: SFTPWardenConfig, users: ProviderUsers, now: datetim
     for user in canonical_users(users, config).users:
         policy = resolve_access(config, user, now=now)
         keys = user.active_keys(now) if policy.ssh_keys else []
-        password = user.password_hash if policy.ssh_password else None
+        # A password change still affects FTP when SSH allows only keys.
+        password = (
+            user.password_hash
+            if policy.ssh_password
+            or (config.ftp.transport != "off" and policy.active and policy.ftp_source != "none")
+            else None
+        )
         effective.append(
             user.model_copy(update={"keys": keys, "public_keys": [], "password_hash": password})
         )
@@ -960,8 +966,8 @@ def ensure_system_user(config: SFTPWardenConfig, resolved: ResolvedUser) -> None
     ensure_group(config.server.group)
     shell = "/sbin/nologin" if Path("/sbin/nologin").exists() else "/usr/sbin/nologin"
     password = account_password(config, user)
-    # Set the final shadow value in the account operation itself: no transient
-    # unlock and no repeated rewrite of the complete shadow database per user.
+    if any(c in password for c in ":\r\n\0"):
+        raise RuntimeError("Account values contain an invalid record separator.")
     if user_exists(user.username):
         run_command(
             [
@@ -977,7 +983,7 @@ def ensure_system_user(config: SFTPWardenConfig, resolved: ResolvedUser) -> None
                 "-s",
                 shell,
                 "-p",
-                password,
+                DISABLED_PASSWORD_HASH,
                 user.username,
             ]
         )
@@ -997,9 +1003,18 @@ def ensure_system_user(config: SFTPWardenConfig, resolved: ResolvedUser) -> None
                 "-s",
                 shell,
                 "-p",
-                password,
+                DISABLED_PASSWORD_HASH,
                 user.username,
             ]
+        )
+    if not user.disabled:
+        run_checked(
+            ["chpasswd", "--encrypted"],
+            input_text=f"{user.username}:{password}\n",
+            error_type=RuntimeError,
+            message="Could not apply account authentication policy.",
+            fallback_suggestion="Repair account policy and retry.",
+            private_output=True,
         )
 
 
@@ -1248,6 +1263,7 @@ def apply_once(config_path: str | Path = CONTAINER_CONFIG_PATH, *, force: bool =
             status = {}
         if status.get("pending"):
             status["failure"] = "InterruptedAttempt"
+        status.pop("received_monotonic", None)
         status.update(
             {
                 "version": 1,
@@ -1265,6 +1281,12 @@ def apply_once(config_path: str | Path = CONTAINER_CONFIG_PATH, *, force: bool =
             status.update({"pending": False, "failure": type(exc).__name__})
             atomic_json(directory / "sync-status.json", status)
             raise
+        if (directory / "lifecycle.json").exists():
+            live = read_json(directory / "lifecycle.json")
+            if live.get("joint") and live["phase"] == "starting":
+                return result
+            if live.get("joint"):
+                status = read_json(directory / "sync-status.json")
         status.update(
             {
                 "pending": False,
@@ -1279,20 +1301,26 @@ def apply_once(config_path: str | Path = CONTAINER_CONFIG_PATH, *, force: bool =
 
 def _apply_once(config_path: str | Path, *, force: bool) -> str:
     """Reconcile while the caller owns the complete runtime state transaction."""
+    from sftpwarden.runtime import gate
+
     config, users, state = load_runtime_inputs(config_path)
-    if config.ftp.transport != "off":
-        raise RuntimeError("This runtime cannot apply FTP listeners yet.")
     state_file = state_path(config)
     validate_retained_data(config, state)
     plan = build_runtime_plan(config, users, state, force=force)
+    if read_json(state_file.parent / "lifecycle.json").get("joint"):
+        status_path = state_file.parent / "sync-status.json"
+        status = read_json(status_path)
+        status["received_monotonic"] = time.monotonic()
+        atomic_json(status_path, status)
+    candidate = gate.restrict(config, users, state, plan)
     if not plan.changed and not (state.pending and state.folders):
         if state.folders:
             from sftpwarden.runtime.shared_storage import prepare_shared
 
             prepare_shared(Path(config.server.data_dir), state.folders, inspect=force)
-        if state.fingerprint != plan.fingerprint:
+        if state.fingerprint != plan.fingerprint or candidate is not None:
             state.fingerprint = plan.fingerprint
-            state.save(state_file)
+            gate.finish(config, state, candidate)
         return "No user changes detected."
     validate_system_accounts(plan.resolved_users, state)
     if (
@@ -1303,7 +1331,7 @@ def _apply_once(config_path: str | Path, *, force: bool) -> str:
     ):
         from sftpwarden.runtime.membership import apply_membership
 
-        apply_membership(config, users, state, plan)
+        apply_membership(config, users, state, plan, candidate=candidate)
         return f"Applied {len(plan.actions)} action(s): {plan.summary()}"
     # Reserve before provisioning so an interrupted create can safely recover.
     # Keep the previous fingerprint until all required effects succeed.
@@ -1347,7 +1375,7 @@ def _apply_once(config_path: str | Path, *, force: bool) -> str:
     disable_missing(config, users, state, repair)
     state.fingerprint = plan.fingerprint
     state.pending = False
-    state.save(state_file)
+    gate.finish(config, state, candidate)
     return f"Applied {len(plan.actions)} action(s): {plan.summary()}"
 
 

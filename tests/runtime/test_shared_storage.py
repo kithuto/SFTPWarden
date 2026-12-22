@@ -197,5 +197,11 @@ def test_exclusive_admission_lock_is_released_on_error(tmp_path, monkeypatch):
                 fcntl.flock(check, fcntl.LOCK_SH | fcntl.LOCK_NB)
             raise RuntimeError("interrupted")
         fcntl.flock(check, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        clock = iter([0, 1, 2])
+        monkeypatch.setattr(
+            admission, "time", SimpleNamespace(monotonic=clock.__next__, sleep=lambda _: None)
+        )
+        with pytest.raises(RuntimeError, match="deadline"), admission.admission_barrier():
+            pytest.fail("A shared lock must block publication")
     finally:
         os.close(check)

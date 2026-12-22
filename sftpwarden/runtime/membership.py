@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from sftpwarden.config import SFTPWardenConfig
-from sftpwarden.runtime import core
+from sftpwarden.runtime import core, gate
 from sftpwarden.runtime.admission import (
     admission_barrier,
     terminate_sessions,
@@ -122,7 +122,12 @@ def publish(config: SFTPWardenConfig, changed: list[core.ResolvedUser]) -> None:
 
 
 def apply_membership(
-    config: SFTPWardenConfig, users: ProviderUsers, state: core.RuntimeState, plan: core.RuntimePlan
+    config: SFTPWardenConfig,
+    users: ProviderUsers,
+    state: core.RuntimeState,
+    plan: core.RuntimePlan,
+    *,
+    candidate: list[gate.Grant] | None = None,
 ) -> None:
     """Reserve before effects. Deny obsolete grants before provisioning the next set."""
     names = {action.username for action in plan.actions}
@@ -200,7 +205,7 @@ def apply_membership(
                 folder.pending = False
             pending.pending = False
             pending.fingerprint = plan.fingerprint
-            pending.save(path)
         except BaseException:
             change_login_group(config.server.group, names, grant=False)
             raise
+    gate.finish(config, pending, candidate)

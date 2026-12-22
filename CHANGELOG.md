@@ -20,16 +20,18 @@ independently of its number; a major release need not break existing deployments
   opt-out. Permanent account IDs support recovery and rotation on v1, v2
   and v3. Upgrades back up legacy providers and add missing IDs, including
   SQL storage. Existing YAML projects wait for a compatible deployment.
-- Prepare optional FTP access per user or project, with independent SSH
-  password authorization on v3. The FTP listener remains unavailable in this build.
-
+- The 1.5 runtime can supervise an optional passive FTP or explicit FTPS
+  listener alongside OpenSSH. Both use the same chroot and file permissions.
+  SFTP remains recommended. Managed deployment of FTP is still blocked.
+- Revoke active sessions by account or credential, including expiring SSH keys
+  when periodic synchronization is off. Failed verification closes admission.
 - Review and convert a private SFTP root during a project maintenance window
   with a verified recovery archive. Detach users, inspect retained folders and
   resume interrupted work. Permanent deletion requires a separate ID and revision.
 - Explicit account removal revokes live access even with `--no-refresh`.
   Shared and detached data cannot be erased through account deletion flags.
 - Recovery compares applied access while preserving stored credentials for
-  disabled accounts and expired keys. Legacy FTP listeners remain pending.
+  disabled accounts and expired keys.
 
 ### Planned
 

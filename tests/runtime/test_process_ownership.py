@@ -2,6 +2,7 @@
 
 import copy
 import signal
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -14,6 +15,11 @@ from sftpwarden.runtime import supervisor, worker
 def supervised(tmp_path, monkeypatch):
     config = default_project_config("supervised")
     config.server.state_dir = str(tmp_path)
+    monkeypatch.setattr(supervisor.gate, "RUN", tmp_path)
+    monkeypatch.setattr(supervisor, "runtime_lock", lambda _: nullcontext())
+    monkeypatch.setattr(supervisor.gate, "startup", lambda *_: None)
+    monkeypatch.setattr(supervisor.gate, "expire", lambda *_: None)
+    monkeypatch.setattr(supervisor.ftp, "CONFIG", tmp_path / "ftp.conf")
     records, children, stopped, passes, handlers = [], [], [], [], {}
     monkeypatch.setattr(supervisor, "prepare_runtime_configuration", lambda _: config)
     monkeypatch.setattr(
@@ -59,6 +65,49 @@ def test_supervisor_applies_initial_policy_then_owns_and_stops_every_child(super
     assert [record["phase"] for record in supervised.records] == ["starting", "running", "stopping"]
     assert supervised.records[1]["sync_enabled"] == sync
     assert ("worker" in supervised.records[1]) == sync
+
+
+@pytest.mark.parametrize("crash", [False, True])
+def test_ftp_started_under_restriction_and_stopped_with_ssh(supervised, monkeypatch, crash):
+    from sftpwarden.config.access import FTPConfig
+
+    supervised.config.ftp = FTPConfig(
+        transport="plain",
+        host="127.0.0.1",
+        port=2121,
+        advertised_address="127.0.0.1",
+        passive_min_port=42000,
+        passive_max_port=42002,
+    )
+
+    def check(directory, live):
+        assert live["phase"] == "starting"
+        assert live["ftp"]["pid"] == 101 and live["port"] == 2121
+        assert not live["tls"] and not live["ipv6"]
+        if crash:
+            supervised.children[1].result = 1
+
+    monkeypatch.setattr(supervisor.gate, "startup", check)
+    assert supervisor.supervise("config.yaml", ["sshd"]) == int(crash)
+    assert supervised.stopped == [102, 101, 100]
+
+
+def test_expiry_failure_closes_admission_before_child_cleanup(supervised, monkeypatch):
+    path = supervisor.gate.RUN / "access"
+
+    def failed(live):
+        assert path.is_file()
+        raise OSError("Unverified deadline")
+
+    def stop(process):
+        assert not path.exists()
+        supervised.stopped.append(process.pid)
+
+    monkeypatch.setattr(supervisor.gate, "expire", failed)
+    monkeypatch.setattr(supervisor, "stop_process", stop)
+    with pytest.raises(OSError, match="deadline"):
+        supervisor.supervise("config.yaml", ["sshd"])
+    assert supervised.stopped == [101, 100]
 
 
 def test_child_exit_never_leaves_the_other_child_serving(supervised, monkeypatch):

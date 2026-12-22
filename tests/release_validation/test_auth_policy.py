@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import subprocess
 import time
 from collections.abc import Iterator
@@ -96,33 +95,6 @@ class PolicyRuntime:
         temporary.replace(self.inputs / "users.yaml")
 
     def start(self, *, docker_args: tuple[str, ...] = ()) -> None:
-        entrypoint = []
-        command = []
-        if not self.sync:
-            # Independent OpenSSH: no worker or supervisor exists in this process tree.
-            entrypoint = ["--entrypoint", "/bin/sh"]
-            command = [
-                "-ec",
-                "\n".join(
-                    [
-                        "ssh-keygen -q -t ed25519 -N '' "
-                        "-f /etc/sftpwarden/host_keys/ssh_host_ed25519_key",
-                        "ssh-keygen -q -t rsa -b 3072 -N '' "
-                        "-f /etc/sftpwarden/host_keys/ssh_host_rsa_key",
-                        shlex.join(
-                            [
-                                "python",
-                                "-c",
-                                "from sftpwarden.runtime.configuration import "
-                                "prepare_runtime_configuration; "
-                                'prepare_runtime_configuration("/inputs/config.yaml")',
-                            ]
-                        ),
-                        "sftpwarden runtime refresh --config /inputs/config.yaml",
-                        "exec /usr/sbin/sshd -D -e",
-                    ]
-                ),
-            ]
         run_external(
             [
                 "docker",
@@ -137,9 +109,7 @@ class PolicyRuntime:
                 "--env",
                 "SFTPWARDEN_CONFIG=/inputs/config.yaml",
                 *docker_args,
-                *entrypoint,
                 self.image,
-                *command,
             ]
         )
         self.refresh_port()
@@ -306,9 +276,23 @@ def test_t02_expiry_without_provider_edits(tmp_path: Path, policy_image: str, sy
             timeout=30,
         )
         assert server.connect("alice").returncode == 0
-        while datetime.now(UTC) < deadline:
-            time.sleep(0.01)
-        server.assert_denied()
+        if not sync:
+            # Bootstrap a verified policy, then isolate the daemon's own deadline check.
+            lifecycle = json.loads(
+                run_external(
+                    ["docker", "exec", server.name, "cat", "/var/lib/sftpwarden/lifecycle.json"]
+                ).stdout
+            )
+            assert "worker" not in lifecycle
+            owner = str(lifecycle["owner"]["pid"])
+            run_external(["docker", "exec", server.name, "kill", "-STOP", owner])
+        try:
+            while datetime.now(UTC) < deadline:
+                time.sleep(0.01)
+            server.assert_denied()
+        finally:
+            if not sync:
+                run_external(["docker", "exec", server.name, "kill", "-CONT", owner])
     finally:
         server.close()
 

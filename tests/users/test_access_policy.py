@@ -258,7 +258,7 @@ def test_v3_matching_digest_still_repairs_missing_account_checkpoint():
 
 
 def test_v3_cannot_apply_unsupported_roots_or_conflicting_identities(monkeypatch, tmp_path):
-    """Refuse staged FTP listeners and prevent identity reuse by default private accounts."""
+    """Require supervised FTP admission and prevent identity reuse by private accounts."""
     from types import SimpleNamespace
 
     from sftpwarden.runtime import core
@@ -273,7 +273,7 @@ def test_v3_cannot_apply_unsupported_roots_or_conflicting_identities(monkeypatch
     )
     monkeypatch.setattr(core, "load_runtime_inputs", lambda _: (config, shared, state))
     config.ftp.transport = "plain"
-    with pytest.raises(WardenError, match="cannot apply"):
+    with pytest.raises(WardenError, match="Missing runtime admission supervisor"):
         core._apply_once(tmp_path / "config", force=False)
     config.ftp.transport = "off"
     resolved = build_runtime_plan(config, shared, state, now=NOW).resolved_users[0]

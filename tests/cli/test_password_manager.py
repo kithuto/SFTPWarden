@@ -649,10 +649,12 @@ def test_ftp_global_new_enabled_and_revoked(project, monkeypatch, test_password_
         enable_for_all_users=True,
     )
     write_config(root / "sftpwarden.yaml", cfg)
-    assert (
-        ftp_activation.deploy_check(service.entry, dry_run=True, unattended=False)["transport"]
-        == "plain"
-    )
+    preview = ftp_activation.deploy_check(service.entry, dry_run=True, unattended=False)
+    assert preview["transport"] == "plain" and "without encryption" in preview["warning"]
+    for action in ("show", "disable"):
+        options = ["--no-refresh"] if action == "disable" else []
+        status = json.loads(run("user", "ftp", action, "bob", "--json", *options))
+        assert status["warning"] == preview["warning"]
     with pytest.raises(ProviderError, match="admission"):
         ftp_activation.deploy_check(service.entry, dry_run=False, unattended=True)
     assert active().state.batch

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import socket
 import struct
 import subprocess
@@ -20,7 +21,15 @@ def string(value: str | bytes) -> bytes:
 class Channel:
     """One bounded SFTP subsystem over the installed OpenSSH client."""
 
-    def __init__(self, port: int, name: str, key: Path) -> None:
+    def __init__(
+        self,
+        port: int,
+        name: str,
+        key: Path,
+        *,
+        askpass: Path | None = None,
+        control: Path | None = None,
+    ) -> None:
         known = (key.parent / "known_hosts").as_posix().replace('"', '\\"')
         self.socket, child = socket.socketpair()
         self.socket.settimeout(12)
@@ -30,7 +39,12 @@ class Channel:
                     "ssh",
                     "-F",
                     "/dev/null",
-                    "-oBatchMode=yes",
+                    *(["-oControlMaster=auto", "-S", str(control)] if control else []),
+                    *(
+                        ["-oPreferredAuthentications=password", "-oNumberOfPasswordPrompts=1"]
+                        if askpass
+                        else ["-oBatchMode=yes"]
+                    ),
                     "-oConnectTimeout=5",
                     "-oIdentitiesOnly=yes",
                     "-oStrictHostKeyChecking=accept-new",
@@ -46,6 +60,11 @@ class Channel:
                 stdin=child,
                 stdout=child,
                 stderr=subprocess.DEVNULL,
+                env=(
+                    dict(os.environ, SSH_ASKPASS=str(askpass), SSH_ASKPASS_REQUIRE="force")
+                    if askpass
+                    else None
+                ),
             )
         self.sequence = 0
         try:

@@ -52,9 +52,9 @@ automatic synchronization, external edits require an explicit refresh.
 
 Check `sftpwarden health` and test a new SFTP connection after an access change.
 Malformed or unreadable provider data reports a failure and preserves the last
-applied policy. Disabling an account affects new logins; it does not terminate
-existing sessions. Removing an account does not delete its uploaded files by
-default.
+applied policy. In the 1.5 runtime, disabling an account blocks new logins
+and closes its sessions on application. Removing an account preserves its
+uploaded files by default.
 
 ## Updating SFTPWarden
 
@@ -131,8 +131,8 @@ To revoke a user's new connections while keeping their data:
 sftpwarden user disable bob
 ```
 
-A new login should fail. Existing sessions continue; see
-[revocation and expiry](named-keys.md#revocation-and-expiry) if they must end now.
+A new login should fail. Check the deployed runtime version for
+[session termination and expiry](named-keys.md#revocation-and-expiry).
 Use `sftpwarden user enable bob` to restore the account's configured access.
 
 ### Apply an external provider edit

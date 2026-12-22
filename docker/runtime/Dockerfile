@@ -5,8 +5,14 @@ ARG OPENSSH_VERSION
 RUN apk add --no-cache build-base autoconf automake linux-headers openssl-dev zlib-dev \
     libedit-dev libfido2-dev utmps-dev utmps-static curl patch
 WORKDIR /build
-COPY docker/runtime/build-session.sh docker/runtime/shared-sftp.patch /
+RUN apk add --no-cache linux-pam-dev
+COPY docker/runtime/build-session.sh docker/runtime/shared-sftp.patch docker/runtime/admission.patch docker/runtime/admit.c /
 RUN sh /build-session.sh
+COPY docker/runtime/pam-service.c /
+RUN gcc -DSW_PAM -D_GNU_SOURCE -fPIC -shared -Os -fstack-protector-strong \
+    -Werror=implicit-function-declaration -Wl,-z,now,-z,relro,-z,defs \
+    -o pam_sftpwarden.so /admit.c /pam-service.c -lpam -lcrypto \
+    && install -Dm755 pam_sftpwarden.so /out/usr/lib/security/pam_sftpwarden.so
 
 FROM ${PYTHON_BASE} AS base
 ARG OPENSSH_VERSION
@@ -20,7 +26,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     SFTPWARDEN_CONFIG=/etc/sftpwarden/sftpwarden.yaml
 
 RUN apk upgrade --no-cache \
-    && apk add --no-cache "openssh-server=$OPENSSH_VERSION" shadow tini 'zlib>=1.4-r0' \
+    && apk add --no-cache "openssh-server=$OPENSSH_VERSION" shadow tini 'zlib>=1.4-r0' vsftpd=3.0.5-r3 \
     && mkdir -p /etc/sftpwarden/host_keys /etc/sftpwarden/authorized_keys /var/lib/sftpwarden /data /run/sshd
 
 COPY --from=session-build /out/ /
@@ -29,6 +35,7 @@ RUN cd / && sha256sum -c usr/lib/ssh/sshd-session.sha256 \
     && /usr/sbin/sshd -V
 COPY docker/runtime/sshd_config.template /etc/ssh/sshd_config
 COPY docker/runtime/newusers.pam /etc/pam.d/newusers
+COPY docker/runtime/vsftpd.pam /etc/pam.d/sftpwarden
 COPY docker/runtime/entrypoint.sh /usr/local/bin/sftpwarden-entrypoint
 RUN chmod 0755 /usr/local/bin/sftpwarden-entrypoint
 

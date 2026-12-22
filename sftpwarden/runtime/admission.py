@@ -74,7 +74,15 @@ def admission_barrier() -> Iterator[None]:
 
     fd = os.open("/run/sftpwarden", os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        deadline = time.monotonic() + 2
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Admission lock deadline exceeded.") from None
+                time.sleep(0.01)
         yield
     finally:
         os.close(fd)

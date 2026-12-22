@@ -22,7 +22,7 @@ in this release. Follow the alternative stated in its row.
 The 1.5 development setting `ftp.enable_for_all_users` defaults to false.
 Review the [global preflight](cli/users.md#optional-legacy-ftp-preparation)
 before saving a change. Individual preferences survive toggles. A deployment
-with a live FTP transport is blocked until joint admission is supported.
+with a live FTP transport remains blocked pending managed port and mount delivery.
 Password manager settings belong to the administrative destination.
 Enrollment, sealing, recovery and reset do not change running accounts.
 
@@ -60,7 +60,7 @@ Enrollment, sealing, recovery and reset do not change running accounts.
 | `provider.table` | SQL table selection | Deploy runtime config; does not move old rows automatically. |
 | `provider.collection` | MongoDB collection selection | Deploy runtime config; missing/replaced collection is an error, not empty policy. |
 | `shared_folders` | Deploy | Define new shared roots before assigning members. Refresh applies v3 membership changes against deployed definitions. Convert existing private roots with [reviewed maintenance](cli-reference.md#shared-folder-maintenance). Retire before removing a retained definition. Reuse after destruction requires a fresh managed generation. |
-| `ftp` | Desired deployment settings | This development build validates FTP settings and refuses enabled listeners. |
+| `ftp` | Deployment snapshot | Off by default. The 1.5 runtime supports a single optional transport. Managed deployment still blocks activation. Refresh cannot change the listener. |
 | `provider.user_schema` | Schema reconciliation | Explicit migration or deploy; verify schema and retained users/keys. Reads never migrate. |
 
 ### Logging and Compose

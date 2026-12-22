@@ -421,11 +421,16 @@ def test_ensure_system_user_creates_account_and_sets_password(
     monkeypatch.setattr(runtime_module, "user_exists", lambda username: False)
     monkeypatch.setattr(runtime_module, "run_command", commands.append)
 
+    writes = []
+    monkeypatch.setattr(runtime_module, "run_checked", lambda args, **kw: writes.append((args, kw)))
     ensure_system_user(config, resolved)
 
     assert groups == [("alice_sftp", 12000), ("sftpwarden_users", None)]
     assert commands[0][:5] == ["useradd", "-u", "12000", "-g", "alice_sftp"]
-    assert commands[0][-3:] == ["-p", TEST_SHADOW_HASH, "alice"]
+    assert commands[0][-3:] == ["-p", "!", "alice"]
+    assert writes[0][0] == ["chpasswd", "--encrypted"]
+    assert writes[0][1]["input_text"] == f"alice:{TEST_SHADOW_HASH}\n"
+    assert writes[0][1]["private_output"]
     assert len(commands) == 1
 
 
@@ -472,10 +477,19 @@ def test_account_operation_sets_only_final_authentication_policy(
     monkeypatch.setattr(runtime_module, "ensure_group", lambda *a: None)
     monkeypatch.setattr(runtime_module, "user_exists", lambda _: exists)
     monkeypatch.setattr(runtime_module, "run_command", commands.append)
+    writes = []
+    monkeypatch.setattr(runtime_module, "run_checked", lambda args, **kw: writes.append((args, kw)))
     ensure_system_user(config, ResolvedUser(spec=spec, uid=12000, gid=12000))
     assert len(commands) == 1
     assert commands[0][0] == ("usermod" if exists else "useradd")
-    assert commands[0][-3:] == ["-p", expected, "alice"]
+    assert commands[0][-3:] == ["-p", "!", "alice"]
+    assert TEST_SHADOW_HASH not in commands[0]
+    if disabled:
+        assert not writes
+    else:
+        assert writes[0][0] == ["chpasswd", "--encrypted"]
+        assert writes[0][1]["input_text"] == f"alice:{expected}\n"
+        assert writes[0][1]["private_output"]
 
 
 def test_group_lookup_without_linux_support_refuses_mutation(monkeypatch):

@@ -11,6 +11,8 @@ def test_source_and_wheel_images_upgrade_alpine_in_the_shared_base() -> None:
         assert "RUN apk upgrade --no-cache && apk add --no-cache" in commands
         assert "'zlib>=1.4-r0'" in base
         assert "FROM base AS installed-dependencies" in variants
+        if image == "watcher":
+            assert "vsftpd" not in dockerfile and "pam_sftpwarden" not in dockerfile
         for variant in ("source", "wheel"):
             assert f"FROM installed-dependencies AS {image}-{variant}" in variants
 
@@ -24,7 +26,8 @@ def test_dockerfile_keeps_runtime_lightweight() -> None:
     builder, runtime = dockerfile.split("FROM ${PYTHON_BASE} AS base", 1)
     assert "build-base" in builder and "build-base" not in runtime
     assert "COPY --from=session-build /out/ /" in runtime
-    assert "gcc" not in dockerfile
+    assert "gcc" in builder and "gcc" not in runtime
+    assert "pam_sftpwarden.so" in builder and "vsftpd=3.0.5-r3" in runtime
     assert "apt-get" not in dockerfile
     assert "tini" in dockerfile
     assert "--no-cache-dir" in dockerfile

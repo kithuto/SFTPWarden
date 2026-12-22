@@ -476,8 +476,9 @@ MongoDB gain the optional field through normal managed edits.
 
 The 1.5 development build supports new shared SFTP roots and detached
 accounts. Use disposable environments during development. Existing
-private trees require a [reviewed conversion](cli-reference.md#shared-folder-maintenance). The
-runtime still rejects active FTP transports. SFTP remains recommended.
+private trees require a [reviewed conversion](cli-reference.md#shared-folder-maintenance).
+Managed deployments still block [legacy FTP](security.md#legacy-ftp-in-the-15-runtime).
+SFTP remains recommended.
 Plain FTP exposes passwords and data in transit.
 
 A private project needs no additional settings. This project fragment

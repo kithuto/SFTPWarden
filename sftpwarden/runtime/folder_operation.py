@@ -66,6 +66,9 @@ def fence(config: SFTPWardenConfig, op: Record) -> None:
         )
         change_login_group(config.server.group, names, grant=False)
         directory = Path(config.server.state_dir)
+        from sftpwarden.runtime import gate
+
+        gate.fence(read_json(directory / "lifecycle.json"), names, op)
         terminate_sessions(
             set(plan["uids"]), read_json(directory / "lifecycle.json").get("sshd", {})
         )
@@ -383,7 +386,12 @@ class Maintenance:
                     state,
                 )
                 with admission_barrier():
+                    from sftpwarden.runtime import gate
+
                     change_login_group(config.server.group, retained, grant=True)
+                    gate.resume_private(
+                        read_json(self.directory / "lifecycle.json"), self.op, retained
+                    )
             if not probe_runtime(self.directory, probe="liveness")[0]:
                 raise RuntimeError("Runtime unavailable after publication.")
             lifecycle = read_json(self.directory / "lifecycle.json")

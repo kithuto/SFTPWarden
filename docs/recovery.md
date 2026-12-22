@@ -336,6 +336,16 @@ identity or lacked recorded retention. A rollback to 1.3.0 requires the pre-upgr
 recovery material and a separately verified recovery destination. Never rotate
 keys or delete retained storage as a shortcut around failed activation.
 
+## Optional FTP runtime recovery in 1.5
+
+The development CLI still blocks deployment of an FTP listener. For runtime
+tests, preserve the FTPS chain and matching private key separately from the
+project archive. Reattach the protected pair before starting a replacement.
+Validate the endpoint and test a protected transfer with a trusted client.
+Never change the transport to plaintext to work around a failed TLS restart.
+Startup rebuilds access from the provider. Session receipts, open handles and
+the volatile admission files under `/run/sftpwarden` must not be restored.
+
 ## SQL credential recovery in schema v3
 
 SFTPWarden generates a random key when it first stores an FTP-only verifier.

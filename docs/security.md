@@ -8,6 +8,43 @@ For a first local trial, use the password setup in
 [Getting Started](getting-started.md). Before sharing a server, test SSH keys,
 restrict the networks that can reach it and make a verified backup.
 
+## Legacy FTP in the 1.5 runtime
+
+Use SFTP whenever possible. The development runtime includes vsftpd for
+legacy clients, disabled by default. Managed deployments still block activation
+while port publication, TLS mounts and global credential delivery are pending.
+Select one transport explicitly. Plain FTP exposes **passwords and file data**
+on the network. Restrict connectivity to trusted networks. Explicit FTPS
+requires TLS before login, protected data channels and TLS session reuse.
+Incompatible clients fail to transfer. There is no automatic downgrade.
+
+Both protocols use the same managed home, chroot and Linux groups. The
+runtime checks the exact identity and folder before login. An FTP-only
+verifier never authorizes an SSH password. Clearing an individual FTP
+preference leaves global selection in effect. Revoking the actual credential
+interrupts its transfers and can leave partial files.
+
+Use an IPv4 or IPv6 literal for `ftp.host` to select one family. Route the
+control port and the entire inclusive passive range to the same runtime,
+preserving port numbers. Allow one passive port per concurrent data connection
+with room for retries. Set `advertised_address` to an address or name reachable
+by clients in that family. IPv4 supports PASV and EPSV. IPv6 requires EPSV.
+Active mode and third-party data destinations are disabled. The listener
+allows 64 clients and 32 per IP. Idle control sessions time out after 300
+seconds, passive setup after 30 seconds and stalled transfers after 120 seconds.
+
+For explicit FTPS the runtime expects a read-only mount with root-owned
+`/run/sftpwarden-tls/tls.crt` (leaf first, then intermediates) and
+`/run/sftpwarden-tls/tls.key` (matching private key, mode 0600).
+Use a separate key from SSH and an exact DNS or IP subject alternative name
+for the advertised endpoint. Clients must verify the server's certificate.
+Rotate both files together and restart under maintenance. Invalid material
+prevents startup. Preserve the previous working pair for recovery.
+
+The runtime packages Alpine's vsftpd 3.0.5-r3 (GPL-2.0-only) and libcap2
+(BSD-3-Clause or GPL-2.0-only). Their licenses apply independently of the MIT
+license for SFTPWarden. See the [Alpine build recipe](https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.24-stable/community/vsftpd).
+
 ## Administrator password storage
 
 The 1.5 management CLI keeps a separate encrypted store per destination.

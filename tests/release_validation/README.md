@@ -77,18 +77,19 @@ The Compose, SSH and cluster cases create a sparse oversized file inside
 private test storage, verify rejection with the same SFTP connection open,
 restore the successful capture on a fresh Linux root and check retirement
 and destruction. The Compose case restarts during a hold. Cluster cases
-replace the Pod before deploying updated provider input. The disposable
-vsftpd probe covers open FTP and explicit TLS transfers during cancellation.
-It does not enable a product FTP listener.
+replace the Pod before deploying updated provider input. Disposable containers
+exercise the packaged FTP and explicit FTPS listeners during cancellation.
 
 ## Shared SFTP runtime
 
 Run the following on disposable Linux storage for the source and wheel
 runtime images, on native arm64 and amd64. Set `SFTPWARDEN_RELEASE_RUNTIME_IMAGE`
 to the image under test. The tests require Docker, OpenSSH clients, available
-loopback ports and Alpine package access. They create synthetic accounts in
-disposable containers. Only the legacy probe cases install vsftpd in the
-running test container. Release images expose SFTP only.
+loopback ports and OpenSSL with support for `req -addext`. They create synthetic
+accounts in disposable containers. The harness directly supplies test ports
+and short-lived read-only TLS material. Managed FTP deployment remains blocked.
+Include IPv6 loopback inside the test container. Repeat these tests on updates
+to vsftpd, its PAM service and the OpenSSH session patch.
 
 ```bash
 python -m pytest tests/release_validation/test_shared_runtime.py \

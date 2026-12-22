@@ -91,13 +91,17 @@ valid second; SFTPWarden renders the preceding second so access is denied at the
 declared deadline. Subsecond deadlines are rounded down. See the
 [OpenSSH authorized-key options](https://man.openbsd.org/sshd.8#expiry-time).
 
-These changes govern **new authentications**. Existing sessions and transfers
-are not terminated by replacing `authorized_keys`. For immediate termination,
-first apply the revocation successfully, then have the runtime administrator
-terminate that user's processes inside the selected Linux container (for
-example, `pkill -TERM -u alice` after checking the username/UID). This interrupts
-that user's transfers. Do not execute runtime account/process commands on the
-operator's host.
+In 1.4.3, existing transfers can continue after a key is removed. The 1.5
+runtime closes sessions and file handles authenticated with that key.
+Other keys and passwords remain usable according to policy. Disabling the
+account or changing its root ends all its sessions. Withdrawal takes effect
+when the runtime receives and applies a valid change. Known key deadlines
+continue to apply during provider outages and with periodic sync disabled.
+
+If the runtime cannot verify session ownership or termination, it closes
+admission and stops the container. This can interrupt other accounts.
+Inspect runtime health and the deployment restart policy. A restart validates
+the complete policy before admitting users again.
 
 ## Migration
 
