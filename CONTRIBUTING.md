@@ -54,6 +54,10 @@ changes from `dev` to `main` when preparing production or release updates.
 
 ## Development Setup
 
+Use Python 3.13 or later for the full setup below. The CLI and its tests
+support Python 3.11–3.14. On 3.11 or 3.12, omit the `docs` extra and use
+a separate 3.13 or 3.14 environment for documentation and release packaging.
+
 ```bash
 git clone https://github.com/kithuto/sftpwarden.git
 cd sftpwarden
@@ -66,8 +70,7 @@ sftpwarden --version
 The `mysql` extra also enables MariaDB because both providers use PyMySQL. The
 `mariadb` extra is an alias for the same dependency.
 
-Use Python 3.11, 3.12, 3.13 or 3.14. The full test matrix uses all four through
-`tox`.
+Install all four Python versions to run the full `tox` matrix.
 
 ## Daily Development Commands
 
@@ -228,6 +231,9 @@ python tools/lock_requirements.py --check
 
 Use `python tools/lock_requirements.py` after changing the inputs. The generator
 prefers existing versions and constrains shared packages across profiles.
+The `docs` and `build` profiles resolve for Python 3.13 and later so both
+use a patched Docutils with a compatible Sphinx. The backend for installing
+the source distribution retains the CLI's Python 3.11 minimum.
 Review version changes, new packages and changed hashes before committing.
 Investigate unexpected changes to an existing artifact. Never regenerate locks
 as part of a build to work around a hash mismatch.
@@ -341,16 +347,17 @@ the signatures before moving `latest` or creating the GitHub release. If
 signing fails, some versioned packages may already be available. Follow the
 recovery steps above and retain the original bundle if it was published.
 
-Build docs:
+Build the documentation with Python 3.13 or later.
 
 ```bash
 sphinx-build -b html docs docs/_build/html
 ```
 
-Build package artifacts:
+Build release packages in a dedicated Python 3.13 or later environment.
 
 ```bash
-python -m build
+python -m pip install --require-hashes --only-binary=:all: -r requirements/build.txt
+python -m build --no-isolation
 ```
 
 Optional cleanup after inspecting its scope (not a validation step):

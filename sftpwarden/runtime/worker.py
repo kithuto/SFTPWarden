@@ -6,6 +6,7 @@ import signal
 import sys
 
 from sftpwarden.runtime.core import apply_once, run_sync_loop
+from sftpwarden.runtime.execution import report_failure
 
 
 def _terminate(signum: int, frame: object) -> None:
@@ -22,8 +23,8 @@ def main() -> int:
             run_sync_loop(sys.argv[1])
     except KeyboardInterrupt:
         return int(sys.argv[1:2] == ["--once"])
-    except Exception:  # noqa: BLE001
-        print("Runtime reconciliation failed.", file=sys.stderr)
+    except Exception as exc:
+        report_failure(exc)
         return 1
     return 0
 

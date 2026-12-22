@@ -386,7 +386,8 @@ against each transactional engine/topology.
 - SFTPWarden provider extras installed for real database tests:
   `mysql`, `mariadb`, `postgres`, and `mongodb`.
 
-Install the full development surface before a release run:
+Use Python 3.13 or later for the full development setup, documentation
+and release packaging. CLI compatibility tests still cover 3.11–3.14.
 
 ```bash
 python -m pip install -e ".[dev,docs,mysql,postgres,mongodb]"

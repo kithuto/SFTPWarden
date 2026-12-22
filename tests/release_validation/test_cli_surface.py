@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from rich.text import Text
 from typer.main import get_command, get_command_name
 
 from sftpwarden.cli import app
@@ -128,7 +129,7 @@ def test_release_surface_is_discovered_from_code(capsys) -> None:
             command = command.commands[name]
             ctx = command.context_class(command, info_name=name, parent=ctx)
         help_text = command.get_help(ctx)
-        rendered = capsys.readouterr().out + help_text
+        rendered = Text.from_ansi(capsys.readouterr().out + help_text).plain
         assert "Usage:" in rendered and "--help" in rendered, path
     commands = {" ".join(command) for command in PUBLIC_HELP_COMMANDS}
 

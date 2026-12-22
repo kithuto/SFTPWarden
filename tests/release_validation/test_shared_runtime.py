@@ -3,6 +3,7 @@
 import ftplib
 import io
 import json
+import re
 import secrets
 import shutil
 import socket
@@ -245,7 +246,19 @@ class SharedRuntime:
                 ).stdout.strip()
                 != "true"
             ):
-                raise RuntimeError("Test daemon stopped before readiness.")
+                state = run_external(
+                    ["docker", "inspect", "--format", "{{.State.ExitCode}}", self.name]
+                )
+                logs = run_external(["docker", "logs", "--tail", "20", self.name], check=False)
+                locations = re.findall(
+                    r"^Runtime (?:failure at|child exited) ([a-z_]{1,48}:-?[0-9]{1,6})$",
+                    logs.stderr,
+                    re.MULTILINE,
+                )
+                raise RuntimeError(
+                    f"Test daemon stopped before readiness (exit {int(state.stdout)}, "
+                    f"runtime locations or exit codes {locations})."
+                )
             result = self.exec(
                 "python",
                 "-c",

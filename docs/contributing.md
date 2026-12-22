@@ -39,6 +39,10 @@ production updates or public releases.
 
 ## Install from Source
 
+Use Python 3.13 or later for the full development setup. To work on the CLI
+with Python 3.11 or 3.12, omit the `docs` extra. Build documentation and
+release packages in a separate Python 3.13 or 3.14 environment.
+
 ```bash
 git clone https://github.com/kithuto/sftpwarden.git
 cd sftpwarden
@@ -111,7 +115,7 @@ a validation step. Inspect its scope before running it.
 The Sphinx source lives in `docs/`. `docs/index.md` owns the main navigation
 and static assets live under `docs/_static/`.
 
-Build the Sphinx site locally:
+Build the Sphinx site locally with Python 3.13 or later.
 
 ```bash
 python -m pip install -e ".[docs]"

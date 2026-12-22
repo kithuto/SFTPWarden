@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from sftpwarden.runtime import ftp, gate
 from sftpwarden.runtime.configuration import prepare_runtime_configuration
-from sftpwarden.runtime.execution import execute_pass, stop_process
+from sftpwarden.runtime.execution import execute_pass, report_failure, stop_process
 from sftpwarden.runtime.lifecycle import (
     HEARTBEAT_SECONDS,
     STARTUP_SECONDS,
@@ -48,6 +48,15 @@ def supervise(config_path: str, command: list[str]) -> int:
     children: list[subprocess.Popen[str]] = []
     stopping = False
 
+    def child_exited() -> bool:
+        for index, child in enumerate(children):
+            status = child.poll()
+            if status is not None:
+                role = "sshd" if index == 0 else "ftp" if daemon and index == 1 else "worker"
+                print(f"Runtime child exited {role}:{status}", file=sys.stderr)
+                return True
+        return False
+
     def terminate(signum: int, frame: object) -> None:
         nonlocal stopping
         stopping = True
@@ -81,7 +90,7 @@ def supervise(config_path: str, command: list[str]) -> int:
                 )
                 children.append(worker)
                 lifecycle["worker"] = process_record(worker.pid)
-            if any(child.poll() is not None for child in children):
+            if child_exited():
                 return 1
             gate.startup(directory, lifecycle)
             if pending_identity:
@@ -90,7 +99,7 @@ def supervise(config_path: str, command: list[str]) -> int:
             lifecycle["heartbeat"] = time.monotonic()
             atomic_json(directory / "lifecycle.json", lifecycle)
         while not stopping:
-            if any(child.poll() is not None for child in children):
+            if child_exited():
                 return 1
             gate.expire(lifecycle)
             time.sleep(HEARTBEAT_SECONDS)
@@ -115,8 +124,8 @@ def main() -> int:
         return supervise(os.environ["SFTPWARDEN_CONFIG"], sys.argv[1:])
     except KeyboardInterrupt:
         return 0
-    except Exception:  # noqa: BLE001
-        print("Runtime startup or supervision failed.", file=sys.stderr)
+    except Exception as exc:
+        report_failure(exc)
         return 1
 
 

@@ -223,6 +223,7 @@ def test_linux_process_identity_and_pid_reuse(monkeypatch):
 
 
 def test_signal_pinned_sessions_and_rescan(monkeypatch):
+    monkeypatch.setattr(admission, "signal", SimpleNamespace(SIGKILL=9))
     active = {3, 4}
     closed = []
     monkeypatch.setattr(
@@ -236,6 +237,7 @@ def test_signal_pinned_sessions_and_rescan(monkeypatch):
         return pid + 100
 
     def send(fd, sig):
+        assert sig == 9
         active.remove(fd - 100)
         if fd == 104:
             raise ProcessLookupError
@@ -451,6 +453,7 @@ def test_recovery_reconstructs_inheritance_only_for_known_owners():
 
 
 def test_dropped_kill_capability_preserves_root_and_checks_owner(monkeypatch):
+    monkeypatch.setattr(admission, "signal", SimpleNamespace(SIGKILL=9))
     active = {3}
     ids = [0]
     monkeypatch.setattr(admission.Path, "iterdir", lambda _: iter([Path("3")]))
@@ -463,6 +466,7 @@ def test_dropped_kill_capability_preserves_root_and_checks_owner(monkeypatch):
     )
 
     def signal(fd, sig):
+        assert sig == 9
         if not ids[-1]:
             raise PermissionError
         assert fd == 105 and ids[-1] == 12000

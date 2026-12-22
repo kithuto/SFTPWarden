@@ -44,6 +44,33 @@ def archive_limits(
         require_capacity(f"Archive {side} metadata bytes", metadata, limits.metadata)
 
 
+def _capacity(directory: Path) -> tuple[int, int, int]:
+    """Return allocation size, usable bytes and a conservative file budget."""
+    if hasattr(os, "statvfs"):
+        space = os.statvfs(directory)
+        if space.f_frsize <= 0 or space.f_files <= 0:
+            raise RuntimeError("Recovery capacity is unknown. Use a verifiable filesystem.")
+        return space.f_frsize, space.f_bavail * space.f_frsize, space.f_favail
+
+    # Windows provides quota-aware free clusters instead of POSIX inode counts.
+    # Resolve the mount point first, since a directory can host another volume.
+    import ctypes
+
+    kernel = getattr(ctypes, "windll").kernel32  # noqa: B009 - Windows only
+    root = ctypes.create_unicode_buffer(32768)
+    if not kernel.GetVolumePathNameW(str(directory.resolve(strict=True)), root, len(root)):
+        raise OSError("Cannot identify the recovery volume.")
+    sectors, size, free, total = (ctypes.c_uint32() for _ in range(4))
+    if not kernel.GetDiskFreeSpaceW(
+        root, ctypes.byref(sectors), ctypes.byref(size), ctypes.byref(free), ctypes.byref(total)
+    ):
+        raise OSError("Cannot measure the recovery volume.")
+    unit = sectors.value * size.value
+    if not unit or not total.value or free.value > total.value:
+        raise RuntimeError("Recovery capacity is unknown. Use a verifiable filesystem.")
+    return unit, free.value * unit, free.value
+
+
 def volumes(needs: list[tuple[Path, int, int]]) -> list[dict[str, int]]:
     """Aggregate simultaneous needs, including multiple paths on one volume."""
     totals: dict[int, dict[str, int]] = {}
@@ -56,17 +83,14 @@ def volumes(needs: list[tuple[Path, int, int]]) -> list[dict[str, int]]:
             ):
                 raise RuntimeError("Recovery workspace is not an existing writable directory.")
             device = directory.stat().st_dev
-            space = os.statvfs(directory)
-            if space.f_frsize <= 0 or space.f_files <= 0:
-                raise RuntimeError("Recovery capacity is unknown. Use a verifiable filesystem.")
-            available = space.f_bavail * space.f_frsize
+            unit, available, files = _capacity(directory)
             row = totals.setdefault(
-                device, dict(bytes=0, files=0, free_bytes=available, free_files=space.f_favail)
+                device, dict(bytes=0, files=0, free_bytes=available, free_files=files)
             )
-            row["bytes"] += size + count * max(4096, space.f_frsize)
+            row["bytes"] += size + count * max(4096, unit)
             row["files"] += count
             row["free_bytes"] = min(row["free_bytes"], available)
-            row["free_files"] = min(row["free_files"], space.f_favail)
+            row["free_files"] = min(row["free_files"], files)
         for row in totals.values():
             for kind in ("bytes", "files"):
                 require_capacity(f"Recovery volume {kind}", row[kind], row["free_" + kind])

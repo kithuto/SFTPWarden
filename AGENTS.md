@@ -84,7 +84,8 @@ Core product principles:
 
 ## Commands Agents Should Use
 
-Install for development:
+Use Python 3.13 or later for docs and release packaging. On Python 3.11 or
+3.12 omit the `docs` extra when installing for CLI development.
 
 ```bash
 python -m pip install --upgrade pip

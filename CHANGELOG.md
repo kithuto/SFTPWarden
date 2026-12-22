@@ -79,6 +79,8 @@ change. Check partial files before retrying. If termination cannot be verified,
 the runtime stops and may interrupt other clients. Review the
 [support matrix and rollback procedure](docs/support-matrix.md).
 
+- Require Python 3.13 or later to build documentation and release packages
+  with patched Docutils. The CLI continues to support Python 3.11–3.14.
 - Check the deployed folder generation and transport before granting access,
   including provider imports and copies. Report delivery separately from
   application. Review interrupted FTP credentials with

@@ -32,7 +32,7 @@ def profiles() -> dict[str, list[str]]:
         "quality": ["mypy>=1.15", "types-passlib", "types-PyMySQL", "types-PyYAML", "ruff"],
         "docs": extras["docs"],
         "security": ["pip-audit"],
-        "build": [*backend, "build", "twine"],
+        "build": [*backend, "build", "twine", "docutils>=0.23.1"],
         "fuzz": ["atheris>=3.1.0"],
         "lock": ["uv"],
     }
@@ -59,7 +59,7 @@ def main() -> None:
                 "-",
                 "--universal",
                 "--python-version",
-                "3.11",
+                "3.13" if name in {"docs", "build"} else "3.11",
                 "--only-binary=:all:",
                 "--generate-hashes",
                 "--no-header",

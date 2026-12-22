@@ -26,6 +26,34 @@ def test_limits_are_independent(side, field):
         capacity.archive_limits(*values.values())
 
 
+def test_windows_capacity_uses_user_clusters_on_the_actual_volume(monkeypatch, tmp_path):
+    import ctypes
+
+    def volume(directory, root, length):
+        assert directory == str(tmp_path.resolve())
+        root.value = "C:\\mount\\"
+        return True
+
+    def geometry(root, sectors, size, free, total):
+        assert root.value == "C:\\mount\\"
+        for ref, count in zip((sectors, size, free, total), (16, 512, 4, 200), strict=True):
+            ctypes.cast(ref, ctypes.POINTER(ctypes.c_uint32))[0] = count
+        return True
+
+    kernel = SimpleNamespace(GetVolumePathNameW=volume, GetDiskFreeSpaceW=geometry)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=kernel), raising=False)
+    monkeypatch.delattr(capacity.os, "statvfs", raising=False)
+    needs = [(tmp_path, 2048, 1), (tmp_path, 4096, 2)]
+    assert capacity.volumes(needs) == [dict(bytes=30720, free_bytes=32768, files=3, free_files=4)]
+    with pytest.raises(RuntimeError, match="bytes"):
+        capacity.volumes([*needs, (tmp_path, 0, 1)])
+    for api in ("GetVolumePathNameW", "GetDiskFreeSpaceW"):
+        with monkeypatch.context() as patch:
+            patch.setattr(kernel, api, lambda *args: False)
+            with pytest.raises(RuntimeError, match="Cannot verify"):
+                capacity.volumes(needs)
+
+
 def test_workspace_aggregation_and_unknown_capacity(monkeypatch, tmp_path):
     needs = [(tmp_path, 1000, 1), (tmp_path, 2000, 2)]
     space = SimpleNamespace(f_frsize=4096, f_files=100, f_bavail=4, f_favail=3)

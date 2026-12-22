@@ -8,7 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from sftpwarden.config import default_project_config
-from sftpwarden.runtime import supervisor, worker
+from sftpwarden.runtime import execution, supervisor, worker
+from sftpwarden.utils.errors import RuntimeError as PolicyError
 
 
 @pytest.fixture
@@ -113,7 +114,7 @@ def test_expiry_failure_closes_admission_before_child_cleanup(supervised, monkey
     assert supervised.stopped == [101, 100]
 
 
-def test_child_exit_never_leaves_the_other_child_serving(supervised, monkeypatch):
+def test_child_exit_never_leaves_the_other_child_serving(supervised, monkeypatch, capsys):
     spawn = supervisor.subprocess.Popen
 
     def exited(command, **kwargs):
@@ -124,6 +125,7 @@ def test_child_exit_never_leaves_the_other_child_serving(supervised, monkeypatch
 
     monkeypatch.setattr(supervisor.subprocess, "Popen", exited)
     assert supervisor.supervise("config.yaml", ["sshd"]) == 1
+    assert capsys.readouterr().err == "Runtime child exited worker:0\n"
     assert supervised.stopped == [101, 100]
     assert supervised.records[-1]["phase"] == "stopping"
 
@@ -223,4 +225,20 @@ def test_worker_failure_output_is_private(monkeypatch, capsys, error, expected):
     assert worker.main() == expected
     output = capsys.readouterr()
     assert output.out == "" and "secret-sentinel" not in output.err
-    assert bool(output.err) == bool(expected)
+    if expected:
+        assert output.err.startswith("Runtime failure at worker:")
+    else:
+        assert not output.err
+
+
+@pytest.mark.parametrize("suffix", ["", "secret-sentinel\n"])
+def test_failed_pass_relays_only_a_single_source_location(monkeypatch, capsys, suffix):
+    location = "Runtime failure at core:123\n"
+    process = SimpleNamespace(
+        returncode=1, communicate=lambda timeout: ("secret-sentinel", location + suffix)
+    )
+    monkeypatch.setattr(execution.subprocess, "Popen", lambda *a, **k: process)
+    monkeypatch.setattr(execution, "stop_process", lambda *a, **k: None)
+    with pytest.raises(PolicyError, match="reconciliation failed"):
+        execution.execute_pass("secret-sentinel")
+    assert capsys.readouterr() == ("", "" if suffix else location)
