@@ -1,6 +1,6 @@
 # Security
 
-SFTPWarden restricts SFTP users to their own directories and keeps account
+SFTPWarden restricts SFTP users to their assigned directories and keeps account
 credentials outside the runtime image. You remain responsible for the host,
 network exposure and access to configuration or backups.
 
@@ -38,7 +38,8 @@ The runtime disables:
 - tunnels;
 - user environments.
 
-SFTP users are matched by group and forced into `internal-sftp`.
+SFTP users are matched by group and forced into `internal-sftp`. OpenSSH
+uses the managed absolute home as the chroot and starts the client at `/`.
 
 The runtime requires RSA keys of at least 2048 bits and removes HMAC-SHA1
 and UMAC-64 from OpenSSH's default MAC list, including their encrypt-then-MAC
@@ -60,7 +61,7 @@ time closing inherited descriptor ranges. The default limit is `65536`; override
 
 ## Chroot Layout
 
-Each user is isolated under:
+By default, each private account has its own chroot.
 
 ```text
 /data/<username>/
@@ -76,6 +77,39 @@ Expected permissions:
 
 OpenSSH requires the chroot directory itself to be owned by root and not writable
 by the user.
+
+## Shared SFTP storage
+
+The 1.5 development runtime places new shared chroots under
+`<data_dir>/.shared/<id>`. Use a dedicated Linux filesystem that enforces
+numeric ownership, group permissions and setgid inheritance. The data root
+and its ancestors must belong to root and deny group and other writes.
+Do not mount another filesystem below a shared root. A disposable probe
+checks access with independent Linux identities before shared provisioning.
+Host file sharing that emulates ownership can fail this check.
+
+Each member retains a separate UID and primary GID. A supplementary group
+grants access to the shared writable directory. Its root-owned anchor and
+new subdirectories use mode `2770`. New files use `0660`, even when a
+client requests `0600`. The shared command denies metadata changes and
+link creation. Clients that preserve timestamps or permissions may report
+an error after transferring data. Disable those client options for shared
+uploads. Private accounts retain their original file mode behavior.
+
+Concurrent writers can overwrite each other's byte ranges. Upload to a
+unique temporary name, close it and use the OpenSSH POSIX rename extension
+within that directory to publish a complete file. Readers opening the name
+see either the old file or the replacement. Existing handles continue to
+refer to the original inode after rename or unlink. Replacing a file also
+replaces its owner with the creator of the new file. A revoked or interrupted
+upload can leave partial content. Check completion before processing it.
+
+The build replaces only `sshd-session` using verified Alpine sources and
+distribution patches. A separate build stage checks the opt-in creation
+policy with a real transfer. Startup checks the binary digest and package
+version. Account changes use a login group and a lock shared with the
+privileged session process. Detachment, removal and reassignment close the
+affected sessions before changing the home. Other members keep their sessions.
 
 ## Key-Only Deployments
 

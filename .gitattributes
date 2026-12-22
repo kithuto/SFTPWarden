@@ -1,0 +1,2 @@
+# Unified diff context lines prefix the original C indentation with one space.
+docker/runtime/shared-sftp.patch whitespace=-space-before-tab

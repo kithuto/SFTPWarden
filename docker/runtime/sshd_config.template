@@ -21,11 +21,16 @@ AllowStreamLocalForwarding no
 GatewayPorts no
 PermitUserEnvironment no
 PrintMotd no
+AllowGroups sftpwarden_users
+ChrootDirectory %h
+PermitTTY no
 Subsystem sftp internal-sftp
 
+Match Group swf.*
+  ForceCommand internal-sftp -W -d / -u 0007 -P setstat,fsetstat,lsetstat,symlink,hardlink
+
 Match Group sftpwarden_users
-  ChrootDirectory /data/%u
-  ForceCommand internal-sftp
+  ForceCommand internal-sftp -d /
   PasswordAuthentication yes
   PubkeyAuthentication yes
   PermitTunnel no

@@ -21,7 +21,9 @@ def test_dockerfile_keeps_runtime_lightweight() -> None:
 
     assert "EXPOSE 22" in dockerfile
     assert "apk add --no-cache" in dockerfile
-    assert "build-base" not in dockerfile
+    builder, runtime = dockerfile.split("FROM ${PYTHON_BASE} AS base", 1)
+    assert "build-base" in builder and "build-base" not in runtime
+    assert "COPY --from=session-build /out/ /" in runtime
     assert "gcc" not in dockerfile
     assert "apt-get" not in dockerfile
     assert "tini" in dockerfile

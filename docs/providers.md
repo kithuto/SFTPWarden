@@ -442,10 +442,11 @@ the transition; local provider commands still require a local project.
 
 ## Schema v3 access policy
 
-The 1.5 development build supports provider storage and policy previews.
-It cannot serve shared roots, detached accounts or an active FTP transport
-yet. Keep SFTP as the normal access method. Plain FTP exposes passwords
-and data in transit and is reserved for explicit legacy requirements.
+The 1.5 development build supports new shared SFTP roots and detached
+accounts. Use disposable environments until conversion and recovery are
+available. Existing private trees require a reviewed conversion. The
+runtime still rejects active FTP transports. SFTP remains recommended.
+Plain FTP exposes passwords and data in transit.
 
 A private project needs no additional settings. This project fragment
 defines one shared root and leaves the FTP listener off.
@@ -464,6 +465,11 @@ lowercase letters, digits, underscores or hyphens. Relative paths belong
 to separate roots. A shared member inherits its folder's path. An explicit
 matching path is removed on write. A conflicting path or unknown ID fails.
 A detached account must be disabled and have neither path nor membership.
+Dropping a previous membership disables access even for a read-only source
+that omits the detached flag. Assign the next folder while disabled, refresh,
+then explicitly enable and refresh. Retained ownership alone grants no access.
+Read the [shared storage requirements](security.md#shared-sftp-storage)
+before testing this configuration.
 
 ```yaml
 schema_version: 3

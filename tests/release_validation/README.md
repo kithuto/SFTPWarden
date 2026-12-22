@@ -62,6 +62,27 @@ The isolated 1.4.3 process checks both the ordinary SQL projection and an
 attempt to select encrypted data as an account password. Keep full protocol
 login and downgrade validation separate from this storage test.
 
+## Shared SFTP runtime
+
+Run the following on disposable Linux storage for the source and wheel
+runtime images, on native arm64 and amd64. Set `SFTPWARDEN_RELEASE_RUNTIME_IMAGE`
+to the image under test. The tests require Docker, OpenSSH clients, available
+loopback ports and Alpine package access. They create synthetic accounts in
+disposable containers. Only the legacy probe cases install vsftpd in the
+running test container. Release images expose SFTP only.
+
+```bash
+python -m pytest tests/release_validation/test_shared_runtime.py \
+  --run-release-validation -vv --tb=short
+```
+
+When updating OpenSSH, review the pinned Alpine revision, APKBUILD digest,
+package version, patch order, source license and request extensions together.
+Rebuild both runtime targets. The isolated build checks the managed session
+binary through a loopback transfer. Repeat private controls, storage probes,
+mode and metadata denials, active-session revocation and concurrent writers
+before accepting the new binary.
+
 ## Candidate validation
 
 Management-update cases exercise real owning pip, pipx and uv installations in

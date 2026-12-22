@@ -1,5 +1,15 @@
 ARG PYTHON_BASE=python:3.14.11-alpine3.24@sha256:648478d95d4e8bc6962522ad90027fbef3ffce2cfe17f964138dfab8f2c5b6c7
+ARG OPENSSH_VERSION=10.3_p1-r2
+FROM ${PYTHON_BASE} AS session-build
+ARG OPENSSH_VERSION
+RUN apk add --no-cache build-base autoconf automake linux-headers openssl-dev zlib-dev \
+    libedit-dev libfido2-dev utmps-dev utmps-static curl patch
+WORKDIR /build
+COPY docker/runtime/build-session.sh docker/runtime/shared-sftp.patch /
+RUN sh /build-session.sh
+
 FROM ${PYTHON_BASE} AS base
+ARG OPENSSH_VERSION
 
 LABEL org.opencontainers.image.title="SFTPWarden" \
       org.opencontainers.image.description="Lightweight OpenSSH SFTP runtime with declarative user provisioning" \
@@ -10,9 +20,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     SFTPWARDEN_CONFIG=/etc/sftpwarden/sftpwarden.yaml
 
 RUN apk upgrade --no-cache \
-    && apk add --no-cache openssh-server shadow tini 'zlib>=1.4-r0' \
+    && apk add --no-cache "openssh-server=$OPENSSH_VERSION" shadow tini 'zlib>=1.4-r0' \
     && mkdir -p /etc/sftpwarden/host_keys /etc/sftpwarden/authorized_keys /var/lib/sftpwarden /data /run/sshd
 
+COPY --from=session-build /out/ /
+RUN cd / && sha256sum -c usr/lib/ssh/sshd-session.sha256 \
+    && apk info -e "openssh-server=$OPENSSH_VERSION" \
+    && /usr/sbin/sshd -V
 COPY docker/runtime/sshd_config.template /etc/ssh/sshd_config
 COPY docker/runtime/newusers.pam /etc/pam.d/newusers
 COPY docker/runtime/entrypoint.sh /usr/local/bin/sftpwarden-entrypoint
@@ -21,6 +35,11 @@ RUN chmod 0755 /usr/local/bin/sftpwarden-entrypoint
 EXPOSE 22
 ENTRYPOINT ["tini", "--", "sftpwarden-entrypoint"]
 CMD ["/usr/sbin/sshd", "-D", "-e"]
+
+FROM base AS session-test
+RUN apk add --no-cache "openssh-client-default=$OPENSSH_VERSION"
+COPY docker/runtime/qualify-session.sh /
+RUN --network=none sh /qualify-session.sh
 
 FROM base AS dependencies
 # PyMongo ships no musllinux wheels. Isolate its locked build backend from the image.
@@ -39,6 +58,7 @@ COPY sftpwarden ./sftpwarden
 RUN pip wheel --no-index --no-deps --no-build-isolation --wheel-dir /candidate .
 
 FROM base AS installed-dependencies
+RUN --mount=type=bind,from=session-test,source=/qualified,target=/qualified test -f /qualified
 COPY --from=dependencies /deps/ /usr/local/
 
 FROM installed-dependencies AS runtime-source

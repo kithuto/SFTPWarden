@@ -18,6 +18,13 @@ context and use a separate destination name. Confirm both before maintenance.
 Runtime capture uses a helper image matching the installed CLI release. The
 Docker host or cluster must be able to obtain that image before maintenance.
 
+The shared-folder development runtime reserves a folder GID, its relative
+root, writable path and historical owner IDs in version 3 of `state.json`.
+Keep state and data together. A lost mapping cannot be reconstructed from
+directory names. The current recovery workflow cannot yet restore a shared
+tree with setgid inheritance. Use disposable projects for these tests and
+keep existing private installations on their supported release.
+
 ## Before maintenance
 
 Pause external provider editors, database writers, the watcher and uploads before

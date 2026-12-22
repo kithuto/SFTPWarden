@@ -258,7 +258,7 @@ def test_v3_matching_digest_still_repairs_missing_account_checkpoint():
 
 
 def test_v3_cannot_apply_unsupported_roots_or_conflicting_identities(monkeypatch, tmp_path):
-    """Refuse staged shared policies and prevent identity reuse by default private accounts."""
+    """Refuse staged FTP listeners and prevent identity reuse by default private accounts."""
     from types import SimpleNamespace
 
     from sftpwarden.runtime import core
@@ -272,8 +272,10 @@ def test_v3_cannot_apply_unsupported_roots_or_conflicting_identities(monkeypatch
         schema_version=3, users=[SFTPUser(username="alice", shared_folder="acme")]
     )
     monkeypatch.setattr(core, "load_runtime_inputs", lambda _: (config, shared, state))
+    config.ftp.transport = "plain"
     with pytest.raises(WardenError, match="cannot apply"):
         core._apply_once(tmp_path / "config", force=False)
+    config.ftp.transport = "off"
     resolved = build_runtime_plan(config, shared, state, now=NOW).resolved_users[0]
     with pytest.raises(WardenError, match="private directory"):
         core.ensure_directories(config, resolved)

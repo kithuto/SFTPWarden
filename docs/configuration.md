@@ -263,7 +263,8 @@ project directories remain the same.
 
 The optional `shared_folders` and `ftp` sections are described in the
 [schema v3 reference](providers.md#schema-v3-access-policy). SFTP accounts
-remain private and FTP is off by default.
+remain private by default and FTP is off. A shared assignment requires a
+deployed definition and compatible Linux storage.
 
 `provider.user_schema` follows the same lifecycle. If the config command detects
 that changing it will require a provider data migration, it asks before accepting
@@ -329,7 +330,7 @@ Runtime server and sync behavior:
 | `sync.enabled` | Enables the long-running runtime sync loop. The entrypoint still performs one startup refresh before starting OpenSSH. | Disable only when you want manual refreshes after startup and understand users will not be reconciled periodically. |
 | `sync.interval_seconds` | Periodic interval between runtime reconciliation starts. Minimum 5 seconds; default 60. File-provider metadata changes can wake the loop earlier; config edits cannot. Periodic passes still enforce expiry. Passes never overlap and slow work does not add another full interval of waiting. | Lower for faster database reconciliation, raise to reduce periodic provider reads. |
 | `sync.apply_on_startup` | Accepted startup refresh policy field. Current runtime entrypoint always performs startup refresh. | Leave at the default unless future release notes describe changed startup behavior. |
-| `sync.disable_missing_users` | Disables Linux/runtime users that exist in state but no longer exist in the provider. | Keep enabled for declarative providers. Disable only if removed provider entries should not disable runtime users. |
+| `sync.disable_missing_users` | Disables missing private accounts. Missing shared members always lose access. | Keep enabled for declarative providers. |
 | `sync.delete_missing_user_data` | Accepted safety field for future missing-user data deletion policy. Current runtime does not delete user data automatically. | Leave disabled. Use explicit user deletion flags for destructive data removal. |
 
 Authentication, isolation and UID/GID allocation:
