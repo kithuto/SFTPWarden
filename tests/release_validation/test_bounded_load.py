@@ -354,8 +354,8 @@ def mixed_transfers(server, accounts, tls, iteration, identities):
     """Time simultaneous authentication separately from bidirectional transfers."""
     import io
     import struct
-    from concurrent.futures import ThreadPoolExecutor
-    from threading import Barrier
+    from concurrent.futures import ThreadPoolExecutor, wait
+    from threading import Barrier, BrokenBarrierError
 
     from .shared_client import Channel, word
     from .test_shared_runtime import start_probe
@@ -364,6 +364,8 @@ def mixed_transfers(server, accounts, tls, iteration, identities):
     count = len(accounts)
     ready = Barrier(count, timeout=12)
     authenticated = Barrier(count, timeout=12)
+    phases = ["setup"] * count
+    login_times = [0.0] * count
     size = 256 * 1024
 
     def transfer(index):
@@ -372,12 +374,20 @@ def mixed_transfers(server, accounts, tls, iteration, identities):
         path = f"{home}/transfer-{iteration}-{index}"
         payload = os.urandom(size)
         ready.wait()
+        phases[index] = "login"
         started = time.monotonic()
         key, password = identities[name]
-        client = Channel(server.port, name, key) if index < count // 2 else ftp(name, password)
         try:
-            login = time.monotonic() - started
+            client = Channel(server.port, name, key) if index < count // 2 else ftp(name, password)
+        except BaseException:
+            authenticated.abort()
+            raise
+        finally:
+            login_times[index] = time.monotonic() - started
+        try:
+            login = login_times[index]
             authenticated.wait()
+            phases[index] = "transfer"
             start = time.monotonic()
             if isinstance(client, Channel):
                 chunk = 32768
@@ -403,7 +413,32 @@ def mixed_transfers(server, accounts, tls, iteration, identities):
             client.close()
 
     with ThreadPoolExecutor(max_workers=count) as pool:
-        timings = list(pool.map(transfer, range(count), timeout=75))
+        deadline = time.monotonic() + 75
+        futures = [pool.submit(transfer, index) for index in range(count)]
+        _, pending = wait(futures, timeout=max(0, deadline - time.monotonic()))
+        if pending:
+            pytest.fail(f"{len(pending)} mixed clients exceeded the 75 s deadline.")
+    # An earlier-indexed peer can see a broken barrier before the actual failure.
+    # Never include raw server replies, credentials or command arguments here.
+    failures = []
+    for index, future in enumerate(futures):
+        error = future.exception()
+        if error is None or isinstance(error, BrokenBarrierError):
+            continue
+        protocol = "SFTP" if index < count // 2 else ("FTPS" if tls else "FTP")
+        failures.append(
+            f"{protocol} client {index} {phases[index]}: {type(error).__name__} "
+            f"(login {login_times[index]:.2f}s)"
+        )
+    if failures:
+        pytest.fail(f"Mixed workload cycle {iteration}, {len(server.users)} users: {failures}")
+    if any(isinstance(f.exception(), BrokenBarrierError) for f in futures):
+        stalled = [i for i, stage in enumerate(phases) if stage == "setup"]
+        pytest.fail(
+            f"Mixed workload barrier timed out in cycle {iteration}, setup: {stalled}, "
+            f"slowest login: {max(login_times):.2f}s"
+        )
+    timings = [future.result() for future in futures]
     login = max(row[0] + row[1] for row in timings) - min(row[0] for row in timings)
     duration = max(row[3] for row in timings) - min(row[2] for row in timings)
     assert login <= 10 and duration <= 60

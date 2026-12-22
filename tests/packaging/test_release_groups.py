@@ -11,6 +11,28 @@ group_for = module["group_for"]
 Selection = module["Selection"]
 
 
+def test_login_failure_is_not_masked_by_the_other_clients_or_leaked(monkeypatch):
+    from tests.release_validation import shared_client, test_bounded_load, test_shared_runtime
+
+    closed = []
+    client = SimpleNamespace(close=lambda: closed.append(True))
+    monkeypatch.setattr(shared_client, "Channel", lambda *_: client)
+
+    def rejected(*args):
+        raise ConnectionResetError("sensitive server message")
+
+    monkeypatch.setattr(test_shared_runtime, "start_probe", lambda *_: rejected)
+    accounts = ["first", "second"]
+    server = SimpleNamespace(port=22, users={name: {} for name in accounts})
+    identities = dict.fromkeys(accounts, (None, None))
+    with pytest.raises(
+        pytest.fail.Exception, match="FTPS client 1 login: ConnectionResetError"
+    ) as error:
+        test_bounded_load.mixed_transfers(server, accounts, True, 2, identities)
+    assert "sensitive server message" not in str(error.value)
+    assert closed == [True]
+
+
 def test_independent_contracts_are_selected_once_and_platform_gates_stay_external():
     assert group_for(Path("test_cli_surface.py"), {"release_validation"}) == "contracts"
     assert group_for(Path("test_bounded_load.py"), {"release_external"}) == "load"
