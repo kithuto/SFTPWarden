@@ -121,13 +121,18 @@ def test_live_upgrade_failed_activation_and_recovery_point_rollback(
     )
     for directory in ("data", "state", "host_keys"):
         (root / directory).mkdir(mode=0o700)
-    # Render using the actual old package as well as running its actual image.
+    # Render as the project owner. The 1.4.3 CLI writes a private Compose file.
+    owner = root.stat()
     run_external(
         [
             "docker",
             "run",
             "--rm",
             *(["--platform", "linux/amd64"] if legacy_image == LEGACY_IMAGE else []),
+            "--user",
+            f"{owner.st_uid}:{owner.st_gid}",
+            "--env",
+            "HOME=/tmp",
             "--volume",
             f"{root}:/project",
             "--entrypoint",
@@ -141,11 +146,10 @@ def test_live_upgrade_failed_activation_and_recovery_point_rollback(
         timeout=60,
     )
     artifact = root / config.docker.compose_file
+    assert artifact.stat().st_uid == owner.st_uid
     old_compose = yaml.safe_load(artifact.read_text())
     # Contain the old wildcard-binding defect inside this disposable local test.
     old_compose["services"]["sftpwarden"]["ports"] = [f"127.0.0.1:{config.server.port}:22"]
-    # The legacy renderer runs as root. Replace its output atomically from the
-    # operator-owned project directory rather than modifying a root-owned inode.
     atomic_bytes(artifact, yaml.safe_dump(old_compose).encode())
     command = ["docker", "compose", "-f", str(artifact)]
     cleanup_stack.add(lambda: run_external([*command, "down", "--timeout", "10"], timeout=60))
