@@ -1,8 +1,13 @@
 # Recovery and upgrades
 
+Use the [version and rollback checklist](support-matrix.md) before
+changing readers. Stop writes while recovering a shared tree. Check every
+member's access, one unrelated account's isolation and the contents of
+interrupted transfers before allowing clients to resume.
+
 ## Password manager recovery
 
-In the 1.5 development CLI, use `sftpwarden backup` to include the encrypted
+In the 1.5 CLI, use `sftpwarden backup` to include the encrypted
 management state alongside the provider snapshot. Keep the master and the
 one-time recovery code outside ordinary backups. Device unlock grants are
 excluded. A copied archive can still be attacked offline. Protect it like
@@ -40,7 +45,7 @@ context and use a separate destination name. Confirm both before maintenance.
 Runtime capture uses a helper image matching the installed CLI release. The
 Docker host or cluster must be able to obtain that image before maintenance.
 
-The shared-folder development runtime reserves a folder GID, its relative
+The 1.5 runtime reserves a folder GID, its relative
 root, writable path and historical owner IDs in version 3 of `state.json`.
 Keep state and data together. A lost mapping cannot be reconstructed from
 directory names. The recovery helper checks each shared owner and mode against

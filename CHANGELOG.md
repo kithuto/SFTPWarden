@@ -12,47 +12,15 @@ independently of its number; a major release need not break existing deployments
 
 ## [Unreleased]
 
-### In development
-
-- Write manifest v3 backups and read earlier v1 and v2 archives. Restore
-  shared files with their retained owners and verify FTPS identity before
-  activation. Use `--include-data` on capture and restore for all documents.
-- Check deployed readers before schema v3 migration and verify candidate
-  images and Helm charts before delivery. Interactive activation asks which
-  FTP transport to use. SFTP remains the recommended default.
-
-- Enable a context password manager during setup or upgrade, with encrypted
-  recovery, optional short-lived device grants and individually confirmed
-  password retrieval. Unattended setup requires protected inputs or explicit
-  opt-out. Permanent account IDs support recovery and rotation on v1, v2
-  and v3. Upgrades back up legacy providers and add missing IDs, including
-  SQL storage. Existing YAML projects wait for a compatible deployment.
-- The 1.5 runtime can supervise an optional passive FTP or explicit FTPS
-  listener alongside OpenSSH. Both use the same chroot and file permissions.
-  SFTP remains recommended. Use `config ftp` and an explicit deployment for
-  legacy clients. Plain FTP requires separate risk acceptance.
-- Deliver YAML and CSV to Kubernetes and Helm through revisioned private
-  Secrets, with checked PVC import. Rendered values contain references only.
-- Revoke active sessions by account or credential, including expiring SSH keys
-  when periodic synchronization is off. Failed verification closes admission.
-- Review and convert a private SFTP root during a project maintenance window
-  with a verified recovery archive. Detach users, inspect retained folders and
-  resume interrupted work. Permanent deletion requires a separate ID and revision.
-- Explicit account removal revokes live access even with `--no-refresh`.
-  Shared and detached data cannot be erased through account deletion flags.
-- Recovery compares applied access while preserving stored credentials for
-  disabled accounts and expired keys.
-
 ### Planned
 
-The next feature release is v1.5. The main sequence prioritizes complete
+After the 1.5 candidate, the main sequence prioritizes complete
 CLI workflows on local storage, followed by the optional management API and
 administrator portal. Roadmap entries have no delivery dates. They describe
 future work. Stabilization patches and released changes are recorded separately.
 
 | Version | Delivery | Planned outcome |
 | --- | --- | --- |
-| v1.5 | Shared Folders and Optional Legacy FTP | Convert a private chroot explicitly, share one set of files and revoke individual sessions. FTP stays off by default, with password checks and the same permissions. |
 | v1.6 | Audit, Sessions and Maintenance | Investigate transfers, disconnect sessions and pause access for a user, folder or deployment. |
 | v1.7 | Security and Client Trust | Manage trusted keys, security profiles, source networks, connection limits and temporary blocks. |
 | v1.8 | Access Policies and Templates | Give members different permissions, apply reusable account templates and explain effective access. |
@@ -73,20 +41,6 @@ future work. Stabilization patches and released changes are recorded separately.
 | v3.1 | Multi-client Administration | Manage separate client deployments, storage, identities, credentials and recovery resources. |
 | v3.2 | Kubernetes Operator | Adopt or reconcile installations, folders, policies and quotas through GitOps with a single runtime. |
 | v3.3 | Kubernetes High Availability | Coordinate replicas, revocations, storage, quotas and supported passive FTP routing under failure. |
-
-SFTP remains the recommended protocol. Private chroots remain the default.
-Shared access and conversion require explicit approval. Revocation will
-terminate affected transfers. Detaching a member will disable the account
-and preserve credentials. Removing the last member will retain the documents
-indefinitely until separately confirmed destruction.
-
-FTP is optional for legacy clients and disabled by default. Per-user opt-in
-and `ftp.enable_for_all_users` require a deployed transport and valid passwords.
-Interactive setup prompts for missing passwords with hidden confirmation.
-Non-interactive activation fails if required credentials are missing. A new
-FTP-only password cannot enable SSH password login. Use the same documents,
-permissions and isolation across protocols. Offer explicit FTPS with protected
-control and data channels. Plain FTP requires deliberate selection and a warning.
 
 Scoped maintenance in v1.6 will support blocking logins, draining transfers
 or disconnecting immediately. The v3.0 web portal will provide guided and
@@ -115,6 +69,48 @@ evidence. Context names or namespaces alone do not establish client isolation.
 Transfer bandwidth and volume limits, incremental backups and a recycle bin
 are feasibility studies without assigned releases. LDAP/AD, complex per-path
 policies and auditing changes outside the runtime remain outside the schedule.
+
+## [1.5.0] - Unpublished candidate
+
+**Upgrade impact.** Back up the full installation before deployment. Upgrade
+the runtime and watcher on the current schema before migrating to v3.
+Revocation now interrupts affected transfers when the runtime applies the
+change. Check partial files before retrying. If termination cannot be verified,
+the runtime stops and may interrupt other clients. Review the
+[support matrix and rollback procedure](docs/support-matrix.md).
+
+- Start new CLI projects on schema v3 with private SFTP chroots. Share a
+  writable directory with multiple accounts. Removing the last member
+  retains the files until separately confirmed destruction.
+- Prepare large mixed inventories without blocking session supervision. Verify
+  each login policy before admitting the updated accounts.
+- Write manifest v3 backups and read earlier v1 and v2 archives. Restore
+  shared files with their retained owners and verify FTPS identity before
+  activation. Use `--include-data` on capture and restore for all documents.
+- Check deployed readers before schema v3 migration and verify candidate
+  images and Helm charts before delivery. Interactive activation asks which
+  FTP transport to use. SFTP remains the recommended default.
+- Enable a context password manager during setup or upgrade, with encrypted
+  recovery, optional short-lived device grants and individually confirmed
+  password retrieval. Unattended setup requires protected inputs or explicit
+  opt-out. Permanent account IDs support recovery and rotation on v1, v2
+  and v3. Upgrades back up legacy providers and add missing IDs, including
+  SQL storage. Existing YAML projects wait for a compatible deployment.
+- The 1.5 runtime can supervise an optional passive FTP or explicit FTPS
+  listener alongside OpenSSH. Both use the same chroot and file permissions.
+  SFTP remains recommended. Use `config ftp` and an explicit deployment for
+  legacy clients. Plain FTP requires separate risk acceptance.
+- Deliver YAML and CSV to Kubernetes and Helm through revisioned private
+  Secrets, with checked PVC import. Rendered values contain references only.
+- Revoke active sessions by account or credential, including expiring SSH keys
+  when periodic synchronization is off. Failed verification closes admission.
+- Review and convert a private SFTP root during a project maintenance window
+  with a verified recovery archive. Detach users, inspect retained folders and
+  resume interrupted work. Permanent deletion requires a separate ID and revision.
+- Explicit account removal revokes live access even with `--no-refresh`.
+  Shared and detached data cannot be erased through account deletion flags.
+- Recovery compares applied access while preserving stored credentials for
+  disabled accounts and expired keys.
 
 ## [1.4.3] - 2026-12-21
 

@@ -19,7 +19,7 @@ in this release. Follow the alternative stated in its row.
 
 ## Project settings
 
-The 1.5 development setting `ftp.enable_for_all_users` defaults to false.
+The project setting `ftp.enable_for_all_users` defaults to false.
 Review the [global preflight](cli/users.md#optional-legacy-ftp-preparation)
 before saving a change. Individual preferences survive toggles. Run an explicit deployment
 for transport, ports, TLS references, TLS rotation or the global selection.
@@ -28,6 +28,14 @@ private revision and deployment. The watcher only transfers provider files.
 Deploying transport `off` revokes access before removing the listener.
 Password manager settings belong to the administrative destination.
 Enrollment, sealing, recovery and reset do not change running accounts.
+
+| Change | Authority | Check after applying |
+| --- | --- | --- |
+| [Folder](shared-folders.md) definition | Project, deploy | Confirm the root and group, then assign members. |
+| Folder assignment, `detached`, `ftp_enabled`, password scope | Provider, deliver and refresh | Check both login and access to a known file. Revocation can interrupt transfers. |
+| [Transport](legacy-ftp.md), network, certificates, global selection | Project, deploy | Check the selected family, certificate and passive transfer. Confirm a removed listener is closed. |
+| `account_id` | Provider, managed by the CLI | Check upgrade status. A mismatched identity blocks password retrieval. |
+| Master, recovery code, device grants | Context manager, administrative command | Inspect manager status separately from service health. |
 
 ### Runtime and access policy
 

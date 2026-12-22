@@ -49,6 +49,21 @@ helm test sftpwarden --namespace sftpwarden
 Check Pod readiness and complete an authenticated SFTP upload/download.
 The test hook alone does not prove that your user credentials work.
 
+## Access and upgrades
+
+The standalone example keeps schema v2 with FTP off. New CLI projects use
+v3. Before [migrating](../../docs/support-matrix.md), update the readers
+and back up the data, provider, host keys and state together. Use a single
+writer with Linux storage that preserves IDs, modes and setgid inheritance.
+Stop if an existing provider PVC differs from its expected revision.
+
+Use [managed deployment](../../docs/legacy-ftp.md) for legacy partners.
+Provision FTPS Secrets in the release namespace with `tls.crt` and `tls.key`.
+The CLI manages password recovery in a separate administrative Secret.
+Keep it out of chart values and runtime mounts. Restore it using the
+[recovery procedure](../../docs/recovery.md) and retain the master or code
+separately. Test a real transfer after an upgrade.
+
 ## Provider choices
 
 Run `sftpwarden kube prepare` before a direct installation or upgrade.

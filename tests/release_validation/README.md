@@ -1,5 +1,33 @@
 # SFTPWarden Release Validation Suite
 
+## Candidate groups and evidence
+
+Review the [support matrix](../../docs/support-matrix.md) for version
+boundaries. Run `docker context show`, `kubectl config current-context` and
+`kubectl get nodes` before choosing disposable targets. Set
+`SFTPWARDEN_RELEASE_KUBE_CONTEXT` explicitly. Keep credentials, inputs and
+backups in owned private temporary directories. Register cleanup first.
+
+| Router group | Main cases | Required execution |
+| --- | --- | --- |
+| `contracts` | CLI help, invalid options and persisted mutation effects | Installed package |
+| `load` | Reference SFTP plus two mixed workloads | Native AMD64 and ARM64 image jobs |
+| `policy` | Shared access, scoped credentials, expiry, TLS and process failure | Both native external jobs |
+| `deployment` | Managed FTP ports, batch activation, Compose and deployment changes | Both native external jobs |
+| `delivery` | Watcher and SSH delivery, remote manager, database transport | Both native external jobs |
+| `databases` | Concurrent writers, read-only policy and protected manager changes | Both native external jobs |
+| `recovery` | Conversion, fresh restore, mixed readers and database recovery | Both native external jobs |
+| `cluster` | Manifest and Helm PVC recovery, migration and passive Services | Both native current jobs plus AMD64 for 1.3.0 |
+
+Run `python -I tools/run_release_gates.py GROUP --collect-only` with the
+candidate installed. The router checks duplicate IDs and assignment before
+selection. Recovery CI installs the SHA-256 verified 1.4.3 wheel separately
+with locked database dependencies. Set `SFTPWARDEN_LEGACY_PYTHON` to that
+interpreter to include all six migration cases locally. Missing cases block
+that run. The portable `release_legacy_reader` marker survives the ARM64
+filter for `release_upgrade`. A candidate-only collection excludes the
+historical file matrix and cannot establish interoperability.
+
 ## Reproduce the 1.4.3 upgrade inputs
 
 [legacy_143.py](legacy_143.py) runs explicitly in an isolated historical
@@ -97,7 +125,8 @@ runtime images, on native arm64 and amd64. Set `SFTPWARDEN_RELEASE_RUNTIME_IMAGE
 to the image under test. The tests require Docker, OpenSSH clients, available
 loopback ports and OpenSSL with support for `req -addext`. They create synthetic
 accounts in disposable containers. The harness directly supplies test ports
-and short-lived read-only TLS material. Managed FTP deployment remains blocked.
+and short-lived read-only TLS material. The managed Compose and Service flows run separately in
+[test_ftp_delivery.py](test_ftp_delivery.py).
 Include IPv6 loopback inside the test container. Repeat these tests on updates
 to vsftpd, its PAM service and the OpenSSH session patch.
 
@@ -200,7 +229,25 @@ The bounded load gate covers 100/1,000 users, three keys per user, 20 concurrent
 authenticated transfers and repeated provider outage/recovery cycles. Its fixed
 convergence budget is 25 seconds with a 10-second sync interval. It records timing,
 environment and process/resource samples. These are reference workloads, not
-universal capacity guarantees. All test resources are removed afterwards.
+universal capacity guarantees.
+
+In each mixed run use ten SFTP clients and ten passive clients, split evenly
+between shared and private accounts. Run plain FTP on isolated networking
+and explicit FTPS separately. Generate ephemeral keys, a certificate and
+random payloads. Validate trust and TLS data session reuse. Each client
+uploads and reads back 256 KiB for byte comparison. Allow 10 seconds for
+login, 60 for transfers and less than 10 for no-op reconciliation. Check
+session cleanup and last-good access during a provider outage. After one
+warm-up, retain three samples per size and the lifetime cgroup v2 peaks
+through recovery. Reject peaks over 256 MiB or 128 tasks. Retain the
+`mixed_load` JUnit property alongside image digests. The SFTP-only test
+limits client bandwidth. Avoid comparing its throughput directly to the
+unthrottled mixed cases.
+
+Use free loopback ports and Linux storage. In Kind, test LoadBalancer via
+the internal Service and validate external ingress separately where a real
+balancer exists. Check for remaining namespaces, containers, anonymous
+volumes and borrowed tags after cleanup. Keep only redacted results.
 
 The deployment group also rehearses publication against an owned loopback OCI
 registry: native image manifests, a two-platform index, `latest`, and the Helm

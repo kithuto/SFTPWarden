@@ -8,12 +8,13 @@ overrides the environment or global default for this project.
 
 ## `sftpwarden init`
 
-In the 1.5 development CLI, accept the default to enable the context
+In the 1.5 CLI, accept the default to enable the context
 password manager. Enter the master twice and save the one-time recovery
 code outside project backups. Weak masters trigger a separate confirmation.
 Decline to use verifiers alone. Registering an existing project through
 `context add` preserves its choice.
 
+Examples with `--yes` alone still require a terminal for the manager choice.
 For unattended setup use private files supplied by your secret manager.
 Choose an unused recovery destination. Never place either file in project
 data, runtime state, source control or a watched directory.
@@ -83,7 +84,11 @@ sftpwarden init prod --deploy helm --namespace sftpwarden --yes
 | `--remote-only` | flag | false | Registers a context that exists only on the remote host. No local project files are created. |
 | `--skip-checks` | flag | false | Skips remote and Kubernetes prerequisite checks. Use when preparing files before the target exists. |
 | `--critical` | flag | false | Marks the context as critical so destructive or deployment commands ask for confirmation. |
-| `--yes`, `-y` | flag | false | Accepts prompts and defaults. For production-like names without `--critical`, also accepts creating the context as non-critical. |
+| `--no-password-manager` | flag | false | Choose verifier-only operation for the context. |
+| `--master-file` | Path | unset | Read the master from a protected file in unattended setup. |
+| `--recovery-out` | Path | unset | Create a private recovery file at a new path in a protected directory. Required for unattended enrollment. |
+| `--accept-weak-master` | flag | false | Accept a weak nonempty master after separate review. |
+| `--yes`, `-y` | flag | false | Accepts ordinary setup defaults. Manager enrollment and weak master approval remain separate. For production-like names without `--critical`, also accepts creating the context as non-critical. |
 
 Use `--critical` for installations where confirmation is required. `--yes`
 accepts defaults, including a non-critical context if `--critical` is omitted.

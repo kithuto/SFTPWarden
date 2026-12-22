@@ -125,13 +125,22 @@ sftpwarden user create bob
 The command writes the provider and refreshes access. Verify a new connection as
 Bob. For SSH keys, follow [Named Keys](named-keys.md).
 
-To revoke a user's new connections while keeping their data:
+To close a user's active sessions and block reconnection while keeping their data, run
 
 ```bash
 sftpwarden user disable bob
 ```
 
-A new login should fail. Check the deployed runtime version for
+On 1.5, check both that a new login fails and that an open handle stops
+working. Delivery time includes watcher or rollout time, the runtime polling
+interval and reconciliation. The interval alone is not a deadline. Use
+refresh to request immediate application of already delivered changes.
+Expiry of an installed key does not require another provider edit.
+
+An interrupted upload can leave a partial file. Coordinate with other
+writers, check size and content, then retry from a verified offset or upload
+under a fresh name and rename after verification. Do not delete the shared
+tree to retry. Check the deployed runtime version for
 [session termination and expiry](named-keys.md#revocation-and-expiry).
 Use `sftpwarden user enable bob` to restore the account's configured access.
 

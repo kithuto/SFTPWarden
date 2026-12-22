@@ -9,7 +9,7 @@ CLI and Docker with Compose v2. Run commands from your administrator computer.
 ```bash
 mkdir -p ~/sftpwarden-sqlite
 cd ~/sftpwarden-sqlite
-sftpwarden init sqlite-example --provider sqlite --yes
+sftpwarden init --no-password-manager sqlite-example --provider sqlite --yes
 sftpwarden config server.host 127.0.0.1
 sftpwarden user create alice --no-refresh
 sftpwarden deploy --dry-run

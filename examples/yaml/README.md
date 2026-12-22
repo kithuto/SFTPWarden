@@ -9,7 +9,7 @@ CLI and Docker with Compose v2. Run commands from your administrator computer.
 ```bash
 mkdir -p ~/sftpwarden-yaml
 cd ~/sftpwarden-yaml
-sftpwarden init yaml-example --yes
+sftpwarden init --no-password-manager yaml-example --yes
 sftpwarden config server.host 127.0.0.1
 sftpwarden user create alice --no-refresh
 sftpwarden deploy --dry-run

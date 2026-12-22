@@ -144,6 +144,10 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         "release_upgrade: upgrade from the published amd64 1.3.0 runtime",
     )
+    config.addinivalue_line(
+        "markers",
+        "release_legacy_reader: isolated 1.4.3 wheel on either native architecture",
+    )
 
 
 def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool:

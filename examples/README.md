@@ -36,13 +36,20 @@ YAML needs no optional database package:
 ```bash
 mkdir -p ~/sftpwarden-yaml
 cd ~/sftpwarden-yaml
-sftpwarden init yaml-example --yes
+sftpwarden init --no-password-manager yaml-example --yes
 sftpwarden config server.host 127.0.0.1
 sftpwarden user create alice --no-refresh
 sftpwarden deploy
 ```
 
-Init uses schema v2 with named keys. Use `--provider TYPE` to override the
+New CLI projects use schema v3. Some checked-in files illustrate earlier
+schemas. These disposable examples choose verifier-only setup explicitly.
+For a real installation, omit `--no-password-manager` and store the recovery
+code safely, or supply [protected inputs](../docs/cli/init.md).
+Try the [offline folder and transport exercise](shared-folders/README.md)
+before granting access.
+
+Use `--provider TYPE` to override the
 provider for one project or `sftpwarden config default-provider TYPE` to change
 the default for future projects.
 

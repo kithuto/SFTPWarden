@@ -62,6 +62,8 @@ class SharedRuntime:
         global_selection=False,
         suspend=False,
         occupied=False,
+        sync_interval=None,
+        passive_ports=8,
     ):
         self.image = image
         self.name = name
@@ -96,21 +98,26 @@ class SharedRuntime:
         settings = {
             "project": {"name": "shared"},
             "provider": {"type": "yaml", "path": "/inputs/users.yaml", "user_schema": 3},
-            "sync": {"enabled": suspend, "disable_missing_users": False},
+            "sync": {
+                "enabled": suspend or sync_interval is not None,
+                "disable_missing_users": False,
+            },
             "shared_folders": {
                 "acme": {"upload_dir": "incoming/data"},
                 "other": {"upload_dir": "incoming/data"},
                 "vacant": {"upload_dir": "upload"},
             },
         }
+        if sync_interval is not None:
+            settings["sync"]["interval_seconds"] = sync_interval
         (self.inputs / "config.yaml").write_text(yaml.safe_dump(settings))
         publish_ftp = tls is not None and not ipv6
-        self.port = available_ports(10 if publish_ftp else 1)
+        self.port = available_ports(passive_ports + 2 if publish_ftp else 1)
         self.ftp_port = self.port + 1
         self.passive = self.port + 2
         ports = []
         if publish_ftp:
-            interval = f"{self.passive}-{self.passive + 7}"
+            interval = f"{self.passive}-{self.passive + passive_ports - 1}"
             ports = [
                 "-p",
                 f"127.0.0.1:{self.ftp_port}:2121",
@@ -127,7 +134,7 @@ class SharedRuntime:
                 "transport": "explicit_tls" if tls else "plain",
                 "advertised_address": endpoint,
                 "passive_min_port": self.passive,
-                "passive_max_port": self.passive + 7,
+                "passive_max_port": self.passive + passive_ports - 1,
             }
             if tls:
                 directory = work / "tls"

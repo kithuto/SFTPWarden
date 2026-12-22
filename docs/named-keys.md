@@ -93,6 +93,8 @@ declared deadline. Subsecond deadlines are rounded down. See the
 
 In 1.4.3, existing transfers can continue after a key is removed. The 1.5
 runtime closes sessions and file handles authenticated with that key.
+A partial upload can remain on disk. Check its contents before resuming.
+See [operations](operations.md) for retry and delivery timing.
 Other keys and passwords remain usable according to policy. Disabling the
 account or changing its root ends all its sessions. Withdrawal takes effect
 when the runtime receives and applies a valid change. Known key deadlines

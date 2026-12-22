@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -474,3 +474,55 @@ def test_dropped_kill_capability_preserves_root_and_checks_owner(monkeypatch):
         admission.terminate_sessions({13000}, {})
     admission.terminate_sessions({12000}, {})
     assert ids == [0, 12000, 0] and not active
+
+
+@pytest.mark.parametrize("failure", ["verification", "publication", None])
+def test_bulk_admission_releases_barrier_without_partial_grants(settings, monkeypatch, failure):
+    users = inventory(*(f"user{n}" for n in range(65))).users
+    changed = [core.ResolvedUser(user, 12000 + n, 12000 + n) for n, user in enumerate(users)]
+    enabled = {user.username for user in users}
+    visible = set()
+    checked = []
+    releases = []
+    yields = []
+
+    def wait(seconds):
+        assert seconds > admission.ADMISSION_RETRY_SECONDS
+        assert not visible and releases[-1] == (len(checked), set())
+        yields.append(len(checked))
+
+    @contextmanager
+    def barrier():
+        try:
+            yield
+        finally:
+            releases.append((len(checked), visible.copy()))
+
+    def change(group, names, *, grant):
+        assert group == settings.server.group
+        if grant:
+            visible.update(names)
+            if failure == "publication" and names == enabled:
+                raise RuntimeError("publication")
+        else:
+            visible.difference_update(names)
+
+    def verify(path, name, shared, group):
+        assert shared and name in visible
+        checked.append(name)
+        if failure == "verification" and len(checked) == len(users):
+            raise RuntimeError("verification")
+
+    monkeypatch.setattr(membership, "admission_barrier", barrier)
+    monkeypatch.setattr(membership, "sleep", wait)
+    monkeypatch.setattr(membership, "change_login_group", change)
+    monkeypatch.setattr(membership, "verify_command", verify)
+    monkeypatch.setattr(membership, "run_checked", lambda *a, **kw: None)
+    monkeypatch.setattr(core, "account_password", lambda *a: "!")
+    with pytest.raises(RuntimeError, match=failure) if failure else nullcontext():
+        membership.publish(settings, changed)
+    assert checked == [user.username for user in users]
+    assert [n for n, _ in releases[:3]] == [32, 64, 65]
+    assert yields == [32, 64]
+    assert not any(names for _, names in releases[:-1])
+    assert visible == (set() if failure else enabled)

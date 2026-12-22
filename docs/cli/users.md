@@ -53,6 +53,8 @@ Subcommands:
 - `enable`
 - `remove`
 - `key`
+- [`password`](#administrator-password-manager)
+- [`ftp`](#optional-legacy-ftp-preparation)
 
 ## `sftpwarden user show`
 
@@ -107,6 +109,8 @@ See [Named Keys](../named-keys.md) for key generation and verification.
 | Flag | Value | Default | What it does |
 | --- | --- | --- | --- |
 | `--public-key` | `TEXT` | none | Adds an SSH public key. The value can be literal OpenSSH public key text or a path to a public key file. May be passed multiple times. |
+| `--password-file` | Path | none | Read from a protected file. Keep it separate from the manager master. |
+| `--master-file` | Path | none | Unlock this context for a managed change with a protected file. |
 | `--password` | `TEXT` | none | Plaintext password to hash before saving. Avoid shell history exposure in production. |
 | `--password-hash` | `TEXT` | none | Precomputed `sha512crypt` hash to store. Treat it as sensitive; command arguments can be visible to other processes. |
 | `--shared-folder` | ID | none | Create an account with the deployed v3 folder's inherited path. Existing private trees require conversion. |
@@ -156,7 +160,13 @@ sftpwarden user update alice --enabled
 | Flag | Value | Default | What it does |
 | --- | --- | --- | --- |
 | `--public-key` | `TEXT` | unchanged | Replaces the user's public keys. May be passed multiple times. |
+| `--password-file` | Path | none | Read from a protected file. Keep it separate from the manager master. |
+| `--master-file` | Path | none | Unlock this context for a managed change with a protected file. |
 | `--password` | `TEXT` | unchanged | Plaintext password to hash before saving. |
+| `--allow-sftp-password` | Flag | false | Promote an FTP-only password after review. SSH policy still applies. |
+| `--private-folder` | Flag | false | Assign a new private root to a detached user. |
+| `--dry-run`, `--json` | Flags | false | Preview a private assignment and request structured output. |
+| `--revision` | Text | none | Bind assignment to the reviewed revision. |
 | `--password-hash` | `TEXT` | unchanged | Replacement precomputed password hash. |
 | `--upload-dir` | relative path | unchanged | Replacement upload directory. |
 | `--comment` | `TEXT` | unchanged | Replacement operator note. Comment-only changes do not refresh runtime. |
@@ -253,7 +263,7 @@ their local files. To erase retained shared data, use the separate
 
 ## Administrator password manager
 
-The 1.5 development CLI offers a separate manager for each context. Use
+The 1.5 CLI offers a separate manager for each context. Use
 `--context NAME` on the commands below. The destination administrator needs
 access to the private store and a valid unlock method. An SFTP login or
 database password alone grants no access. Each user has one password scope.
@@ -299,9 +309,16 @@ sealed, makes any prior value unavailable. Follow the normal refresh or
 deployment workflow after a password change. Check delivery before relying
 on the new value.
 
+A manager is shared by administrators of one context. A second context
+using the same database still has a separate manager. Keep the one-time
+code outside ordinary backups. Inspect and revoke remembered devices when
+access changes. Disabling preserves encrypted entries. Permanent deletion
+does not erase older backups. See [setup](init.md) for unattended enrollment
+and [upgrade](upgrade.md) for populating existing accounts.
+
 ## Optional legacy FTP preparation
 
-SFTP remains recommended. Configure the [transport](../configuration.md#optional-ftp-transport)
+SFTP remains recommended. Review [client and network requirements](../legacy-ftp.md). Configure the [transport](../configuration.md#optional-ftp-transport)
 and deploy explicitly. A saved preference cannot start the
 [optional runtime listener](../security.md#legacy-ftp-in-the-15-runtime).
 Preview, apply and status output warn when the selected transport is plain FTP.

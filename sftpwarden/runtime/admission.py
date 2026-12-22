@@ -19,6 +19,7 @@ from sftpwarden.utils.errors import RuntimeError
 linux: ModuleType = os
 signals: ModuleType = signal
 SESSION = Path("/usr/lib/ssh/sshd-session")
+ADMISSION_RETRY_SECONDS = 0.01
 SHARED_COMMAND = "internal-sftp -W -d / -u 0007 -P setstat,fsetstat,lsetstat,symlink,hardlink"
 
 
@@ -82,7 +83,7 @@ def admission_barrier() -> Iterator[None]:
             except BlockingIOError:
                 if time.monotonic() >= deadline:
                     raise RuntimeError("Admission lock deadline exceeded.") from None
-                time.sleep(0.01)
+                time.sleep(ADMISSION_RETRY_SECONDS)
         yield
     finally:
         os.close(fd)

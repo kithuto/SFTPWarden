@@ -10,7 +10,8 @@ restrict the networks that can reach it and make a verified backup.
 
 ## Legacy FTP in the 1.5 runtime
 
-Use SFTP whenever possible. The development runtime includes vsftpd for
+Use SFTP whenever possible. Follow the [compatibility guide](legacy-ftp.md)
+before opening any additional ports. The 1.5 runtime includes vsftpd for
 legacy clients, disabled by default. Use the managed CLI to publish ports,
 mount TLS material and complete global credential delivery.
 Select one transport explicitly. Plain FTP exposes **passwords and file data**
@@ -82,7 +83,7 @@ and [secret management](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_M
 
 - Users and secrets are not baked into Docker images.
 - Plaintext passwords are rejected in provider data.
-- The 1.5 development [password manager](cli/users.md#administrator-password-manager)
+- The 1.5 [password manager](cli/users.md#administrator-password-manager)
   holds a separate recoverable copy for administrator-issued passwords.
   The provider verifier remains the login authority. Protect the management
   host, its SSH credentials and cluster permissions independently.
@@ -154,7 +155,7 @@ by the user.
 
 ## Shared SFTP storage
 
-The 1.5 development runtime places new shared chroots under
+The 1.5 runtime places new shared chroots under
 `<data_dir>/.shared/<id>`. Use a dedicated Linux filesystem that enforces
 numeric ownership, group permissions and setgid inheritance. The data root
 and its ancestors must belong to root and deny group and other writes.
@@ -215,14 +216,14 @@ sftp -o PubkeyAuthentication=no -o PreferredAuthentications=password \
 Adapt the address and port for your server. `auth.recommended` is descriptive
 metadata; `auth.allow_password` is the setting that disables password access.
 
-In schema v2, disabled or expired keys are not written to `authorized_keys`.
+In schemas v2 and v3, disabled or expired keys are not written to `authorized_keys`.
 Expiring keys include OpenSSH's UTC `expiry-time` option. A disabled user has no
-installed key authorizations. Revocation applies to new authentications; see
+installed key authorizations. On 1.5 revocation denies new authentication and closes affected live sessions. See
 [existing-session handling](named-keys.md#revocation-and-expiry).
 The runtime writes only active keys and keeps OpenSSH `restrict` options on every
 line. Schema v1 `public_keys` remains supported for simple key-only deployments.
 
-Named key controls in schema v2 are operator-facing and auditable:
+Named key controls in schemas v2 and v3 are operator-facing and auditable:
 
 - key names must match `^[a-z][a-z0-9._-]{0,63}$`;
 - fingerprints are derived from the public key and validated when present;

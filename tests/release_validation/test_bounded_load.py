@@ -348,3 +348,177 @@ print(json.dumps({'processes': len(rows),
             sort_keys=True,
         ),
     )
+
+
+def mixed_transfers(server, accounts, tls, iteration):
+    """Time simultaneous authentication separately from bidirectional transfers."""
+    import io
+    import struct
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from .shared_client import Channel, word
+    from .test_shared_runtime import start_probe
+
+    ftp = start_probe(server, tls)
+    count = len(accounts)
+    ready = Barrier(count, timeout=12)
+    authenticated = Barrier(count, timeout=12)
+    size = 256 * 1024
+
+    def transfer(index):
+        name = accounts[index]
+        home = "/incoming/data" if server.users[name].get("shared_folder") else "/upload"
+        path = f"{home}/transfer-{iteration}-{index}"
+        payload = os.urandom(size)
+        ready.wait()
+        started = time.monotonic()
+        client = Channel(server.port, name, server.key) if index < count // 2 else ftp(name)
+        try:
+            login = time.monotonic() - started
+            authenticated.wait()
+            start = time.monotonic()
+            if isinstance(client, Channel):
+                chunk = 32768
+                handle = client.open(path, write=True)
+                for offset in range(0, size, chunk):
+                    client.write(handle, payload[offset : offset + chunk], offset)
+                client.request(4, handle)
+                handle = client.open(path)
+                received = b"".join(
+                    client.request(5, handle, struct.pack(">Q", offset) + word(chunk))
+                    for offset in range(0, size, chunk)
+                )
+                client.request(4, handle)
+            else:
+                client.storbinary("STOR " + path, io.BytesIO(payload))
+                result = io.BytesIO()
+                client.retrbinary("RETR " + path, result.write)
+                received = result.getvalue()
+            if received != payload:
+                pytest.fail("Incorrect mixed-workload transfer contents.")
+            return started, login, start, time.monotonic()
+        finally:
+            client.close()
+
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        timings = list(pool.map(transfer, range(count), timeout=75))
+    login = max(row[0] + row[1] for row in timings) - min(row[0] for row in timings)
+    duration = max(row[3] for row in timings) - min(row[2] for row in timings)
+    assert login <= 10 and duration <= 60
+    return dict(login_seconds=login, transfer_seconds=duration, mib_per_second=10 / duration)
+
+
+@pytest.mark.parametrize("tls", [False, True], ids=["ftp", "ftps"])
+def test_mixed_inventory_and_recovery(
+    policy_image, tmp_path, cleanup_stack, unique_name, record_property, tls
+):
+    """V18 with real private and shared clients and cgroup v2 lifetime peaks."""
+    from .test_shared_runtime import SharedRuntime
+
+    server = SharedRuntime(
+        policy_image,
+        tmp_path,
+        cleanup_stack,
+        unique_name,
+        tls=tls,
+        sync_interval=INTERVAL,
+        passive_ports=32,
+    )
+    template = server.users["carol"]
+    public_keys = template["keys"] + [
+        dict(name=name, public_key=generate_keypair(tmp_path / name)[1])
+        for name in ("spare", "third")
+    ]
+    for user in server.users.values():
+        user["keys"] = public_keys
+    names = [f"load{i:04}" for i in range(TRANSFER_COUNT)]
+    reports = []
+    probe = (
+        "from sftpwarden.runtime.execution import execute_pass; "
+        "print(execute_pass('/inputs/config.yaml'))"
+    )
+
+    def reconcile(count):
+        started = time.monotonic()
+        server.publish()
+
+        def converged():
+            state = server.state()
+            return (
+                not state["pending"]
+                and len(state["users"]) == count
+                and state["users"]["dave"]["disabled"] == server.users["dave"]["disabled"]
+            )
+
+        eventually(
+            converged,
+            timeout_seconds=CONVERGENCE_SECONDS,
+            interval_seconds=0.25,
+            description=f"V18 convergence for {count} accounts",
+        )
+        elapsed = time.monotonic() - started
+        assert elapsed <= CONVERGENCE_SECONDS
+        return elapsed
+
+    def idle():
+        return (
+            server.exec(
+                "python",
+                "-c",
+                "from pathlib import Path; import json,sys; "
+                "from sftpwarden.runtime.folder_review import sessions; "
+                "d=Path('/var/lib/sftpwarden'); "
+                "users=json.loads((d/'state.json').read_bytes())['users']; "
+                "sys.exit(bool(sessions(d,{u['uid'] for u in users.values()})))",
+                check=False,
+            ).returncode
+            == 0
+        )
+
+    for count in (100, 1000):
+        for i in range(len(server.users) - 4, count - 4):
+            name = f"load{i:04}"
+            server.users[name] = dict(template, username=name)
+            if i % 2:
+                server.users[name]["shared_folder"] = "acme"
+        for cycle in range(4):
+            server.users["dave"]["disabled"] = cycle % 2 == 0
+            elapsed = reconcile(count)
+            started = time.monotonic()
+            assert "No user changes" in server.exec("python", "-c", probe).stdout
+            noop = time.monotonic() - started
+            assert noop < INTERVAL
+            transfers = mixed_transfers(server, names, tls, cycle)
+            eventually(
+                idle, timeout_seconds=5, interval_seconds=0.25, description="no orphaned sessions"
+            )
+            reports.append(
+                dict(
+                    accounts=count,
+                    warmup=cycle == 0,
+                    convergence_seconds=elapsed,
+                    noop_seconds=noop,
+                    **transfers,
+                )
+            )
+
+        provider = server.inputs / "users.yaml"
+        provider.unlink()
+        eventually(
+            lambda: server.exec("python", "-c", probe, check=False).returncode != 0,
+            timeout_seconds=CONVERGENCE_SECONDS,
+            description="missing provider refused",
+        )
+        server.channel(names[0]).close()
+        server.users["dave"]["disabled"] = True
+        reports[-1]["recovery_seconds"] = reconcile(count)
+        server.ready()
+        eventually(
+            idle, timeout_seconds=5, interval_seconds=0.25, description="no orphans after recovery"
+        )
+    peaks = server.exec("cat", "/sys/fs/cgroup/memory.peak", "/sys/fs/cgroup/pids.peak")
+    memory, tasks = map(int, peaks.stdout.split())
+    evidence = dict(samples=reports, memory_bytes=memory, tasks=tasks)
+    record_property("mixed_load", json.dumps(evidence, sort_keys=True))
+    assert memory <= 256 * 1024 * 1024 and tasks <= 128, evidence

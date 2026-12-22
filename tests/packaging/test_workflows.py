@@ -580,6 +580,18 @@ def test_external_groups_reuse_verified_images_and_do_not_serialize_clusters() -
     assert "release_artifacts.py verify candidate-images" in commands
     assert "docker load" in commands
     assert 'run_release_gates.py "$GROUP"' in commands
+    historical = next(
+        step for step in external["steps"] if "sftpwarden==1.4.3" in step.get("run", "")
+    )
+    assert historical["if"] == "matrix.group == 'recovery'"
+    script = historical["run"]
+    assert "66cccaa4e6b367e39cd3d60644621be2c421892099b2b74567b680ddc5aff19d" in script
+    assert script.index("pip download --require-hashes") < script.index(
+        'pip install --no-index --no-deps "$legacy/sftpwarden-1.4.3-py3-none-any.whl"'
+    )
+    assert '-r "$legacy/reader.txt"' in script
+    assert 'test -x "$SFTPWARDEN_LEGACY_PYTHON"' in commands
+    assert "not release_upgrade" in commands and "not release_legacy_reader" not in commands
 
 
 def test_external_actions_are_immutable_and_failure_gates_are_not_waived() -> None:

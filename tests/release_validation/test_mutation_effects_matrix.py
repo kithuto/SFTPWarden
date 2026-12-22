@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,7 @@ import yaml
 from sftpwarden.cli_commands.context import CONTEXT_FIELD_COMMANDS
 from sftpwarden.utils.constants import PROJECT_CONFIG_PATHS
 
-from .conftest import ReleaseCli, assert_ok
+from .conftest import CleanupStack, ReleaseCli, assert_failed, assert_ok
 
 CONFIG_MUTATION_VALUES: dict[str, tuple[str, Any]] = {
     "version": ("1", 1),
@@ -395,3 +396,88 @@ def _format_expected_value(value: Any) -> str:
 
 def _normalized_output(output: str) -> str:
     return " ".join(output.split())
+
+
+@pytest.mark.release_validation
+def test_shared_and_legacy_preferences(cli: ReleaseCli, tmp_path: Path) -> None:
+    root = tmp_path / "team"
+    assert_ok(cli.run("init", "--no-password-manager", "team", "--root", root, "--yes"))
+    config = root / "sftpwarden.yaml"
+    create = ["folder", "create", "acme", "--shared", "--upload-dir", "upload"]
+    before = config.read_bytes()
+    assert_ok(cli.run(*create, "--dry-run"))
+    assert config.read_bytes() == before
+    assert_ok(cli.run(*create))
+    assert yaml.safe_load(config.read_bytes())["shared_folders"]["acme"]["upload_dir"] == "upload"
+    before = config.read_bytes()
+    assert_failed(cli.run(*create))
+    activate = [
+        "config",
+        "ftp",
+        "--transport",
+        "plain",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "30210",
+        "--passive-min-port",
+        "30211",
+        "--passive-max-port",
+        "30226",
+        "--advertised-address",
+        "127.0.0.1",
+        "--yes",
+    ]
+    assert_failed(cli.run(*activate))
+    assert config.read_bytes() == before
+    assert_ok(cli.run(*activate, "--accept-plain-ftp"))
+    ftp = yaml.safe_load(config.read_bytes())["ftp"]
+    assert ftp["transport"] == "plain" and ftp["port"] == 30210
+    assert_ok(cli.run("config", "ftp", "--transport", "off", "--yes"))
+    assert yaml.safe_load(config.read_bytes()).get("ftp", {}).get("transport", "off") == "off"
+
+
+@pytest.mark.release_validation
+def test_managed_password_lifecycle(
+    cli: ReleaseCli, tmp_path: Path, cleanup_stack: CleanupStack
+) -> None:
+    """Prove opt-in, sealing, safe noninteractive refusal and stable account identity."""
+    root = tmp_path / "managed"
+    master, password, code = (tmp_path / name for name in ("master", "issued", "recovery"))
+    for path in (master, password):
+        path.touch(mode=0o600)
+        path.write_text(secrets.token_urlsafe(24))
+
+    def run(*args, fail=False):
+        result = cli.run(*args)
+        if any(
+            path.exists() and path.read_text().strip() in result.output
+            for path in (master, password, code)
+        ):
+            pytest.fail("A protected input or recovery code appeared in CLI output.")
+        (assert_failed if fail else assert_ok)(result)
+        return result.output
+
+    unlock = ("--master-file", master)
+    manager = ("context", "password-manager")
+    status = ("user", "password", "status", "alice", "--json")
+    run("init", "managed", "--root", root, "--yes", *unlock, "--recovery-out", code)
+    assert code.stat().st_size > 0
+    run("user", "create", "alice", "--password-file", password, *unlock, "--no-refresh")
+    source = root / "users.yaml"
+    before = source.read_bytes()
+    identity = yaml.safe_load(before)["users"][0]["account_id"]
+    assert identity and json.loads(run(*status))["availability"] == "current"
+    run("user", "password", "show", "alice", fail=True)
+    run(*manager, "unlock", "--master-file", password, fail=True)
+    run(*manager, "disable", *unlock)
+    run(*manager, "enable", *unlock)
+    if source.read_bytes() != before:
+        pytest.fail("Manager sealing modified the active provider.")
+    assert json.loads(run(*status))["availability"] == "current"
+    password.write_text(secrets.token_urlsafe(24))
+    run("user", "update", "alice", "--password-file", password, *unlock, "--no-refresh")
+    if source.read_bytes() == before:
+        pytest.fail("Password replacement did not update the provider.")
+    assert yaml.safe_load(source.read_bytes())["users"][0]["account_id"] == identity
+    assert json.loads(run(*status))["availability"] == "current"

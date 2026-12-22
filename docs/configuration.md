@@ -790,6 +790,19 @@ sftpwarden validate --config sftpwarden.yaml --json
 CI should validate every example config before release.
 
 
+## Shared folder definitions
+
+The project owns `shared_folders`, a mapping that defaults to empty. Use
+[folder commands](shared-folders.md) to create and deploy a definition
+before assigning users. Invalid references prevent application. A provider
+edit cannot convert a private tree with existing files.
+
+| Field | Type and default | Constraint |
+| --- | --- | --- |
+| Mapping key | Required string | `[a-z][a-z0-9_-]{0,62}`. Use the same ID in CLI commands. |
+| `upload_dir` | Required string | Relative path up to 255 characters. Use printable components with no traversal, surrounding whitespace, trailing dot, colon or backslash. |
+| `generation` | Optional string, absent | Managed 32-character lowercase hexadecimal value on reuse. A reference to a destroyed generation cannot join its replacement. |
+
 ## Optional FTP transport
 
 SFTP is recommended. Only enable one legacy transport when a partner requires
@@ -802,6 +815,23 @@ sftpwarden config ftp --transport explicit_tls --host 0.0.0.0 --port 30210 \
   --advertised-address files.example.org \
   --certificate-ref /srv/tls/tls.crt --private-key-ref /srv/tls/tls.key --dry-run
 ```
+
+The project owns these settings under `ftp`. Save them together using
+[config ftp](legacy-ftp.md) and deploy. The runtime checks the deployed
+configuration and mounted material before accepting clients. Invalid input
+blocks activation. Check health and the actual listener before retrying.
+
+| Field | Type and default | Constraint |
+| --- | --- | --- |
+| `transport` | String, `off` | `off`, `plain` or `explicit_tls`. Confirm plain FTP risk separately. |
+| `enable_for_all_users` | Boolean, false | Select every eligible account. Missing credentials block global activation. |
+| `host` | String, unset | Required when enabled. Use one literal IPv4 or IPv6 bind address. |
+| `advertised_address` | String, unset | Required reachable IP or DNS name in that family. |
+| `port` | Integer, unset | Required control port from 1 through 65535. Keep it separate from SFTP and data ports. |
+| `passive_min_port`, `passive_max_port` | Integers, unset | Required inclusive ordered range within 1 through 65535. Exclude SSH and published SFTP ports. |
+| `tls` | Mapping, unset | Required only for `explicit_tls` and forbidden otherwise. |
+| `tls.certificate_ref`, `tls.private_key_ref` | Required strings inside `tls` | Absolute host paths or Secret names. Never embed PEM data. |
+| `tls.recovery_certificate_sha256` | Optional string, unset | Approved recovery fingerprint only, as described below. |
 
 Compose uses files on the service host, including over SSH. Mounts are
 read-only. Use root-owned files with a private key mode of 0600. Recreate

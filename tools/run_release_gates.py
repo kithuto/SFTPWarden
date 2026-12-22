@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections import Counter
 from pathlib import Path
@@ -13,7 +14,6 @@ EXTERNAL_GROUPS = {
     "policy": {
         "test_auth_policy.py",
         "test_shared_runtime.py",
-        "test_folder_maintenance.py",
         "test_malformed_public_key.py",
         "test_invalid_file_policy.py",
         "test_identity_safety.py",
@@ -48,6 +48,8 @@ EXTERNAL_GROUPS = {
         "test_readonly_runtime.py",
     },
     "recovery": {
+        "legacy_143_migration.py",
+        "test_folder_maintenance.py",
         "test_external_runtime_recovery.py",
         "test_fresh_recovery.py",
         "test_database_restore.py",
@@ -59,6 +61,10 @@ GROUPS = ("contracts", "load", "cluster", *EXTERNAL_GROUPS)
 
 def group_for(path: Path, markers: set[str]) -> str:
     """Assign each collected case exactly once; unknown external cases block CI."""
+    if path.name == "legacy_143_migration.py" and (
+        "release_upgrade" in markers or not {"release_legacy_reader", "release_external"} <= markers
+    ):
+        raise ValueError("The portable 1.4.3 matrix must run on both architectures.")
     if markers & {"release_kubernetes", "release_helm"}:
         return "cluster"
     if "release_external" not in markers:
@@ -84,13 +90,28 @@ class Selection:
         """Validate every case before retaining this group's independent selection."""
         selected, deselected = [], []
         counts: Counter[str] = Counter()
+        seen: set[str] = set()
         for item in items:
+            if item.nodeid in seen:
+                raise pytest.UsageError(f"Duplicate release case: {item.nodeid}")
+            seen.add(item.nodeid)
             try:
                 group = group_for(Path(item.path), {mark.name for mark in item.iter_markers()})
             except ValueError as exc:
                 raise pytest.UsageError(str(exc)) from None
             counts[group] += 1
             (selected if group == self.group else deselected).append(item)
+        if self.group == "recovery" and os.environ.get("SFTPWARDEN_LEGACY_PYTHON"):
+            expected = {
+                f"test_installed_migration[{version}-{provider}]"
+                for version in (1, 2)
+                for provider in ("yaml", "csv", "sqlite")
+            }
+            actual = {
+                item.name for item in selected if Path(item.path).name == "legacy_143_migration.py"
+            }
+            if expected - actual:
+                raise pytest.UsageError(f"Missing portable migrations: {sorted(expected - actual)}")
         if not selected:
             raise pytest.UsageError(f"No release cases selected for {self.group}.")
         reporter = config.pluginmanager.getplugin("terminalreporter")
@@ -105,8 +126,11 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("group", choices=GROUPS)
     args, pytest_args = parser.parse_known_args()
+    paths = ["tests/release_validation"]
+    if args.group == "recovery" and os.environ.get("SFTPWARDEN_LEGACY_PYTHON"):
+        paths.extend(["-o", "python_files=test_*.py *_test.py legacy_143_migration.py"])
     return pytest.main(
-        ["tests/release_validation", "--run-release-validation", "--durations=20", *pytest_args],
+        [*paths, "--run-release-validation", "--durations=20", *pytest_args],
         plugins=[Selection(args.group)],
     )
 

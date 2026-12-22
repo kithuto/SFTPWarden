@@ -4,5 +4,5 @@ description: Kubernetes deployment chart for the SFTPWarden OpenSSH runtime
 type: application
 annotations:
   sftpwarden.io/reader: provider-v3-recovery-v3
-version: 1.4.3
-appVersion: "1.4.3"
+version: 1.5.0
+appVersion: "1.5.0"

@@ -2,7 +2,9 @@
 
 Use this reference to look up a command's arguments, options and effects.
 For an end-to-end first deployment, follow [Getting Started](getting-started.md).
-For task-based procedures, use [Operations](operations.md).
+For task-based procedures, use [Operations](operations.md),
+[shared folders](shared-folders.md), [password management](cli/users.md#administrator-password-manager)
+and [legacy FTP](legacy-ftp.md).
 
 ## How To Read Commands
 

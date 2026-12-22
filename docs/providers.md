@@ -474,12 +474,28 @@ MongoDB gain the optional field through normal managed edits.
 
 ## Schema v3 access policy
 
-The 1.5 development build supports new shared SFTP roots and detached
-accounts. Use disposable environments during development. Existing
+Schema v3 supports [shared SFTP roots](shared-folders.md) and detached
+accounts. Existing
 private trees require a [reviewed conversion](cli-reference.md#shared-folder-maintenance).
 Only enable [legacy FTP](security.md#legacy-ftp-in-the-15-runtime) for compatibility.
 SFTP remains recommended.
 Plain FTP exposes passwords and data in transit.
+
+The provider owns these account fields. Use the CLI to preserve identity
+and scope across updates. Deliver the provider and apply the change before
+testing access. Invalid snapshots keep the last applied policy in place.
+
+| Field | Type and default | Rule |
+| --- | --- | --- |
+| `account_id` | String, absent on older records | Unique 32-character lowercase hexadecimal ID across the provider. Supported in v1, v2 and v3. Never reuse it for a replacement account. |
+| `shared_folder` | String, unset | A deployed folder ID or its managed `@` generation reference. Omit the private upload path. |
+| `detached` | Boolean, false | Requires a disabled account with neither shared assignment nor private upload path. Reassign before enabling. |
+| `ftp_enabled` | Boolean, false | Individual preference. Global selection takes precedence. Neither starts a listener. |
+| `password_scope` | String, unset | `account` for a general verifier or `ftp_only` for an isolated one. A key alone needs neither. |
+| `ftp_password_hash` | String, unset | FTP-only verifier with `ftp_only` scope and no `password_hash`. Protected separately in SQL. |
+
+Except for `account_id`, these fields require v3. See
+[legacy compatibility](legacy-ftp.md) for admission and password handling.
 
 A private project needs no additional settings. This project fragment
 defines one shared root and leaves the FTP listener off.

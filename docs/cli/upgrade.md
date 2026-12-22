@@ -1,5 +1,12 @@
 # Upgrade
 
+**Session behavior changes in 1.5.** Applying a credential revocation
+disconnects sessions using that credential, including open file handles.
+Disabling an account or changing its root closes all its sessions. A failed
+identity or termination check can stop the entire runtime. Schedule changes
+with clients and [check partial files](../operations.md) before resuming.
+Review [compatibility and rollback](../support-matrix.md) before migration.
+
 On the transition to 1.5, review the password manager choice for each
 context. Unattended updates can leave setup pending while servers continue
 running. After an external installer, complete pending setup interactively

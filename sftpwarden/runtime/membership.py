@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from time import sleep
 
 from sftpwarden.config import SFTPWardenConfig
 from sftpwarden.runtime import core, gate
 from sftpwarden.runtime.admission import (
+    ADMISSION_RETRY_SECONDS,
     admission_barrier,
     terminate_sessions,
     verify_command,
@@ -20,6 +22,8 @@ from sftpwarden.system.commands import run_checked
 from sftpwarden.users import ProviderUsers, SFTPUser
 from sftpwarden.users.policy import folder_id
 from sftpwarden.utils.errors import RuntimeError
+
+VERIFY_BATCH_SIZE = 32
 
 
 def group_members(name: str) -> set[str]:
@@ -82,8 +86,6 @@ def stage_account(
         core.run_command(
             ["usermod", "-G", group, "-d", home, "-s", "/sbin/nologin", "-p", "!", name]
         )
-    elif group:
-        core.run_command(["usermod", "-G", group, name])
     if core.pwd is None or core.grp is None:
         raise RuntimeError("Cannot verify managed account.")
     account = core.pwd.getpwnam(name)
@@ -112,13 +114,32 @@ def publish(config: SFTPWardenConfig, changed: list[core.ResolvedUser]) -> None:
         fallback_suggestion="Repair account policy and retry.",
         private_output=True,
     )
-    change_login_group(config.server.group, enabled, grant=True)
-    for member in changed:
-        user = member.spec
-        if not user.disabled:
-            verify_command(
-                core.SSHD_CONFIG_PATH, user.username, bool(user.shared_folder), config.server.group
-            )
+    # sshd -T must see real group membership. Keep the temporary grant inside
+    # the barrier and remove it before the supervisor can inspect the next batch.
+    group = config.server.group
+    active = [item.spec for item in changed if not item.spec.disabled]
+    for offset in range(0, len(active), VERIFY_BATCH_SIZE):
+        if offset:
+            # A nonblocking flock waiter polls. Immediate reacquisition can
+            # starve the supervisor across many individually short batches.
+            sleep(2 * ADMISSION_RETRY_SECONDS)
+        batch = active[offset : offset + VERIFY_BATCH_SIZE]
+        names = {user.username for user in batch}
+        with admission_barrier():
+            try:
+                change_login_group(group, names, grant=True)
+                for user in batch:
+                    verify_command(
+                        core.SSHD_CONFIG_PATH, user.username, bool(user.shared_folder), group
+                    )
+            finally:
+                change_login_group(group, names, grant=False)
+    with admission_barrier():
+        try:
+            change_login_group(group, enabled, grant=True)
+        except BaseException:
+            change_login_group(group, enabled, grant=False)
+            raise
 
 
 def apply_membership(
@@ -168,44 +189,50 @@ def apply_membership(
     with admission_barrier():
         core.ensure_group(config.server.group)
         change_login_group(config.server.group, names, grant=False)
-        try:
-            revoked = {
-                u.uid
-                for n, u in target.items()
-                if n in previous.users
-                and (
-                    u.spec.disabled
-                    or pending.users[n].shared_folder != previous.users[n].shared_folder
-                    or (previous.pending and previous.users[n].applied_fingerprint is None)
-                )
-            }
-            terminate_sessions(revoked, read_json(path.parent / "lifecycle.json").get("sshd", {}))
-            verify_session_binary()
-            for folder in folders.values():
-                core.ensure_group(folder.group, folder.gid)
-            prepare_shared(Path(config.server.data_dir), folders, inspect=True)
-            new = []
-            for name, item in target.items():
-                if not item.spec.shared_folder and not item.spec.detached and name in desired:
-                    core.ensure_directories(config, item)
-                if not core.user_exists(name):
-                    new.append(item)
-            if new:
-                core.create_locked_accounts(config, new, stage_only=True)
-            for item in target.values():
-                stage_account(config, item, folders, new=item in new)
-            publish(config, list(target.values()))
-            for name, item in target.items():
-                pending.users[name] = replace(
-                    pending.users[name],
-                    disabled=item.spec.disabled,
-                    applied_fingerprint=core.applied_user_fingerprint(item),
-                )
-            for folder in folders.values():
-                folder.pending = False
-            pending.pending = False
-            pending.fingerprint = plan.fingerprint
-        except BaseException:
-            change_login_group(config.server.group, names, grant=False)
-            raise
+        revoked = {
+            u.uid
+            for n, u in target.items()
+            if n in previous.users
+            and (
+                u.spec.disabled
+                or pending.users[n].shared_folder != previous.users[n].shared_folder
+                or (previous.pending and previous.users[n].applied_fingerprint is None)
+            )
+        }
+        terminate_sessions(revoked, read_json(path.parent / "lifecycle.json").get("sshd", {}))
+    # Both authenticators require the login group. While it is withdrawn,
+    # expensive account and filesystem work needs only the runtime writer lock.
+    verify_session_binary()
+    for folder in folders.values():
+        core.ensure_group(folder.group, folder.gid)
+    prepare_shared(Path(config.server.data_dir), folders, inspect=True)
+    new = []
+    for name, item in target.items():
+        if not item.spec.shared_folder and not item.spec.detached and name in desired:
+            core.ensure_directories(config, item)
+        if not core.user_exists(name):
+            new.append(item)
+    new_names = {item.spec.username for item in new}
+    if new:
+        core.create_locked_accounts(config, new, stage_only=True)
+        additions: dict[str, set[str]] = {}
+        for item in new:
+            if item.spec.shared_folder and not item.spec.disabled:
+                group = folders[folder_id(config, item.spec.shared_folder)].group
+                additions.setdefault(group, set()).add(item.spec.username)
+        for group, members in additions.items():
+            change_login_group(group, members, grant=True)
+    for item in target.values():
+        stage_account(config, item, folders, new=item.spec.username in new_names)
+    publish(config, list(target.values()))
+    for name, item in target.items():
+        pending.users[name] = replace(
+            pending.users[name],
+            disabled=item.spec.disabled,
+            applied_fingerprint=core.applied_user_fingerprint(item),
+        )
+    for folder in folders.values():
+        folder.pending = False
+    pending.pending = False
+    pending.fingerprint = plan.fingerprint
     gate.finish(config, pending, candidate)

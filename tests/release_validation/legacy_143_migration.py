@@ -14,7 +14,7 @@ from sftpwarden.services.restore_existing import verify_safety_archive
 pytestmark = [
     pytest.mark.release_validation,
     pytest.mark.release_external,
-    pytest.mark.release_upgrade,
+    pytest.mark.release_legacy_reader,
 ]
 
 LEGACY = """

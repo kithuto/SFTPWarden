@@ -159,6 +159,25 @@ compatibility fields and `auth.recommended` have the effects described in
 
 For detailed meaning of each field, see [Configuration](../configuration.md).
 
+## `sftpwarden config ftp`
+
+Configure a single [optional legacy service](../legacy-ftp.md) for a
+context. Specify `--context NAME` or `--config PATH` to select the project.
+Preview with `--dry-run --json`. Saving requires an explicit deployment
+before listeners or ports change. Review the [field constraints](../configuration.md#optional-ftp-transport).
+
+| Option | Value and effect |
+| --- | --- |
+| `--transport` | `off`, `plain` or `explicit_tls`. Select explicitly in automation. Interactive activation prompts again. |
+| `--host`, `--advertised-address` | Bind IP and client-facing IP or DNS name. |
+| `--port`, `--passive-min-port`, `--passive-max-port` | Control port and inclusive data port range. |
+| `--certificate-ref`, `--private-key-ref` | File paths or existing Secret names for explicit FTPS. |
+| `--accept-recovery-certificate` | Approve a reviewed replacement leaf fingerprint for recovery. |
+| `--yes`, `--accept-plain-ftp` | Ordinary confirmation and separate acceptance of plaintext exposure. |
+
+Use `config ftp.enable_for_all_users true --dry-run --json` to check global
+selection separately. Individual preferences live in the provider.
+
 ## `sftpwarden config show`
 
 Shows global CLI configuration stored under `~/.sftpwarden/config.toml`.

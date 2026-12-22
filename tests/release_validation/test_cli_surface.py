@@ -67,6 +67,23 @@ def _registered_group_name(group: Any) -> str:
 
 
 PUBLIC_HELP_COMMANDS = public_cli_commands_from_code()
+ACCESS_COMMANDS = [
+    command
+    for command in PUBLIC_HELP_COMMANDS
+    if command[:1] == ["folder"]
+    or command[:2]
+    in (["config", "ftp"], ["user", "ftp"], ["user", "password"], ["context", "password-manager"])
+]
+
+
+@pytest.mark.release_validation
+@pytest.mark.parametrize("command", ACCESS_COMMANDS, ids=" ".join)
+def test_access_commands_reject_unknown_options(cli: ReleaseCli, command: list[str]) -> None:
+    result = cli.run(*command, "--invalid-release-option")
+    assert_failed(result)
+    assert_no_traceback(result)
+
+
 PROJECT_CONFIG_PATH_SET = set(PROJECT_CONFIG_PATHS)
 CONTEXT_FIELD_COMMAND_SET = set(CONTEXT_FIELD_COMMANDS)
 
