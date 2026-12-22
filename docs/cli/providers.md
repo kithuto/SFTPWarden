@@ -28,8 +28,23 @@ Subcommands:
 - `import`
 - `copy`
 - `schema show`
+- `schema prepare-identity`
 - `schema migrate`
 - `keys migrate`
+
+## `sftpwarden provider schema prepare-identity`
+
+Prepare the optional SQL identity column when automatic preparation could
+not add it. Back up the database, check write permissions and preview with
+`--dry-run`. Use `--context NAME` to select the destination. Confirm the
+column change interactively or supply `--yes` after review. The schema
+version stays unchanged. Check [identity preparation](../providers.md#account-identity-in-all-user-schemas)
+separately for legacy YAML and read-only sources.
+
+Import and copy validate new grants against the destination's running
+transport and folder definitions. If a mixed change is blocked, apply any
+urgent revocations separately. Deploy the reviewed configuration and repeat
+the transfer preview before retrying.
 
 ## `sftpwarden provider export`
 

@@ -146,6 +146,18 @@ def build_ssh_delivery_project(
     )
     if ftp:
         config.ftp, verifier = ftp
+        if config.ftp.tls:
+            from types import SimpleNamespace
+
+            from .test_shared_runtime import SharedRuntime
+
+            (remote / "tls").mkdir(mode=0o700)
+            SharedRuntime.certificate(
+                SimpleNamespace(
+                    work=remote, cleanup=cleanup_stack, name=server.name, image=policy_image
+                ),
+                "127.0.0.1",
+            )
         users.users[0].password_scope = "ftp_only"  # noqa: S105
         users.users[0].ftp_password_hash = verifier
         users.users[0].ftp_enabled = True
@@ -170,7 +182,10 @@ def build_ssh_delivery_project(
             model = yaml.safe_load(compose.read_text())
             model["volumes"] = {"shared-data": {}}
             runtime = model["services"]["sftpwarden"]
-            runtime["volumes"] = [v.replace("./data:", "shared-data:") for v in runtime["volumes"]]
+            runtime["volumes"] = [
+                v.replace("./data:", "shared-data:") if isinstance(v, str) else v
+                for v in runtime["volumes"]
+            ]
             compose.write_text(yaml.safe_dump(model))
         return run_external(
             ["docker", "compose", "-f", str(compose), "up", "-d", "--wait", "--wait-timeout", "90"],
@@ -373,12 +388,28 @@ def test_context_vault_over_ssh(tmp_path, monkeypatch, policy_image, cleanup_sta
     from sftpwarden.services.credentials import Issuance, credential
     from sftpwarden.services.manager_storage import manager_for
 
-    entry, _, server, _, local = build_ssh_delivery_project(
+    from .conftest import ReleaseCli
+    from .terminal import dialogue, recover_and_verify
+    from .test_ftp_delivery import listener
+
+    entry, config, server, remote, local = build_ssh_delivery_project(
         tmp_path, monkeypatch, policy_image, cleanup_stack, shared=True
     )
+    # Give subprocesses the same pinned SSH identity as the in-process adapter.
+    cli = ReleaseCli(home=tmp_path / "home", cwd=tmp_path)
+    ssh = shutil.which("ssh")
+    assert ssh
+    commands = tmp_path / "bin"
+    commands.mkdir(mode=0o700)
+    wrapper = commands / "ssh"
+    wrapper.write_text(
+        "#!/bin/sh\nexec " + shlex.join([ssh, "-F", str(tmp_path / "ssh_config")]) + ' "$@"\n'
+    )
+    wrapper.chmod(0o700)
+    cli.env["PATH"] = str(commands) + os.pathsep + cli.env["PATH"]
     m = manager_for(entry)
     master = secrets.token_urlsafe(24)
-    vault, _, _ = Vault.create(m.state.context, master)
+    vault, _, code = Vault.create(m.state.context, master)
     m.install(vault, "setup")
     assert not (local / ".sftpwarden-manager").exists()
     only = entry.model_copy(update={"config": "", "root": "", "storage": RemoteStorage.REMOTE_ONLY})
@@ -390,7 +421,26 @@ def test_context_vault_over_ssh(tmp_path, monkeypatch, policy_image, cleanup_sta
     updated = credential(account.user, hash_password(value), ftp=True)
     account.publish(updated, Issuance(second, key, value, account.users))
     first = manager_for(entry)
-    assert first.disclose(first.unlock(master), updated) == value
+    if first.disclose(first.unlock(master), updated) != value:
+        pytest.fail("The second administrator did not recover the issued value.")
+    recovery = tmp_path / "recovery"
+    recovery.touch(mode=0o600)
+    recovery.write_text(code)
+    recover_and_verify(cli, tmp_path, recovery, value, entry.name)
+    # Both deployment modes must reject a different interactive choice before mutation.
+    config.ftp = listener(30210)
+    for selected, project in ((only, remote), (entry, local)):
+        save_registry(ContextRegistry(default=entry.name, contexts={entry.name: selected}))
+        path = project / "sftpwarden.yaml"
+        write_config(path, config)
+        original = path.read_bytes()
+        dialogue(
+            cli,
+            ["deploy", "--context", entry.name],
+            [("Transport for all FTP accounts", "explicit_tls")],
+            success=False,
+        )
+        assert path.read_bytes() == original
     assert server.connect("alice").returncode == 0
 
 
@@ -923,7 +973,8 @@ def test_folder_over_ssh(tmp_path, monkeypatch, policy_image, cleanup_stack, onl
 
 
 @pytest.mark.parametrize("only", [False, True], ids=["local-sync", "remote-only"])
-def test_legacy_delivery_over_ssh(tmp_path, monkeypatch, policy_image, cleanup_stack, only):
+@pytest.mark.parametrize("tls", [False, True], ids=["ftp", "ftps"])
+def test_legacy_delivery_over_ssh(tmp_path, monkeypatch, policy_image, cleanup_stack, only, tls):
     """Revoke one live FTP grant over SSH while keeping SFTP and the listener."""
     import secrets
 
@@ -939,6 +990,11 @@ def test_legacy_delivery_over_ssh(tmp_path, monkeypatch, policy_image, cleanup_s
     port = available_ports(4)
     network = listener(port)
     network.enable_for_all_users = False
+    if tls:
+        from sftpwarden.config.access import FTPReferences
+
+        network.transport = "explicit_tls"
+        network.tls = FTPReferences(certificate_ref="tls/tls.crt", private_key_ref="tls/tls.key")
     entry, config, server, remote, local = build_ssh_delivery_project(
         tmp_path,
         monkeypatch,
@@ -948,7 +1004,7 @@ def test_legacy_delivery_over_ssh(tmp_path, monkeypatch, policy_image, cleanup_s
         ftp=(network, hash_password(password)),
     )
     original = (remote / "sftpwarden.yaml").read_bytes()
-    exchange(port, password)
+    exchange(port, password, remote / "tls/tls.crt" if tls else None)
     if only:
         entry = entry.model_copy(
             update={"config": "", "root": "", "storage": RemoteStorage.REMOTE_ONLY}

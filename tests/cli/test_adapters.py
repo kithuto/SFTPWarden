@@ -38,6 +38,9 @@ from sftpwarden.utils.dsn import build_sql_dsn
 from sftpwarden.utils.errors import SFTPWardenError
 from sftpwarden.watcher import WatcherDockerFallbackRequired, WatcherInstallMode, WatchTarget
 
+pytestmark = pytest.mark.usefixtures("capable_candidate")
+
+
 TEST_HASH = "$6$rounds=500000$saltstring$" + "A" * 86
 
 

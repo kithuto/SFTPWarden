@@ -29,6 +29,17 @@ def print_refresh_after_user_change(entry: ContextEntry) -> None:
     entry
         Context affected by a user mutation.
     """
+    advice = refresh_advice(entry)
+    if advice:
+        print_info(advice)
+        return
+    with terminal_status(f"Refreshing context {entry.name}"):
+        output = refresh_context(entry)
+    console.print(output)
+
+
+def refresh_advice(entry: ContextEntry) -> str | None:
+    """Return file delivery instructions without rendering to stdout."""
     kubernetes_config = _kubernetes_config(entry)
     if kubernetes_config:
         if kubernetes_config.provider.type in {ProviderType.YAML, ProviderType.CSV}:
@@ -36,21 +47,17 @@ def print_refresh_after_user_change(entry: ContextEntry) -> None:
             extra = "`sftpwarden kube apply`"
             if kubernetes_config.kubernetes.mode == KubernetesMode.HELM:
                 extra = "`sftpwarden helm upgrade --install`"
-            print_info(
+            return (
                 "Saved provider change locally. Kubernetes and Helm sync YAML/CSV "
                 f"providers to the provider PVC during {action}; you can also run {extra}."
             )
-            return
         if kubernetes_config.provider.type == ProviderType.SQLITE:
-            print_info(
+            return (
                 "Saved SQLite provider change locally. SQLite provider files are not copied "
                 "into Kubernetes PVCs automatically; use YAML/CSV deploy sync for declarative "
                 "file providers or a database provider for production Kubernetes."
             )
-            return
-    with terminal_status(f"Refreshing context {entry.name}"):
-        output = refresh_context(entry)
-    console.print(output)
+    return None
 
 
 def _kubernetes_config(entry: ContextEntry) -> SFTPWardenConfig | None:

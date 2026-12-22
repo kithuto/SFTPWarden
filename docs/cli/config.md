@@ -112,7 +112,16 @@ compatibility fields and `auth.recommended` have the effects described in
 | `provider.query` | text SQL query or `null` |
 | `provider.table` | SQL table name text accepted by the config validator |
 | `provider.collection` | MongoDB collection name text |
-| `provider.user_schema` | supported user schema version, currently `1` or `2` |
+| `provider.user_schema` | Integer 1, 2 or 3. New CLI projects use 3. Review forward migration explicitly. |
+| `ftp.enable_for_all_users` | Boolean, false by default. Review eligible accounts before deployment. |
+| `ftp.transport` | `off` by default, `plain` or `explicit_tls`. Prefer SFTP. |
+| `ftp.host` | Bind IPv4 or IPv6 address, unset until configured. |
+| `ftp.port` | Control port, 1–65535, unset until configured. |
+| `ftp.passive_min_port` | First passive port, 1–65535, unset until configured. |
+| `ftp.passive_max_port` | Last passive port, 1–65535, unset. Use at most 64 contiguous ports, separate from control and SSH. |
+| `ftp.advertised_address` | Client-facing IP or DNS name in the selected family, unset until configured. |
+| `ftp.tls.certificate_ref` | Certificate chain path or existing Secret name, unset. Required only for explicit FTPS. |
+| `ftp.tls.private_key_ref` | Private key path or existing Secret name, unset. Required only for explicit FTPS. |
 | `logging.level` | `debug`, `info`, `warning` or `error` |
 | `logging.format` | `json` or `text` |
 | `healthcheck.interval_seconds` | integer `>= 1` |

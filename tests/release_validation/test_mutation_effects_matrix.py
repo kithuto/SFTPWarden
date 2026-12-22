@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -125,26 +126,62 @@ def test_config_mutation_matrix_tracks_every_registered_project_path() -> None:
     assert set(CONFIG_MUTATION_VALUES) == set(PROJECT_CONFIG_PATHS)
 
 
+@pytest.fixture(scope="module")
+def project_profile(tmp_path_factory):
+    """Initialize each immutable input profile once. Copy all state into each test home."""
+    from functools import cache
+
+    @cache
+    def prepare(remote, legacy):
+        base = tmp_path_factory.mktemp("field-profile")
+        home = base / "home"
+        home.mkdir()
+        template = ReleaseCli(home=home, cwd=base)
+        args = ["--remote", "deploy@example.com:/srv/base", "--skip-checks"] if remote else []
+        if legacy:
+            args.extend(["--user-schema", "1"])
+        assert_ok(
+            template.run(
+                "init",
+                "--no-password-manager",
+                "matrix",
+                "--root",
+                base / "project",
+                "--provider",
+                "yaml",
+                "--yes",
+                *args,
+            )
+        )
+        return base
+
+    def copy(cli, root, *, remote=False, legacy=False):
+        base = prepare(remote, legacy)
+        from sftpwarden.services.manager_storage import DIRECTORY, LocalStore
+        from sftpwarden.services.password_manager import Manager
+
+        shutil.copytree(base / "project", root, ignore=shutil.ignore_patterns(DIRECTORY))
+        if not remote:
+            Manager(LocalStore(root), str(root.resolve())).disable()
+        shutil.copytree(base / "home", cli.home, dirs_exist_ok=True)
+        registry = cli.home / "contexts.toml"
+        raw = registry.read_text(encoding="utf-8")
+        registry.write_text(raw.replace(str(base / "project"), str(root)), encoding="utf-8")
+
+    return copy
+
+
 @pytest.mark.release_validation
 @pytest.mark.parametrize("path", PROJECT_CONFIG_PATHS)
 def test_config_dynamic_commands_persist_real_file_changes(
+    project_profile,
     cli: ReleaseCli,
     tmp_path: Path,
     path: str,
 ) -> None:
     """Each dynamic config command should persist the promised value in YAML."""
     root = tmp_path / path.replace(".", "_")
-    init_args: list[str | Path] = [
-        "init",
-        "--no-password-manager",
-        f"cfg-{path.replace('.', '-')}",
-        "--root",
-        root,
-        "--yes",
-    ]
-    if path == "provider.user_schema":
-        init_args.extend(["--user-schema", "1"])
-    assert_ok(cli.run(*init_args))
+    project_profile(cli, root, legacy=path == "provider.user_schema")
     config_path = root / "sftpwarden.yaml"
     raw_value, expected = CONFIG_MUTATION_VALUES[path]
     _prepare_config_for_path(config_path, path)
@@ -224,33 +261,17 @@ def test_context_registry_mutations_persist_and_remove_real_entries(
 @pytest.mark.release_validation
 @pytest.mark.parametrize("command_name", sorted(CONTEXT_FIELD_COMMANDS))
 def test_context_dynamic_field_commands_persist_registry_changes(
+    project_profile,
     cli: ReleaseCli,
     tmp_path: Path,
     command_name: str,
 ) -> None:
     """Each dynamic context field command should persist the expected registry field."""
     field = CONTEXT_FIELD_COMMANDS[command_name]
-    context_name = f"ctx-{command_name.replace('.', '-').replace('_', '-').replace('--', '-')}"
+    context_name = "matrix"
     root = tmp_path / "project"
 
-    if field.startswith("remote.") or field == "storage":
-        assert_ok(
-            cli.run(
-                "init",
-                "--no-password-manager",
-                context_name,
-                "--remote",
-                "deploy@example.com:/srv/base",
-                "--root",
-                root,
-                "--provider",
-                "yaml",
-                "--skip-checks",
-                "--yes",
-            )
-        )
-    else:
-        assert_ok(cli.run("init", "--no-password-manager", context_name, "--root", root, "--yes"))
+    project_profile(cli, root, remote=field.startswith("remote.") or field == "storage")
 
     value, expected_context, expected_path, expected_value, extra_args = _context_field_mutation(
         context_name, field, tmp_path
@@ -400,6 +421,8 @@ def _normalized_output(output: str) -> str:
 
 @pytest.mark.release_validation
 def test_shared_and_legacy_preferences(cli: ReleaseCli, tmp_path: Path) -> None:
+    from .terminal import dialogue
+
     root = tmp_path / "team"
     assert_ok(cli.run("init", "--no-password-manager", "team", "--root", root, "--yes"))
     config = root / "sftpwarden.yaml"
@@ -429,6 +452,13 @@ def test_shared_and_legacy_preferences(cli: ReleaseCli, tmp_path: Path) -> None:
         "--yes",
     ]
     assert_failed(cli.run(*activate))
+    assert config.read_bytes() == before
+    dialogue(
+        cli,
+        activate[:-1],
+        [("Transport for all FTP accounts", "plain"), ("Accept unencrypted FTP", "n")],
+        success=False,
+    )
     assert config.read_bytes() == before
     assert_ok(cli.run(*activate, "--accept-plain-ftp"))
     ftp = yaml.safe_load(config.read_bytes())["ftp"]
@@ -468,6 +498,16 @@ def test_managed_password_lifecycle(
     before = source.read_bytes()
     identity = yaml.safe_load(before)["users"][0]["account_id"]
     assert identity and json.loads(run(*status))["availability"] == "current"
+    run(*manager, "resolve-batch", "--dry-run", "--json", fail=True)
+    for verb in ("enable", "disable"):
+        changed = json.loads(run("user", "ftp", verb, "alice", "--no-refresh", "--json"))
+        assert changed["individual"] is (verb == "enable")
+        assert changed["phase"] == "pending" and not changed["delivered"]
+        saved = json.loads(run("user", "ftp", "show", "alice", "--json"))
+        assert saved["individual"] == changed["individual"]
+        assert saved["transport"] == "off"
+    assert yaml.safe_load(source.read_bytes()) == yaml.safe_load(before)
+    before = source.read_bytes()
     run("user", "password", "show", "alice", fail=True)
     run(*manager, "unlock", "--master-file", password, fail=True)
     run(*manager, "disable", *unlock)
@@ -481,3 +521,6 @@ def test_managed_password_lifecycle(
         pytest.fail("Password replacement did not update the provider.")
     assert yaml.safe_load(source.read_bytes())["users"][0]["account_id"] == identity
     assert json.loads(run(*status))["availability"] == "current"
+    from .terminal import recover_and_verify
+
+    recover_and_verify(cli, tmp_path, code, password.read_text())

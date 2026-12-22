@@ -202,9 +202,10 @@ Use `sftpwarden config ftp` interactively or supply `--transport off|explicit_tl
 Individual `config ftp.*` fields use the same project preflight. Set both TLS
 references together when enabling FTPS.
 
-Interactive activation asks which transport to use even when a value was
+Interactive activation, including remote-only deployment, asks which transport to use even when a value was
 supplied. One choice applies to every FTP account. Selecting another mode
 during deployment stops that attempt so you can review the new settings.
+For remote-only contexts, update the authoritative project on the service host.
 For unattended use, specify the transport and pass `--yes`. To authorize
 a replacement FTPS leaf during recovery, use
 `config ftp --transport explicit_tls --accept-recovery-certificate SHA256`

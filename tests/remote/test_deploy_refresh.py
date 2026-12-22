@@ -31,6 +31,8 @@ from sftpwarden.utils.errors import ContextError
 from sftpwarden.utils.errors import RuntimeError as SFTPWardenRuntimeError
 from sftpwarden.utils.paths import contexts_path
 
+pytestmark = pytest.mark.usefixtures("capable_candidate")
+
 
 def test_deploy_remote_local_sync_dry_run_includes_sync_and_compose(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

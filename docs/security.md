@@ -8,6 +8,11 @@ For a first local trial, use the password setup in
 [Getting Started](getting-started.md). Before sharing a server, test SSH keys,
 restrict the networks that can reach it and make a verified backup.
 
+The [password manager](password-manager.md) stores encrypted credentials
+for one context. A workstation can remember an unlock for 15 minutes.
+Revoke lost devices at the destination. Local keyring cleanup is retried
+when the owning workstation can reach the manager and its native keyring.
+
 ## Legacy FTP in the 1.5 runtime
 
 Use SFTP whenever possible. Follow the [compatibility guide](legacy-ftp.md)

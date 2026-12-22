@@ -1,5 +1,12 @@
 # Configuration effects
 
+Check the result of a change in stages. A saved provider edit may still
+need delivery. `delivered` confirms receipt of the provider revision.
+`phase` stays pending while the running policy differs or application
+is incomplete. A held activation blocks new grants. An unverified result
+requires another inspection. Check `ftp_effective` separately for current
+admission and verify a fresh login before sharing access.
+
 `upgrade` normally changes only management tools. Server configuration and image
 changes require deploy. If a replacement watcher is incompatible, upgrade asks
 for explicit consent to deploy all contexts before changing anything; see
@@ -61,6 +68,18 @@ Enrollment, sealing, recovery and reset do not change running accounts.
 | `uid_gid.start`, `uid_gid.end` | Runtime allocator/state | Deploy; inspect assignments, conflicts and retained IDs after restart. |
 | `uid_gid.preserve_existing` | Compatibility field | Reserved; managed IDs remain preserved regardless of this value. |
 
+### Shared folders and optional FTP
+
+| Project field(s) | Owner / target | Activation and check |
+| --- | --- | --- |
+| `shared_folders` | Project | Deploy new roots before assigning members. Refresh applies v3 membership changes against deployed definitions. Convert existing private roots with [reviewed maintenance](cli-reference.md#shared-folder-maintenance). Retire before removing a retained definition. Reuse after destruction requires a fresh managed generation. |
+| `ftp.transport` | Listener | Off by default. Choose one transport with `config ftp`, deploy and verify the handshake or listener removal. Refresh cannot change the listener. |
+| `ftp.enable_for_all_users` | Global access policy | Review credentials and deploy. Check actual access for both an individually selected account and a global-only account. |
+| `ftp.host`, `ftp.port` | Control endpoint | Deploy and connect from the client network using the configured IP family and port. |
+| `ftp.passive_min_port`, `ftp.passive_max_port`, `ftp.advertised_address` | Passive data connections | Deploy and transfer a file through the firewall. Check the advertised address and negotiated port against the published range. |
+| `ftp.tls.certificate_ref`, `ftp.tls.private_key_ref` | Explicit FTPS | Deploy after changing the references or rotating the material. Verify the served chain, endpoint identity and protected transfer. |
+| `ftp.tls.recovery_certificate_sha256` | Explicit FTPS recovery approval | Approves a replacement leaf for a pending restore. The runtime verifies the mounted chain and key before activation. A fresh runtime backup records the actual chain and clears this approval. |
+
 ### Provider storage
 
 | Project field(s) | Owner / target | Activation and check |
@@ -70,9 +89,6 @@ Enrollment, sealing, recovery and reset do not change running accounts.
 | `provider.query` | SQL reads | Read through selected provider; a custom query can make it read-only. Inspect capabilities before mutations. |
 | `provider.table` | SQL table selection | Deploy runtime config; does not move old rows automatically. |
 | `provider.collection` | MongoDB collection selection | Deploy runtime config; missing/replaced collection is an error, not empty policy. |
-| `shared_folders` | Deploy | Define new shared roots before assigning members. Refresh applies v3 membership changes against deployed definitions. Convert existing private roots with [reviewed maintenance](cli-reference.md#shared-folder-maintenance). Retire before removing a retained definition. Reuse after destruction requires a fresh managed generation. |
-| `ftp` | Deployment snapshot | Off by default. The 1.5 runtime supports a single optional transport. Use `config ftp` and deploy explicitly. Refresh cannot change the listener. |
-| `ftp.tls.recovery_certificate_sha256` | Explicit FTPS recovery approval | Approves a replacement leaf for a pending restore. The runtime verifies the mounted chain and key before activation. A fresh runtime backup records the actual chain and clears this approval. |
 | `provider.user_schema` | Schema reconciliation | Explicit migration or deploy; verify schema and retained users/keys. Reads never migrate. |
 
 ### Logging and Compose

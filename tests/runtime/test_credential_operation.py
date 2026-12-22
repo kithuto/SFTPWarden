@@ -178,6 +178,9 @@ def test_legacy_worker_checks_administrative_writer(channel, monkeypatch):
 
 @pytest.mark.parametrize("file", [True, False])
 def test_named_remote_roundtrip(channel, monkeypatch, tmp_path, file):
+    from sftpwarden.runtime import gate
+    from sftpwarden.services import access_status
+
     cfg, source, before = channel
     entry = SimpleNamespace(
         config="",
@@ -214,8 +217,16 @@ def test_named_remote_roundtrip(channel, monkeypatch, tmp_path, file):
         return json.dumps(worker.dispatch(json.loads(content))).encode()
 
     monkeypatch.setattr(client, "private_run", communicate)
+    monkeypatch.setattr(
+        access_status, "inspect_access", lambda _: client.request(target, "inspect")
+    )
     assert client.deployed(entry) == cfg.ftp
     account = client.Account(entry.name, "alice")
+    assert account.delivery() == "pending"
+    (Path(cfg.server.state_dir) / "lifecycle.json").write_text(json.dumps({"joint": True}))
+    monkeypatch.setattr(worker, "probe_runtime", lambda *a, **k: (True, "ready"))
+    monkeypatch.setattr(gate, "ftp_held", lambda _: False)
+    monkeypatch.setattr(gate, "read", lambda _: [])
     assert account.delivery() == "applied"
     manager = Manager(LocalStore(tmp_path))
     vault, key, _ = Vault.create(manager.state.context, token())
@@ -237,6 +248,10 @@ def test_named_remote_roundtrip(channel, monkeypatch, tmp_path, file):
     fresh.publish(promoted, promote=True)
     assert source.read().users[0] == promoted
     assert len(source.read().users) == 2
+    applied = client.Account(entry.name, "alice")
+    assert applied.delivery() == "applied"
+    monkeypatch.setattr(worker, "probe_runtime", lambda *a, **k: (False, "pending"))
+    assert applied.delivery() == "pending"
     monkeypatch.setattr(client, "private_run", lambda *a: b"[]")
     with pytest.raises(ProviderError):
         client.request(target, "inspect")

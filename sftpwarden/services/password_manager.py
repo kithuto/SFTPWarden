@@ -69,6 +69,7 @@ class Batch(EnvelopeModel):
     policy: str = Field(default="", exclude_if=lambda x: not x)
     verifiers: dict[str, str] = Field(repr=False)
     identities: dict[str, str] = Field(default_factory=dict)
+    original: dict[str, str] = Field(default_factory=dict, exclude_if=lambda x: not x)
     proposed: Vault | None = Field(default=None, repr=False)
 
 
@@ -186,8 +187,91 @@ class Manager:
 
     def available(self) -> None:
         """Keep prepared credential material until explicitly reconciled."""
-        if self.state.pending or self.state.batch:
+        batch = self.state.batch
+        if self.state.pending or (batch and (batch.verifiers or batch.proposed)):
             raise ProviderError("Resolve the pending password operation before changing the vault.")
+
+    def batch_review(self, users: ProviderUsers) -> dict[str, list[str]]:
+        """Classify a proposal against authoritative identities, independently of admission."""
+        from sftpwarden.runtime.folder_delivery import revision as snapshot
+
+        batch = self.state.batch
+        if not batch:
+            raise ProviderError("No pending global activation.")
+        source = snapshot(users) == batch.source
+        current = {u.username: u for u in users.users}
+        result: dict[str, list[str]] = {"committed": [], "unpublished": [], "conflicts": []}
+        for name, verifier in sorted(batch.verifiers.items()):
+            user = current.get(name)
+            record = batch.proposed.records.get(name) if batch.proposed else None
+            if source or (user and revision(user) == batch.original.get(name)):
+                result["unpublished"].append(name)
+            elif (
+                user
+                and user.account_id
+                and user.account_id == batch.identities.get(name)
+                and user.password_scope == "ftp_only"
+                and user.ftp_password_hash == verifier
+                and (
+                    not batch.proposed
+                    or (
+                        record
+                        and record.identity == user.account_id
+                        and record.revision == revision(user)
+                        and self.state.withdrawn.get(name) != record.revision
+                    )
+                )
+            ):
+                result["committed"].append(name)
+            else:
+                result["conflicts"].append(name)
+        return result
+
+    def reconcile_batch(
+        self,
+        users: ProviderUsers,
+        *,
+        reviewed: bool = False,
+        keep_conflicts: bool = False,
+        key: bytes | None = None,
+    ) -> None:
+        """Preserve issued entries on cancellation without authorizing any transport."""
+        batch = self.state.batch
+        if not batch:
+            return
+        review = self.batch_review(users)
+        if review["conflicts"] and not reviewed and not keep_conflicts:
+            raise ProviderError(
+                "Conflicting FTP credentials. "
+                "Review 'context password-manager resolve-batch --dry-run'."
+            )
+        committed = review["committed"]
+        partial = bool(batch.proposed and committed and len(committed) != len(batch.verifiers))
+        if partial and not keep_conflicts and (not reviewed or not key):
+            raise ProviderError("Review partial publication with resolve-batch --dry-run.")
+        unresolved = bool((review["conflicts"] and not reviewed) or (partial and not key))
+        if batch.proposed and committed and not unresolved:
+            if partial:
+                assert key
+                vault = self.current().model_copy(deep=True)
+                vault.verify(key)
+                batch.proposed.verify(key)
+                for name in committed:
+                    vault.records[name] = batch.proposed.records[name]
+                vault.sign(key)
+                self.state.vault = vault
+            else:
+                # The authenticated index covers every record. Keep it intact.
+                self.state.vault = batch.proposed
+            for name in committed:
+                self.state.withdrawn.pop(name, None)
+        if not unresolved:
+            self.state.batch = None
+        self.commit(
+            "ftp-reconcile",
+            outcome="conflict" if unresolved else "resolved",
+            operation=batch.operation,
+        )
 
     def install(self, vault: Vault, action: str) -> None:
         """Publish only after protected delivery of the new recovery code."""
@@ -196,6 +280,9 @@ class Manager:
         self.state.devices.clear()
         self.state.mode = "enabled"
         self.commit(action)
+        from sftpwarden.services.devices import cleanup
+
+        cleanup(self)
 
     def disable(self, *, delete: bool = False) -> None:
         """Seal entries by default. Permanent deletion is a separate confirmation."""
@@ -206,6 +293,9 @@ class Manager:
         self.state.devices.clear()
         self.state.mode = "sealed" if self.state.vault else "off"
         self.commit("delete" if delete else "disable")
+        from sftpwarden.services.devices import cleanup
+
+        cleanup(self)
 
     def status(self, user: SFTPUser) -> dict[str, object]:
         """Distinguish login eligibility, entry freshness and manager availability."""
@@ -254,8 +344,8 @@ class Manager:
         """Fence the proposed credential before the guarded provider edit."""
         if self.state.pending:
             raise ProviderError("Resume the pending password change before issuing another.")
-        # A concurrent user edit invalidates the entire unpublished activation.
-        self.state.batch = None
+        if self.state.batch:
+            raise ProviderError("Reconcile pending FTP credentials before issuing another.")
         proposed = self.current().model_copy(deep=True)
         proposed.store(key, user, value)
         self.state.pending = Pending(
@@ -273,7 +363,15 @@ class Manager:
             return "idle"
         user = next((u for u in users.users if u.username == pending.account), None)
         actual = account_revision(user)
-        if secrets.compare_digest(actual, pending.after):
+        record = pending.proposed.records.get(pending.account)
+        if record and self.state.withdrawn.get(pending.account) == record.revision:
+            raise ProviderError("Password operation conflicts with a withdrawn credential.")
+        if secrets.compare_digest(actual, pending.after) or (
+            user
+            and record
+            and user.account_id == record.identity
+            and revision(user) == record.revision
+        ):
             self.state.vault = pending.proposed
             outcome = "committed"
         elif secrets.compare_digest(actual, pending.before):

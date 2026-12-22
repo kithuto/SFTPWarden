@@ -13,6 +13,12 @@ one-time recovery code outside ordinary backups. Device unlock grants are
 excluded. A copied archive can still be attacked offline. Protect it like
 the original installation and retain the secrets for its generation.
 
+An unfinished password change or a global batch containing credentials
+blocks capture, including the backup required for conversion. Check
+`context password-manager status --json`, then follow the
+[interrupted publication procedure](password-manager.md) before retrying.
+Verify that the backup completes and check the archive before retiring the source.
+
 Restore into a clean destination, register it with `context add`, then use
 `context password-manager unlock` or `context password-manager recover`.
 Verify a known account's status, delivery and actual login. An existing

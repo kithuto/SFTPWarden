@@ -263,6 +263,10 @@ their local files. To erase retained shared data, use the separate
 
 ## Administrator password manager
 
+Follow [Manage issued passwords](../password-manager.md) for enrollment,
+interrupted batches and device cleanup. Review [the upgrade guide](../upgrading-to-1.5.md)
+before changing a legacy installation.
+
 The 1.5 CLI offers a separate manager for each context. Use
 `--context NAME` on the commands below. The destination administrator needs
 access to the private store and a valid unlock method. An SFTP login or
@@ -274,6 +278,7 @@ work with v1 and v2 account passwords. Only v3 supports FTP-only scope.
 | Command | Effect |
 | --- | --- |
 | `sftpwarden context password-manager status --json` | Read the destination, enrollment, retained entry count, revision and pending operations. |
+| `sftpwarden context password-manager resolve-batch --dry-run` | Review interrupted FTP issuance. Keep matching records. Discard only unresolved and unpublished proposals after supplying `--confirm-context NAME --revision REVISION`. Unlock only for a partial merge, interactively or with `--master-file PATH`. This does not change logins or release FTP access. |
 | `sftpwarden context password-manager enable` | Create the store or reopen a sealed one with its existing master. |
 | `sftpwarden context password-manager disable` | Seal encrypted entries and withdraw device grants. Password updates continue through the provider. |
 | `sftpwarden context password-manager unlock` | Check the master for this operation. Add `--remember` for 15 minutes using the optional `devices` extra and a supported OS keyring. |

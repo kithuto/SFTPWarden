@@ -448,8 +448,8 @@ For Docker Compose, `server.host` selects the host interface used to publish the
 SFTP port. Use `127.0.0.1` or `::1` for loopback-only access; `0.0.0.0` or `::`
 selects the corresponding wildcard interface. Compose uses long port syntax so
 IPv6 addresses are unambiguous. The container's OpenSSH listener remains on port
-22. Apply binding changes with `deploy`, then inspect `docker compose port
-sftpwarden 22` on the Docker host.
+22. Apply binding changes with `deploy`, then run
+`docker compose port sftpwarden 22` on the Docker host.
 
 `kubernetes.host_keys_secret` selects an existing Secret containing SSH key pairs;
 otherwise identity uses a retained PVC. `kubernetes.provider_dsn_secret` selects
@@ -830,7 +830,7 @@ blocks activation. Check health and the actual listener before retrying.
 | `port` | Integer, unset | Required control port from 1 through 65535. Keep it separate from SFTP and data ports. |
 | `passive_min_port`, `passive_max_port` | Integers, unset | Required inclusive ordered range within 1 through 65535. Exclude SSH and published SFTP ports. |
 | `tls` | Mapping, unset | Required only for `explicit_tls` and forbidden otherwise. |
-| `tls.certificate_ref`, `tls.private_key_ref` | Required strings inside `tls` | Absolute host paths or Secret names. Never embed PEM data. |
+| `tls.certificate_ref`, `tls.private_key_ref` | Required strings inside `tls` | Compose resolves paths on the service host, either absolute or relative to the directory containing the Compose file. Kubernetes and Helm use existing Secret names. Never embed PEM data. |
 | `tls.recovery_certificate_sha256` | Optional string, unset | Approved recovery fingerprint only, as described below. |
 
 Compose uses files on the service host, including over SSH. Mounts are

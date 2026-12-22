@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from sftpwarden.config import SFTPWardenConfig
@@ -39,23 +40,39 @@ def access_fields(
             blockers.append("Missing FTP password.")
         if config.ftp.transport == "off":
             blockers.append("No FTP transport selected.")
+    effective = user.username in active if isinstance(active, list) else None
+    requires_deploy = (
+        bool(live.get("ftp_held"))
+        or observed != config.ftp.model_dump()
+        or bool(selected and config.ftp.transport == "off")
+    )
+    phase = "pending"
+    if live.get("ftp_held"):
+        phase = "held"
+    elif (
+        effective is None
+        or observed is None
+        or delivered is None
+        or live.get("ftp_held") is not False
+        or not isinstance(live.get("applied"), bool)
+    ):
+        phase = "unverified"
+    elif (
+        delivered
+        and live.get("applied") is True
+        and not requires_deploy
+        and effective == (bool(selected) and not blockers)
+    ):
+        phase = "applied"
     return dict(
         blockers=blockers,
         folder_id=folder_id(config, user.shared_folder) if user.shared_folder else None,
         folder_mode="detached" if user.detached else "shared" if user.shared_folder else "private",
         ftp_requested=bool(selected),
         ftp_source=("none", "user", "global", "both")[selected],
-        ftp_effective=user.username in active if isinstance(active, list) else None,
-        phase="held"
-        if live.get("ftp_held")
-        else "unverified"
-        if active is None
-        else "applied"
-        if delivered
-        else "pending",
-        requires_deploy=bool(live.get("ftp_held"))
-        or observed != config.ftp.model_dump()
-        or bool(selected and config.ftp.transport == "off"),
+        ftp_effective=effective,
+        phase=phase,
+        requires_deploy=requires_deploy,
         delivered=delivered,
     )
 
@@ -78,40 +95,123 @@ def previous_transport(entry: ContextEntry) -> dict[str, Any]:
 
 
 def guard_grant(
-    entry: ContextEntry, config: SFTPWardenConfig, previous: SFTPUser | None, updated: SFTPUser
+    entry: ContextEntry,
+    config: SFTPWardenConfig,
+    previous: SFTPUser | None,
+    updated: SFTPUser,
+    *,
+    snapshot: str | None = None,
 ) -> None:
     """Permit denials and metadata edits during a pending transport change."""
+    guard_changes(entry, config, [(previous, updated)], snapshot=snapshot)
+
+
+def guard_transfer(
+    entry: ContextEntry,
+    config: SFTPWardenConfig,
+    current: ProviderUsers,
+    replacement: ProviderUsers,
+) -> None:
+    """Review the canonical destination diff with a single inspection per transaction."""
+    if replacement.schema_version == 3:
+        old = {u.username: u for u in current.users}
+        guard_changes(
+            entry,
+            config,
+            [(old.get(u.username), u) for u in replacement.users if old.get(u.username) != u],
+            snapshot=revision(current),
+        )
+
+
+def retained_target(root: Path) -> bool:
+    """Treat retained identity or shared storage as evidence of a prior installation."""
+    for path in (root / "state", root / "host_keys"):
+        if path.is_symlink() or (path.exists() and any(path.iterdir())):
+            return True
+    data = root / "data"
+    return data.is_symlink() or (data / ".shared").exists() or (data / ".shared").is_symlink()
+
+
+def guard_changes(
+    entry: ContextEntry,
+    config: SFTPWardenConfig,
+    changes: list[tuple[SFTPUser | None, SFTPUser]],
+    *,
+    snapshot: str | None,
+) -> None:
+    """Check all newly acquired rights before any write or sync."""
     from sftpwarden.users.policy import ftp_verifier
     from sftpwarden.utils.errors import ProviderError
 
-    if updated.disabled or updated.detached or not ftp_verifier(updated):
-        return
-    if (
-        previous
-        and not (previous.disabled or previous.detached)
-        and (
-            ftp_verifier(previous) == ftp_verifier(updated)
-            and (previous.ftp_enabled or not updated.ftp_enabled)
-        )
-    ):
+    folders = set()
+    individual = False
+    credentials = False
+    for previous, updated in changes:
+        if updated.disabled or updated.detached:
+            continue
+        old = previous if previous and not (previous.disabled or previous.detached) else None
+        if old and old.account_id and old.account_id != updated.account_id:
+            old = None
+        if updated.shared_folder and (not old or old.shared_folder != updated.shared_folder):
+            folders.add(folder_id(config, updated.shared_folder))
+        if ftp_verifier(updated) and (
+            not old
+            or ftp_verifier(old) != ftp_verifier(updated)
+            or old.password_scope != updated.password_scope
+            or (not old.ftp_enabled and updated.ftp_enabled)
+        ):
+            credentials = True
+            individual |= updated.ftp_enabled
+    if not folders and not credentials:
         return
     previous_policy = previous_transport(entry)
-    if not (
+    check_ftp = credentials and (
         previous_policy.get("ftp_global")
-        or updated.ftp_enabled
+        or previous_policy.get("status") == "pending"
+        or individual
         or config.ftp.enable_for_all_users
-        or (previous and previous.ftp_enabled)
         or config.ftp.transport != "off"
-    ):
+    )
+    if not folders and not check_ftp:
         return
     live = inspect_access(entry)
+    if folders:
+        seen = live or previous_policy or retained_target(Path(entry.root))
+        if not seen and (entry.remote or config.deploy.target.value == "kubernetes"):
+            from sftpwarden.services.deployment_upgrade import deployed_version
+
+            seen = bool(deployed_version(entry, config=config))
+        if seen and (
+            live.get("applied") is not True
+            or (snapshot and live.get("snapshot") != snapshot)
+            or any(
+                live.get("folders", {}).get(name) != config.shared_folders[name].model_dump()
+                for name in folders
+            )
+        ):
+            raise ProviderError(
+                "Cannot verify the deployed shared folder. Deploy its definition and retry."
+            )
+    if not check_ftp:
+        return
     observed = live.get("ftp", {})
-    if not observed and previous_policy.get("ftp_transport", "off") != "off":
+    if not observed and (
+        previous_policy.get("ftp_transport", "off") != "off"
+        or previous_policy.get("status") == "pending"
+        or (not previous_policy and bool(getattr(entry, "remote", None)) and not entry.config)
+        or (not previous_policy and bool(live))
+    ):
         raise ProviderError("Cannot verify the active FTP listener. Deploy and retry.")
     if (
         observed.get("transport", "off") != "off"
-        and (updated.ftp_enabled or observed.get("enable_for_all_users"))
-        and (live.get("ftp_held") or observed != config.ftp.model_dump() or "ftp_users" not in live)
+        and (individual or observed.get("enable_for_all_users") or config.ftp.enable_for_all_users)
+        and (
+            live.get("ftp_held") is not False
+            or observed != config.ftp.model_dump()
+            or not isinstance(live.get("ftp_users"), list)
+            or live.get("applied") is not True
+            or (snapshot and live.get("snapshot") != snapshot)
+        )
     ):
         raise ProviderError(
             "FTP deployment changed. Deploy the reviewed transport first and retry."

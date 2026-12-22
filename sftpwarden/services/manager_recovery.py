@@ -20,7 +20,7 @@ from sftpwarden.utils.persistence import atomic_binary_output
 def snapshot(manager: Manager) -> dict[str, Any]:
     """Omit device grants and reject unfinished publication."""
     state = manager.state.model_copy(deep=True)
-    if state.pending:
+    if state.pending or (state.batch and state.batch.verifiers):
         raise RuntimeError("Resume the pending password change before taking a backup.")
     state.devices.clear()
     payload = state.model_dump_json()
@@ -42,7 +42,12 @@ def validate(document: dict[str, Any]) -> State | None:
     ):
         raise RuntimeError("Incomplete password manager recovery material.")
     state = State.parse(data["payload"].encode())
-    if state.devices or state.pending or state.mode != document.get("manager_required"):
+    if (
+        state.devices
+        or state.pending
+        or (state.batch and state.batch.verifiers)
+        or state.mode != document.get("manager_required")
+    ):
         raise RuntimeError("Inconsistent password manager recovery revision.")
     return state
 
@@ -120,3 +125,6 @@ def restore(manager: Manager, state: State | None, *, dry: bool) -> None:
         )
     manager.state.devices.clear()
     manager.commit("restore")
+    from sftpwarden.services.devices import cleanup
+
+    cleanup(manager)

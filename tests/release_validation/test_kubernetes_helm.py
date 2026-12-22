@@ -58,6 +58,39 @@ def test_cluster_password_manager(cli, tmp_path, cleanup_stack, unique_name, tar
     assert_ok(cli.run("context", "password-manager", "enable", "--master-file", master))
     assert_ok(cli.run("context", "password-manager", "status", "--json"))
     assert master.read_text() not in result.output
+    from .terminal import recover_and_verify
+
+    password = tmp_path / "issued"
+    password.touch(mode=0o600)
+    password.write_text(secrets.token_urlsafe(24))
+    assert_ok(
+        cli.run(
+            "user",
+            "create",
+            "alice",
+            "--password-file",
+            password,
+            "--master-file",
+            master,
+            "--no-refresh",
+        )
+    )
+    recover_and_verify(cli, tmp_path, tmp_path / "code", password.read_text())
+    from .terminal import dialogue
+    from .test_ftp_delivery import listener
+
+    path = root / "sftpwarden.yaml"
+    config = load_config(path)
+    config.ftp = listener(30210)
+    write_config(path, config)
+    before = path.read_bytes()
+    dialogue(
+        cli,
+        ["deploy", "--context", unique_name],
+        [("Transport for all FTP accounts", "explicit_tls")],
+        success=False,
+    )
+    assert path.read_bytes() == before
 
 
 def require_kubernetes_cluster() -> None:

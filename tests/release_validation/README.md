@@ -28,6 +28,41 @@ that run. The portable `release_legacy_reader` marker survives the ARM64
 filter for `release_upgrade`. A candidate-only collection excludes the
 historical file matrix and cannot establish interoperability.
 
+### Review the evidence
+
+[Acceptance assignments](acceptance.json) link requirements to scenarios,
+regressions and representative assertions. The [execution inventory](inventory.json)
+lists the exact module, test and parameter combinations independently of
+pytest discovery. Review changes to both files with the behavior they protect.
+An added test needs an owner and an inventory entry. Never regenerate the
+inventory to clear a failing gate without reviewing every difference.
+
+The installed registry renders every public help path in process. Four
+representative help commands and root usage also start new processes.
+Configuration tests copy isolated templates and check actual mutations.
+The installed credential workflow uses a private terminal for confirmation,
+recovery-code replay rejection and disclosure. Do not record that terminal.
+
+In the full route, each native job requires successful setup, execution and
+teardown. [The evidence checker](../../tools/release_evidence.py) validates
+the selected node IDs against the inventory and joins 16 receipts by commit,
+workflow attempt, installed wheel digest and native runtime and watcher image
+IDs. It checks the SHA-256 digest of the JUnit file stored alongside each
+receipt. A missing job, skipped
+test, new unassigned parameter, stale result or mixed artifact blocks the
+aggregate. Re-run the complete candidate after a partial retry. Use
+`SFTPWARDEN_GATE_PROFILE=current` only for complete CI groups and
+`upgrade` for the separate AMD64 cluster job using the published 1.3.0
+runtime. Local subsets do not produce qualifying receipts.
+
+The 1.4.3 upgrade cases run on both architectures. Fetch the complete Git
+history for the original chart. The manifest case renders with the original
+runtime. The chart case waits for the OnDelete pod and verifies its existing
+host-key claim. Both retain data and host identity across failure and retry.
+Run the [target acceptance checklist](target-acceptance.md) separately for
+observations that require external client networks or independent hosts.
+An internal Service transfer alone never establishes external reachability.
+
 ## Reproduce the 1.4.3 upgrade inputs
 
 [legacy_143.py](legacy_143.py) runs explicitly in an isolated historical

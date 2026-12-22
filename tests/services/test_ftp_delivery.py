@@ -184,11 +184,101 @@ def test_bootstrap_refuses_untrusted_inputs(tmp_path, monkeypatch):
         renderer.bootstrap_name(cfg, tmp_path)
 
 
+@pytest.mark.parametrize("running", ["off", "plain", "explicit_tls"])
+@pytest.mark.parametrize("desired", ["off", "plain", "explicit_tls"])
+def test_grant_matrix(config, monkeypatch, test_password_hash, running, desired):
+    from sftpwarden.runtime.folder_delivery import revision
+    from sftpwarden.users import ProviderUsers
+
+    def policy(mode):
+        if mode == "off":
+            return FTPConfig()
+        ftp = config.ftp.model_copy(deep=True)
+        ftp.transport = mode
+        if mode == "explicit_tls":
+            ftp.tls = FTPReferences(certificate_ref="partner", private_key_ref="partner")
+        return ftp
+
+    source = ProviderUsers(
+        schema_version=3,
+        users=[
+            SFTPUser(
+                username="alice",
+                password_hash=test_password_hash,
+                password_scope="account",  # noqa: S106 - scope
+            )
+        ],
+    )
+    target = source.model_copy(deep=True)
+    target.users[0].ftp_enabled = True
+    live = dict(
+        ftp=policy(running).model_dump(),
+        applied=True,
+        ftp_held=False,
+        ftp_users=[],
+        snapshot=revision(source),
+    )
+    config.ftp = policy(desired)
+    entry = SimpleNamespace()
+    monkeypatch.setattr(access_status, "previous_transport", lambda _: {"ftp_transport": running})
+    monkeypatch.setattr(access_status, "inspect_access", lambda _: live)
+    if running == "off" or running == desired:
+        access_status.guard_transfer(entry, config, source, target)
+    else:
+        with pytest.raises(ProviderError, match="Deploy"):
+            access_status.guard_transfer(entry, config, source, target)
+    if running != "off" and running == desired:
+        for field, invalid in (("ftp_held", True), ("applied", False), ("snapshot", "stale")):
+            with monkeypatch.context() as patch:
+                patch.setitem(live, field, invalid)
+                with pytest.raises(ProviderError, match="Deploy"):
+                    access_status.guard_transfer(entry, config, source, target)
+    live.clear()
+    access_status.guard_transfer(entry, config, target, source)
+
+
+def test_missing_receipt_with_retained_storage_is_not_a_new_project(config, monkeypatch, tmp_path):
+    from sftpwarden.config.access import SharedFolder
+
+    config.shared_folders["acme"] = SharedFolder(upload_dir="upload")
+    entry = SimpleNamespace(remote=None, root=str(tmp_path))
+    monkeypatch.setattr(access_status, "previous_transport", lambda _: {})
+    member = SFTPUser(username="bob", shared_folder="acme")
+    access_status.guard_grant(entry, config, None, member)
+    (tmp_path / "host_keys").mkdir()
+    (tmp_path / "host_keys" / "retained").touch()
+    with pytest.raises(ProviderError, match="folder"):
+        access_status.guard_grant(entry, config, None, member)
+
+
+def test_remote_replacement_requires_live_folder_proof(config, monkeypatch, tmp_path):
+    from sftpwarden.config.access import SharedFolder
+    from sftpwarden.security.vault import token
+    from sftpwarden.services import deployment_upgrade
+
+    entry = SimpleNamespace(remote=True, root=str(tmp_path))
+    config.shared_folders["acme"] = SharedFolder(upload_dir="upload")
+    old = SFTPUser(username="bob", shared_folder="acme", account_id=token())
+    new = old.model_copy(update={"account_id": token()})
+    monkeypatch.setattr(access_status, "previous_transport", lambda _: {})
+    monkeypatch.setattr(deployment_upgrade, "deployed_version", lambda *a, **kw: "1.5.0")
+    with pytest.raises(ProviderError, match="folder"):
+        access_status.guard_grant(entry, config, old, new)
+    access_status.guard_grant(entry, config, old, new.model_copy(update={"disabled": True}))
+    access_status.guard_grant(entry, config, old, old.model_copy(update={"comment": "partner"}))
+
+
 def test_transition_and_offline_guard(config, monkeypatch, test_password_hash):
     user = SFTPUser(username="alice", password_hash=test_password_hash)
     new = user.model_copy(update={"ftp_enabled": True})
     entry = SimpleNamespace()
-    live = {"ftp": config.ftp.model_dump(), "ftp_users": ["alice"], "snapshot": "test"}
+    live = dict(
+        ftp=config.ftp.model_dump(),
+        ftp_users=["alice"],
+        snapshot="test",
+        applied=True,
+        ftp_held=False,
+    )
     monkeypatch.setattr(access_status, "previous_transport", lambda _: {"ftp_transport": "plain"})
     monkeypatch.setattr(access_status, "inspect_access", lambda _: live)
     access_status.guard_grant(entry, config, user, new)

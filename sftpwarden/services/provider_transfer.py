@@ -392,6 +392,10 @@ def write_provider_users(
         next_users = merged
 
     next_users = canonical_users(next_users, config, previous=current)
+    from sftpwarden.services.access_status import guard_transfer
+
+    if dry_run:
+        guard_transfer(entry, config, current, next_users)
     changed = current != next_users
     runtime_changed = users_fingerprint(current) != users_fingerprint(next_users)
     sync_output = None
@@ -409,6 +413,7 @@ def write_provider_users(
                 or live.ftp != config.ftp
             ):
                 raise ProviderError("Provider configuration changed before import.")
+            guard_transfer(entry, config, current, next_users)
             if config.provider.type == ProviderType.YAML and target_schema < 3:
                 from sftpwarden.services.manager_storage import manager_for
 

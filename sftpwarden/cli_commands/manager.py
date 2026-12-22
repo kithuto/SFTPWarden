@@ -41,7 +41,11 @@ def selected(context: str | None, recovery: Path | None = None) -> tuple[Context
     entry = resolve_context(context_name=context, read_only=True)
     if entry.root and recovery:
         Enrollment(recovery=recovery).check_paths(Path(entry.root))
-    return entry, manager_for(entry)
+    from sftpwarden.services.devices import cleanup
+
+    manager = manager_for(entry)
+    cleanup(manager)
+    return entry, manager
 
 
 def display(data: dict[str, Any], as_json: bool) -> None:
@@ -65,13 +69,18 @@ def summary(entry: ContextEntry, manager: Manager) -> dict[str, Any]:
         entries=len(state.vault.records) if state.vault else 0,
         pending=state.pending.operation if state.pending else None,
         staged_ftp=state.batch.operation if state.batch else None,
+        staged_accounts=sorted(state.batch.verifiers) if state.batch else [],
+        staged_action="Review with resolve-batch --dry-run or retry deploy."
+        if state.batch and state.batch.verifiers
+        else None,
     )
 
 
 @app.command()
 def status(context: Context = None, json_output: Json = False) -> None:
     """Inspect enrollment, retained entries and incomplete operations."""
-    display(summary(*selected(context)), json_output)
+    entry, m = selected(context)
+    display(summary(entry, m), json_output)
 
 
 @app.command()
@@ -177,6 +186,63 @@ def replace_code(context: Context = None, recovery_out: Recovery = None) -> None
     vault, code = m.current().rekey(key, master)
     deliver(code, recovery_out)
     m.install(vault, "replace-code")
+
+
+@app.command("resolve-batch")
+def resolve_batch(
+    context: Context = None,
+    master_file: Master = None,
+    revision: Revision = None,
+    confirm_context: Confirm = None,
+    dry_run: Dry = False,
+    json_output: Json = False,
+) -> None:
+    """Keep matching FTP records and discard unresolved proposals after review."""
+    from hashlib import sha256
+
+    from sftpwarden.runtime.folder_delivery import revision as snapshot
+    from sftpwarden.services.users import UserService
+    from sftpwarden.utils.state_transactions import state_transaction
+
+    entry, m = selected(context)
+    if not entry.config:
+        raise ProviderError("Resolve the batch from its original administrative project.")
+    with state_transaction(Path(entry.config)):
+        service = UserService(context_name=entry.name)
+        users = service.list_users()
+        report = m.batch_review(users)
+        batch = m.state.batch
+        assert batch
+        partial = bool(batch.proposed and 0 < len(report["committed"]) < len(batch.verifiers))
+        expected = sha256((m.fingerprint + snapshot(users)).encode()).hexdigest()
+        if dry_run:
+            display(
+                dict(
+                    context=entry.name,
+                    revision=expected,
+                    operation=batch.operation,
+                    requires_unlock=partial,
+                    **report,
+                    impact="Keep matching records. Discard conflicting and unpublished proposals. "
+                    "No login changes.",
+                ),
+                json_output,
+            )
+            return
+        if confirm_context != entry.name or revision != expected or service.list_users() != users:
+            raise ProviderError("Review --dry-run and supply --confirm-context and --revision.")
+    key = unlock(m, master_file) if partial else None
+    with state_transaction(Path(entry.config)):
+        current = UserService(context_name=entry.name)
+        if (
+            current.entry != entry
+            or current.config != service.config
+            or current.list_users() != users
+            or m.target.read() != m.raw
+        ):
+            raise ProviderError("Resolution inputs changed. Repeat --dry-run.")
+        m.reconcile_batch(users, reviewed=True, key=key)
+        display(dict(context=entry.name, resolved=True, retained=report["committed"]), json_output)
 
 
 def destructive(

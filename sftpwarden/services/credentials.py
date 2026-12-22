@@ -12,6 +12,7 @@ from sftpwarden.config import SFTPWardenConfig, load_config
 from sftpwarden.providers.base import BaseProvider
 from sftpwarden.security.passwords import hash_password
 from sftpwarden.security.vault import canonical, token
+from sftpwarden.security.vault import revision as credential_revision
 from sftpwarden.services.password_manager import Batch, Manager
 from sftpwarden.users import ProviderUsers, SFTPUser
 from sftpwarden.users.policy import ftp_verifier
@@ -138,6 +139,7 @@ class Issuance:
             if self.key is None or not replacement.account_id:
                 raise ProviderError("Managed issuance requires unlock and a permanent account ID.")
             before = next((u for u in users.users if u.username == replacement.username), None)
+            self.manager.reconcile_batch(users)
             self.manager.prepare(self.key, before, replacement, self.value)
 
     def complete(self, users: ProviderUsers) -> None:
@@ -159,6 +161,7 @@ def stage_global(
         raise ProviderError("Incomplete FTP activation preflight.")
     if manager.state.pending:
         raise ProviderError("Resolve the pending password change first.")
+    manager.reconcile_batch(users)
     batch = Batch(snapshot=plan.revision, verifiers={})
     if values and manager.state.mode == "pending":
         raise ProviderError("Select a password manager policy first.")
@@ -168,7 +171,9 @@ def stage_global(
         batch.proposed = manager.current().model_copy(deep=True)
     for name, value in values.items():
         verifier = hash_password(value)
-        user = credential(find_user(users, name), verifier, ftp=True)
+        original = find_user(users, name)
+        batch.original[name] = credential_revision(original)
+        user = credential(original, verifier, ftp=True)
         batch.verifiers[name] = verifier
         assert user.account_id
         batch.identities[name] = user.account_id

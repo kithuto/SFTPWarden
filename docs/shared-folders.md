@@ -81,11 +81,14 @@ adding anyone else.
 ```bash
 sftpwarden user create bob --shared-folder acme --public-key ./bob.pub
 sftpwarden folder list
-sftpwarden user show bob --json
-sftpwarden user show carol --json
+sftpwarden user show bob
+sftpwarden user show carol
 sftpwarden health
 ```
 
+`user show` already returns JSON. On an existing server, deploy the folder
+before adding a member. A recreated folder has a new generation even if the
+display name is unchanged. Review the current definition before retrying.
 `access_preview` describes desired policy. Confirm delivery and test with
 real credentials. For Kubernetes file providers deploy the new revision.
 For remote local-sync verify watcher delivery. Use the same verified host

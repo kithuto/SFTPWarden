@@ -71,6 +71,8 @@ from sftpwarden.system.commands import CommandResult
 from sftpwarden.utils._version import get_version
 from sftpwarden.utils.errors import ContextError, ProviderError, RuntimeError, SFTPWardenError
 
+pytestmark = pytest.mark.usefixtures("capable_candidate")
+
 
 def register_kubernetes_project(
     local_project_factory: Callable[..., tuple[Path, ContextEntry]],

@@ -20,22 +20,33 @@ TEST_HASH = "$6$rounds=500000$saltstring$" + "A" * 86
 RELEASE_VALIDATION_DIR = Path(__file__).parent / "release_validation"
 
 
-@pytest.fixture(autouse=True)
-def isolated_upgrade_inspection(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
-    """Keep the new deployment inspection boundary off real infrastructure in fast tests.
-
-    Upgrade contract tests override these responses for failure and legacy cases;
-    opt-in release tests always execute the real probes.
-    """
-    if Path(str(request.node.path)).is_relative_to(RELEASE_VALIDATION_DIR):
-        return
-    from sftpwarden.runtime.capabilities import READER
-    from sftpwarden.services import deployment_upgrade, reader_compatibility
+@pytest.fixture
+def capable_candidate(monkeypatch: pytest.MonkeyPatch):
+    """Supply a compatible image only to suites testing downstream deployment effects."""
+    from sftpwarden.services import reader_compatibility
 
     monkeypatch.setattr(reader_compatibility, "compose_candidate", lambda *_: None)
     monkeypatch.setattr(reader_compatibility, "cluster_candidate", lambda *_: None)
-    from sftpwarden.system.commands import CommandResult
-    from sftpwarden.utils._version import get_version
+
+
+@pytest.fixture
+def admission_receipt() -> dict[str, Any]:
+    """Start with no evidence. A successful admission requires a test-specific receipt."""
+    return {}
+
+
+@pytest.fixture(autouse=True)
+def isolated_upgrade_inspection(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+    """Prevent accidental live probes in the ordinary suite."""
+    if Path(str(request.node.path)).is_relative_to(RELEASE_VALIDATION_DIR):
+        return
+    from sftpwarden.services import deployment_upgrade, reader_compatibility
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Supply the expected deployment probe for this fast test.")
+
+    monkeypatch.setattr(reader_compatibility, "compose_candidate", unexpected)
+    monkeypatch.setattr(reader_compatibility, "cluster_candidate", unexpected)
 
     def pin(config):
         selected = config.model_copy(deep=True)
@@ -46,8 +57,15 @@ def isolated_upgrade_inspection(request: pytest.FixtureRequest, monkeypatch: pyt
     # No runtime is attached to ordinary CLI fixtures. Admission tests supply their own receipts.
     from sftpwarden.services import access_status, ftp_delivery
 
-    monkeypatch.setattr(ftp_delivery, "inspect_access", lambda _entry: {})
-    monkeypatch.setattr(access_status, "inspect_access", lambda _entry: {})
+    receipt = request.getfixturevalue("admission_receipt")
+    monkeypatch.setattr(ftp_delivery, "inspect_access", lambda _entry: receipt)
+    monkeypatch.setattr(access_status, "inspect_access", lambda _entry: receipt)
+    request.getfixturevalue("isolated_manager_storage")
+    request.getfixturevalue("deployment_inspection")
+
+
+@pytest.fixture
+def isolated_manager_storage(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
     # Fast CLI fixtures have no SSH endpoint or cluster. Keep real local CAS semantics.
     from sftpwarden.services import manager_storage
 
@@ -61,9 +79,17 @@ def isolated_upgrade_inspection(request: pytest.FixtureRequest, monkeypatch: pyt
         store.name = "isolated"
         return store
 
-    if "manager_storage" not in request.node.nodeid:
-        monkeypatch.setattr(manager_storage, "SSHStore", isolated_destination)
-        monkeypatch.setattr(manager_storage, "ClusterStore", isolated_destination)
+    monkeypatch.setattr(manager_storage, "SSHStore", isolated_destination)
+    monkeypatch.setattr(manager_storage, "ClusterStore", isolated_destination)
+
+
+@pytest.fixture
+def deployment_inspection(monkeypatch: pytest.MonkeyPatch):
+    """Limit simulated deployment evidence to known read-only commands."""
+    from sftpwarden.runtime.capabilities import READER
+    from sftpwarden.services import deployment_upgrade
+    from sftpwarden.system.commands import CommandResult
+    from sftpwarden.utils._version import get_version
 
     def inspect(command, **_kwargs):
         parts = command if command[0] != "ssh" else command[-1].split()

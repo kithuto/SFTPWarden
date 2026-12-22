@@ -6,13 +6,17 @@ import hashlib
 import importlib
 import os
 import platform
+import re
 import secrets
 import time
+from pathlib import Path
 from typing import Any
 
 from sftpwarden.security.vault import decoded, encoded, seal, unseal
 from sftpwarden.services.password_manager import Device, Manager
 from sftpwarden.utils.errors import ProviderError
+from sftpwarden.utils.paths import app_home
+from sftpwarden.utils.persistence import atomic_bytes, file_lock
 
 
 def native_store() -> Any:
@@ -35,6 +39,35 @@ def owner() -> str:
     return hashlib.sha256(f"{platform.node()}/{uid}".encode()).hexdigest()
 
 
+def _directory(manager: Manager) -> Path:
+    return app_home() / "devices" / owner() / manager.state.context
+
+
+def cleanup(manager: Manager) -> None:
+    """Retry deletion only for this owner's recorded, inactive local IDs."""
+    try:
+        directory = _directory(manager)
+        if not directory.is_dir():
+            return
+        with file_lock(directory / "index"):
+            if manager.target.read() != manager.raw:
+                return
+            for path in directory.iterdir():
+                if not re.fullmatch("[0-9a-f]{32}", path.name):
+                    continue
+                grant = manager.state.devices.get(path.name)
+                if grant and grant.expires > time.time():
+                    continue
+                store = native_store()
+                service = "sftpwarden/" + manager.state.context
+                if store.get_password(service, path.name) is not None:
+                    store.delete_password(service, path.name)
+                path.unlink(missing_ok=True)
+    except Exception:
+        # A failed local deletion must never roll back a server-side revocation.
+        return
+
+
 def remember(manager: Manager, key: bytes) -> None:
     """Wrap the data key for this workstation for at most fifteen minutes."""
     vault = manager.current()
@@ -48,21 +81,28 @@ def remember(manager: Manager, key: bytes) -> None:
         expires=expires,
         wrapped=seal(secret, key, vault.binding("device", identity, device, expires)),
     )
+    directory = _directory(manager)
     try:
-        native_store().set_password("sftpwarden/" + vault.context, device, encoded(secret))
+        with file_lock(directory / "index"):
+            store = native_store()
+            atomic_bytes(directory / device, b"")
+            store.set_password("sftpwarden/" + vault.context, device, encoded(secret))
+            manager.state.devices = {
+                k: v
+                for k, v in manager.state.devices.items()
+                if v.owner != identity and v.expires > time.time()
+            }
+            manager.state.devices[device] = grant
+            manager.commit("remember")
     except Exception:
         raise ProviderError("Cannot remember this device. Use the master password.") from None
-    manager.state.devices = {
-        k: v
-        for k, v in manager.state.devices.items()
-        if v.owner != identity and v.expires > time.time()
-    }
-    manager.state.devices[device] = grant
-    manager.commit("remember")
+    finally:
+        cleanup(manager)
 
 
 def remembered(manager: Manager) -> bytes | None:
     """Revalidate the live grant and fail back to a normal unlock on any keyring error."""
+    cleanup(manager)
     vault = manager.current()
     for device, grant in manager.state.devices.items():
         if grant.owner != owner() or time.time() >= grant.expires:
@@ -97,9 +137,4 @@ def revoke(manager: Manager, device: str | None = None) -> None:
     for name in removed:
         del manager.state.devices[name]
     manager.commit("revoke-device" if device else "lock")
-    for name in removed:
-        try:
-            native_store().delete_password("sftpwarden/" + manager.state.context, name)
-        except Exception:  # noqa: S112
-            # The live wrapper has already been removed.
-            continue
+    cleanup(manager)

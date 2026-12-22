@@ -79,6 +79,10 @@ change. Check partial files before retrying. If termination cannot be verified,
 the runtime stops and may interrupt other clients. Review the
 [support matrix and rollback procedure](docs/support-matrix.md).
 
+- Check the deployed folder generation and transport before granting access,
+  including provider imports and copies. Report delivery separately from
+  application. Review interrupted FTP credentials with
+  [password manager recovery](docs/password-manager.md#finish-an-interrupted-change).
 - Start new CLI projects on schema v3 with private SFTP chroots. Share a
   writable directory with multiple accounts. Removing the last member
   retains the files until separately confirmed destruction.

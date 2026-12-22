@@ -122,7 +122,7 @@ Shows one context as JSON.
 
 ```bash
 sftpwarden context show
-sftpwarden context show prod
+sftpwarden context show --name prod
 ```
 
 ### Arguments

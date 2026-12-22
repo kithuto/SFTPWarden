@@ -249,7 +249,10 @@ def test_docs_and_promotion_routes_do_not_repeat_the_full_candidate_graph() -> N
     assert all(command not in commands for command in ("docker", "kind", "tox"))
     docs_commands = str(jobs["documentation"]["steps"])
     assert "sphinx" in docs_commands
-    assert all(command not in docs_commands for command in ("pytest", "docker", "kind", "tox"))
+    assert all(command not in docs_commands for command in ("docker", "kind", "tox"))
+    assert [
+        step["run"] for step in jobs["documentation"]["steps"] if "pytest" in step.get("run", "")
+    ] == ["python -m pytest --confcutdir=tests/packaging tests/packaging/test_operator_examples.py"]
     assert jobs["reuse"]["if"] == "needs.version.outputs.mode == 'reuse'"
     assert jobs["reuse"]["uses"] == "./.github/workflows/reuse.yml"
     assert jobs["security"]["needs"] == ["version", "images", "reuse"]

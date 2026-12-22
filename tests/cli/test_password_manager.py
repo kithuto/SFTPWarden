@@ -23,6 +23,9 @@ from sftpwarden.services.manager_storage import manager_for
 from sftpwarden.services.users import UserService
 from sftpwarden.utils.errors import ProviderError
 
+pytestmark = pytest.mark.usefixtures("capable_candidate")
+
+
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFMsDFmvcbuEKKQ2nRx6M4jxyJuS9KoOesN7GyrXw+d+"
 M = ("context", "password-manager")
 P = ("user", "password")
@@ -511,6 +514,9 @@ def test_remember_and_revoke(project, monkeypatch):
 
     monkeypatch.setattr(devices, "native_store", Keyring)
     run(*M, "unlock", "--master-file", master, "--remember")
+    run(*M, "unlock", "--master-file", master, "--remember")
+    count = len(Keyring.data)
+    assert count == 1
     identifier = next(iter(json.loads(run(*M, "devices", "--json"))))
     assert devices.remembered(active())
     run(*M, "revoke-device", identifier)
@@ -1099,3 +1105,318 @@ def test_managed_ftp_generation_retry(project, monkeypatch):
     assert active().state.batch is None and not held
     user = service.show_user("bob")
     assert not user.password_hash and active().status(user)["availability"] == "current"
+
+
+def test_cancel_after_provider_commit_retains_every_record(project, monkeypatch):
+    from sftpwarden.services.credentials import batch_users
+
+    _, master, _, value, run = setup(project)
+    for name in ("bob", "carol"):
+        run("user", "create", name, "--public-key", KEY, "--no-refresh")
+    monkeypatch.setattr(ftp_activation, "hidden", lambda *a, **kw: value.read_text())
+    monkeypatch.setattr(manager_input, "hidden", lambda *a, **kw: master.read_text())
+    run("config", "ftp.enable_for_all_users", "true")
+    service = UserService()
+    before = service.list_users()
+    service.provider.replace_if_unchanged(before, batch_users(before, active().state.batch))
+    run("config", "ftp.enable_for_all_users", "false")
+    restored = active()
+    assert restored.state.batch is None
+    key = restored.unlock(master.read_text())
+    for user in service.list_users().users:
+        assert restored.status(user)["availability"] == "current"
+        assert restored.disclose(key, user) == value.read_text()
+        assert bool(user.password_hash) == (user.username == "alice")
+
+
+def test_global_withdrawal_survives_inaccessible_manager(project, monkeypatch):
+    root, _, _, _, run = setup(project)
+    switch = ("config", "ftp.enable_for_all_users")
+    run(*switch, "true", "--yes")
+
+    def offline(entry):
+        raise ProviderError("private diagnostic")
+
+    monkeypatch.setattr(ftp_activation, "manager_for", offline)
+    result = json.loads(run(*switch, "false", "--json"))
+    assert "manager" in result["next_action"] and "private diagnostic" not in str(result)
+    assert not load_config(root / "sftpwarden.yaml").ftp.enable_for_all_users
+
+
+def test_empty_preference_allows_sealing(project):
+    _, _, _, _, run = setup(project)
+    run("config", "ftp.enable_for_all_users", "true", "--yes")
+    assert active().state.batch is None
+    active().disable()
+    assert active().state.mode == "sealed"
+
+
+def test_review_conflicting_batch_rechecks_provider(project, monkeypatch):
+    from sftpwarden.services.credentials import batch_users
+
+    _, master, _, value, run = setup(project)
+    for name in ("bob", "carol"):
+        run("user", "create", name, "--public-key", KEY, "--no-refresh")
+    monkeypatch.setattr(ftp_activation, "hidden", lambda *a, **kw: value.read_text())
+    monkeypatch.setattr(manager_input, "hidden", lambda *a, **kw: master.read_text())
+    run("config", "ftp.enable_for_all_users", "true")
+    service = UserService()
+    before = service.list_users()
+    after = batch_users(before, active().state.batch)
+    after.users = [u for u in after.users if u.username != "carol"]
+    service.provider.replace_if_unchanged(before, after)
+    with pytest.raises(ProviderError, match="resolve-batch"):
+        active().reconcile_batch(after)
+    active().reconcile_batch(after, keep_conflicts=True)
+    assert active().state.batch
+    with pytest.raises(ProviderError, match="partial"):
+        active().reconcile_batch(after, reviewed=True)
+    assert "resolve-batch" in run("config", "ftp.enable_for_all_users", "false")
+    assert active().state.batch and service.list_users() == after
+    command = (*M, "resolve-batch")
+    report = json.loads(run(*command, "--dry-run", "--json"))
+    assert report["committed"] == ["bob"] and report["conflicts"] == ["carol"]
+    run(*command, "--revision", report["revision"], ok=False)
+    run("user", "disable", "bob", "--no-refresh")
+    confirm = (*command, "--confirm-context", "test", "--revision")
+    run(*confirm, report["revision"], ok=False)
+    current = service.list_users()
+    review = json.loads(run(*command, "--dry-run", "--json"))
+    assert review["requires_unlock"]
+    with monkeypatch.context() as patch:
+
+        def concurrent_unlock(vault, source):
+            key = vault.unlock(source.read_text())
+            active().commit("reveal", "alice", "denied")
+            return key
+
+        patch.setattr(manager, "unlock", concurrent_unlock)
+        assert "inputs changed" in run(
+            *confirm, review["revision"], "--master-file", master, ok=False
+        )
+    assert active().state.batch and service.list_users() == current
+    review = json.loads(run(*command, "--dry-run", "--json"))
+    run(*confirm, review["revision"], "--master-file", master)
+    assert service.list_users() == current
+    assert active().state.batch is None
+    assert active().status(service.show_user("bob"))["availability"] == "current"
+    restored = active()
+    key = restored.unlock(master.read_text())
+    assert restored.disclose(key, service.show_user("bob")) == value.read_text()
+    assert restored.disclose(key, service.show_user("alice")) == value.read_text()
+    run(*confirm, review["revision"], ok=False)
+
+
+@pytest.mark.parametrize("mode", ["merge", "replace"])
+def test_bulk_grant_checks_transport_before_write(project, monkeypatch, mode):
+    from sftpwarden.config.access import FTPConfig
+    from sftpwarden.services import access_status, provider_transfer
+
+    setup(project)
+    service = UserService()
+    before = service.list_users()
+    target = before.model_copy(deep=True)
+    target.users[0].ftp_enabled = True
+    running = FTPConfig(
+        transport="plain",
+        host="127.0.0.1",
+        port=2121,
+        passive_min_port=35000,
+        passive_max_port=35001,
+        advertised_address="127.0.0.1",
+    )
+    monkeypatch.setattr(
+        access_status, "inspect_access", lambda _: dict(ftp=running.model_dump(), ftp_users=[])
+    )
+    for dry in (True, False):
+        with pytest.raises(ProviderError, match="Deploy"):
+            provider_transfer.write_provider_users(
+                entry=service.entry,
+                config=service.config,
+                provider=service.provider,
+                source_users=target,
+                mode=mode,
+                dry_run=dry,
+                no_refresh=True,
+            )
+    assert service.list_users() == before
+
+
+def test_membership_requires_live_generation(project, monkeypatch):
+    from sftpwarden.config import write_config
+    from sftpwarden.config.access import SharedFolder
+    from sftpwarden.services import access_status
+
+    root, _, _, _, _ = setup(project)
+    service = UserService()
+    definition = SharedFolder(upload_dir="upload", generation=token())
+    service.config.shared_folders["acme"] = definition
+    write_config(root / "sftpwarden.yaml", service.config)
+    live = {}
+    monkeypatch.setattr(access_status, "previous_transport", lambda _: {"status": "complete"})
+    monkeypatch.setattr(access_status, "inspect_access", lambda _: live)
+
+    def create():
+        service.add_user(username="bob", shared_folder="acme", public_keys=[KEY])
+
+    for folders in (None, {}, {"acme": SharedFolder(upload_dir="upload").model_dump()}):
+        if folders is not None:
+            live.update(folders=folders)
+        with pytest.raises(ProviderError, match="folder"):
+            create()
+    assert len(service.list_users().users) == 1
+    from sftpwarden.runtime.folder_delivery import revision
+
+    live.update(folders={"acme": definition.model_dump()}, applied=False)
+    with pytest.raises(ProviderError, match="folder"):
+        create()
+    live.update(applied=True, snapshot=revision(service.list_users()))
+    create()
+    assert service.show_user("bob").shared_folder == definition.reference("acme")
+
+
+def test_delivery_is_not_application(project, monkeypatch):
+    from sftpwarden.runtime.folder_delivery import revision
+
+    _, _, _, _, run = setup(project)
+    service = UserService()
+    evidence = dict(
+        ftp=service.config.ftp.model_dump(),
+        ftp_held=False,
+        ftp_users=[],
+        snapshot=revision(service.list_users()),
+        applied=False,
+    )
+    monkeypatch.setattr(passwords, "inspect_access", lambda _: evidence)
+
+    def show():
+        return json.loads(run("user", "ftp", "show", "alice", "--json"))
+
+    assert show()["delivered"] and show()["phase"] == "pending"
+    evidence["applied"] = True
+    assert show()["phase"] == "applied"
+    evidence["ftp_users"] = ["alice"]
+    assert show()["phase"] != "applied"
+    evidence["ftp_held"] = True
+    assert show()["phase"] == "held"
+
+
+def test_structured_ftp_change_with_deployment_advice(project, monkeypatch):
+    from sftpwarden.cli_commands import workflows
+
+    _, _, _, _, run = setup(project)
+    monkeypatch.setattr(workflows, "_kubernetes_config", lambda _: UserService().config)
+    report = json.loads(run("user", "ftp", "enable", "alice", "--json"))
+    assert report["phase"] == "pending" and "deploy" in report["next_action"]
+    assert UserService().show_user("alice").ftp_enabled
+    disabled = json.loads(run("user", "ftp", "disable", "alice", "--json"))
+    assert not disabled["individual"] and "deploy" in disabled["next_action"]
+    assert not UserService().show_user("alice").ftp_enabled
+
+
+def test_json_refresh_failure_preserves_saved_edit(project, monkeypatch):
+    from sftpwarden import refresh
+
+    setup(project)
+
+    def offline(entry):
+        raise OSError("private diagnostic")
+
+    monkeypatch.setattr(refresh, "refresh_context", offline)
+    args = ["user", "ftp", "enable", "alice", "--json"]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 1 and not result.stderr
+    report = json.loads(result.stdout)
+    assert "private diagnostic" not in result.stdout
+    assert report["phase"] == "pending" and "Refresh failed" in report["next_action"]
+    assert UserService().show_user("alice").ftp_enabled
+    unchanged = CliRunner().invoke(app, args)
+    assert unchanged.exit_code == 0 and json.loads(unchanged.stdout)["individual"]
+
+    from sftpwarden.runtime.folder_delivery import revision
+
+    def receipt(entry):
+        service = UserService()
+        return dict(
+            ftp=service.config.ftp.model_dump(),
+            ftp_held=False,
+            applied=True,
+            ftp_users=[],
+            snapshot=revision(service.list_users()),
+        )
+
+    monkeypatch.setattr(refresh, "refresh_context", lambda entry: "refresh completed")
+    monkeypatch.setattr(passwords, "inspect_access", receipt)
+    result = CliRunner().invoke(app, ["user", "ftp", "disable", "alice", "--json"])
+    assert result.exit_code == 0 and not result.stderr
+    report = json.loads(result.stdout)
+    assert report["delivered"] and report["phase"] == "applied" and not report["effective"]
+
+
+def test_remote_activation_checks_transport(project, monkeypatch):
+    from sftpwarden.cli_commands import config
+    from sftpwarden.config.access import FTPConfig
+    from sftpwarden.services import deployment_upgrade
+
+    setup(project)
+    service = UserService()
+    entry = service.entry.model_copy(update={"config": "", "remote": True})
+    service.config.ftp = FTPConfig(
+        transport="plain",
+        host="127.0.0.1",
+        port=2121,
+        passive_min_port=35000,
+        passive_max_port=35001,
+        advertised_address="127.0.0.1",
+    )
+    monkeypatch.setattr(deployment_upgrade, "context_config", lambda _: service.config)
+    monkeypatch.setattr(manager_input, "terminal", lambda: True)
+    monkeypatch.setattr(config, "choose_transport", lambda _: "explicit_tls")
+    with pytest.raises(ProviderError, match="transport"):
+        ftp_activation.deploy_check(entry, dry_run=False, unattended=False, accept_plain=True)
+    monkeypatch.setattr(config, "choose_transport", lambda _: "plain")
+    monkeypatch.setattr(ftp_activation.typer, "confirm", lambda *a, **kw: False)
+    with pytest.raises(ProviderError, match="accept-plain-ftp"):
+        ftp_activation.deploy_check(entry, dry_run=False, unattended=False)
+    plan = ftp_activation.deploy_check(entry, dry_run=False, unattended=False, accept_plain=True)
+    assert plan["transport"] == "plain" and plan["warning"] and plan["phase"] == "pending"
+
+
+def test_local_deployment_reviews_transport_and_removal(project, monkeypatch):
+    from sftpwarden.cli_commands import config
+    from sftpwarden.services import access_status
+
+    _, _, _, _, run = setup(project)
+    entry = resolve_context()
+    monkeypatch.setattr(access_status, "previous_transport", lambda _: {"ftp_transport": "plain"})
+    withdrawal = ftp_activation.deploy_check(entry, dry_run=True, unattended=True)
+    assert withdrawal["withdraw"] and withdrawal["transport"] == "off"
+    run(
+        "config",
+        "ftp",
+        "--transport",
+        "plain",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "2121",
+        "--passive-min-port",
+        "30020",
+        "--passive-max-port",
+        "30025",
+        "--advertised-address",
+        "127.0.0.1",
+        "--yes",
+        "--accept-plain-ftp",
+    )
+    monkeypatch.setattr(manager_input, "terminal", lambda: True)
+    monkeypatch.setattr(config, "choose_transport", lambda _: "explicit_tls")
+    with pytest.raises(ProviderError, match="selected transport"):
+        ftp_activation.deploy_check(entry, dry_run=False, unattended=False, accept_plain=True)
+    plan = ftp_activation.deploy_check(entry, dry_run=True, unattended=False)
+    assert plan["phase"] == "preview" and plan["requires_deploy"] and plan["warning"]
+    assert load_config(entry.config).ftp.transport == "plain"
+    live = iter([None, load_config(entry.config).ftp])
+    monkeypatch.setattr(ftp_activation, "deployed", lambda _: next(live))
+    assert "Deployment changed" in run("config", "ftp", "--transport", "off", "--yes", ok=False)
+    assert load_config(entry.config).ftp.transport == "plain"

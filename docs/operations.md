@@ -18,6 +18,12 @@ where supported.
 | Only a user's comment | No runtime refresh is needed. |
 
 See [Configuration Effects](configuration-effects.md) for exceptions and checks.
+For an older installation, follow the [1.5 upgrade checkpoints](upgrading-to-1.5.md).
+Before replacing a credential, check for [incomplete password changes](password-manager.md#finish-an-interrupted-change).
+Preview imports and copies against the destination. A pending transport,
+an unverified provider revision or a shared folder missing on the server
+can block the whole change. Submit independent revocations separately,
+verify delivery and retry the reviewed grants.
 
 ## Automatic User Synchronization
 

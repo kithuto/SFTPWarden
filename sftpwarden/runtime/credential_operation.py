@@ -75,6 +75,15 @@ def dispatch(request: dict[str, Any]) -> dict[str, Any]:
                 remember(directory, request["previous"], revision(users))
             return {"ftp_users": gate.change_ftp(config, users, state, release=releasing)}
         if request["action"] == "inspect":
+            result["folders"] = {
+                name: definition.model_dump()
+                for name, definition in config.shared_folders.items()
+                if (folder := state.folders.get(name)) is not None
+                and folder.status == "active"
+                and not folder.pending
+                and folder.generation == definition.generation
+                and folder.upload_dir == definition.upload_dir
+            }
             if not writer and read_json(directory / "lifecycle.json").get("joint"):
                 from sftpwarden.runtime import gate
 

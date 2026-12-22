@@ -38,6 +38,124 @@ def test_unassigned_external_test_blocks_the_release_instead_of_disappearing():
         group_for(Path("test_new_external_feature.py"), {"release_external"})
 
 
+def test_required_matrix_covers_the_release_and_each_audit_regression():
+    import ast
+    import json
+
+    data = json.loads(Path("tests/release_validation/acceptance.json").read_text())
+    assert set(data["requirements"]) == {f"R{i}" for i in range(1, 10)}
+    for key, prefix, count in (("fast", "F", 10), ("checks", "C", 5)):
+        assert set(data[key]) == {f"{prefix}{i:02}" for i in range(1, count + 1)}
+        assert all(Path(path).is_file() for path in data[key].values())
+    assert set(data["ordinary"]) == {f"A{i:02}" for i in range(1, 9)}
+    cases = {f"V{i:02}" for i in range(1, 43)}
+    assert {v for row in data["requirements"].values() for v in row.split()} == cases
+    assert {v for _, row, _, _ in data["assignments"] for v in row.split()} == cases
+    assert {row[0] for row in data["assignments"]} == set(module["GROUPS"])
+    defined = {
+        n.name
+        for p in (
+            Path("tests/cli/test_password_manager.py"),
+            Path("tests/services/test_password_guards.py"),
+        )
+        for n in ast.walk(ast.parse(p.read_text()))
+        if isinstance(n, ast.FunctionDef)
+    }
+    assert {name for row in data["ordinary"].values() for name in row.split()} <= defined
+
+
+def test_native_results_must_match_each_other_and_the_reviewed_inventory(tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    evidence = runpy.run_path("tools/release_evidence.py")
+    for field in ("GITHUB_RUN_ID", "GITHUB_SHA", "GITHUB_RUN_ATTEMPT"):
+        monkeypatch.setenv(field, "candidate")
+    jobs = evidence["matrix"]()
+    assert len(jobs) == 16
+    for job, nodes in jobs.items():
+        if "arm64" in job:
+            assert not any("[130-" in node for node in nodes)
+        if job.startswith("cluster-") and job.endswith("current"):
+            assert sum("[143-" in node for node in nodes) == 2
+        report = tmp_path / job / "results.xml"
+        report.parent.mkdir()
+        report.write_text(f'<testsuite name="{job}" />')
+        data = dict(
+            job=job,
+            nodes=nodes,
+            identity=evidence["identity"](),
+            images=dict(runtime="sha256:" + "f" * 64, watcher="sha256:" + "a" * 64),
+            wheel="b" * 64,
+            junit=hashlib.sha256(report.read_bytes()).hexdigest(),
+        )
+        (report.parent / f"receipt-{job}.json").write_text(json.dumps(data))
+    verify = evidence["verify"]
+    verify(tmp_path)
+    path = tmp_path / "load-arm64-current" / "receipt-load-arm64-current.json"
+    original = json.loads(path.read_text())
+    for field, invalid in (
+        ("nodes", original["nodes"][:-1]),
+        ("nodes", original["nodes"] * 2),
+        ("identity", {}),
+        ("wheel", "d" * 64),
+        ("junit", "c" * 64),
+        ("images", dict(original["images"], runtime="sha256:" + "e" * 64)),
+    ):
+        path.write_text(json.dumps({**original, field: invalid}))
+        with pytest.raises(ValueError):
+            verify(tmp_path)
+    path.write_text(json.dumps(original))
+    (path.parent / "results.xml").unlink()
+    with pytest.raises(ValueError, match="JUnit"):
+        verify(tmp_path)
+    path.unlink()
+    with pytest.raises(ValueError, match="Missing jobs"):
+        verify(tmp_path)
+
+
+def test_missing_transport_or_duplicate_parameter_blocks_approval():
+    expected = set(module["obligations"]("delivery", legacy=False))
+    name = "test_legacy_delivery_over_ssh[ftps-remote-only]"
+    assert name in expected
+    check = module["check_inventory"]
+    check(expected, list(expected))
+    for bad in (list(expected - {name}), [*expected, name]):
+        with pytest.raises(pytest.UsageError, match="required observations"):
+            check(expected, bad)
+
+
+@pytest.mark.parametrize("failure", ["skip", "teardown", "missing", None])
+def test_require_observed_execution_and_cleanup(monkeypatch, failure):
+    monkeypatch.setenv("SFTPWARDEN_GATE_PROFILE", "current")
+    monkeypatch.setenv("GITHUB_SHA", "synthetic")
+    selection = Selection("load")
+    items = [
+        SimpleNamespace(name=name, nodeid=name, user_properties=[])
+        for name in module["obligations"]("load", legacy=False)
+    ]
+    session = SimpleNamespace(
+        items=items,
+        exitstatus=0,
+        config=SimpleNamespace(
+            option=SimpleNamespace(collectonly=False),
+            pluginmanager=SimpleNamespace(getplugin=lambda _: None),
+        ),
+    )
+    selection.pytest_collection_finish(session)
+    for item in items:
+        for stage in ("setup", "call", "teardown"):
+            if failure == "missing" and stage == "call":
+                continue
+            selection.pytest_runtest_logreport(
+                SimpleNamespace(
+                    nodeid=item.name, when=stage, passed=stage != failure and failure != "skip"
+                )
+            )
+    selection.pytest_sessionfinish(session, 0)
+    assert bool(session.exitstatus) == bool(failure)
+
+
 def test_collection_partition_preserves_each_case_and_rejects_empty_selection():
     def item(path, markers):
         return SimpleNamespace(

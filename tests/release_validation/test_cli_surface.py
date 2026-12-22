@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from typer.main import get_command_name
+from typer.main import get_command, get_command_name
 
 from sftpwarden.cli import app
 from sftpwarden.cli_commands.context import CONTEXT_FIELD_COMMANDS
@@ -78,10 +78,26 @@ ACCESS_COMMANDS = [
 
 @pytest.mark.release_validation
 @pytest.mark.parametrize("command", ACCESS_COMMANDS, ids=" ".join)
-def test_access_commands_reject_unknown_options(cli: ReleaseCli, command: list[str]) -> None:
-    result = cli.run(*command, "--invalid-release-option")
-    assert_failed(result)
-    assert_no_traceback(result)
+def test_access_commands_reject_invalid_target(cli: ReleaseCli, command: list[str]) -> None:
+    """Reach the operation with valid arguments and reject an absent authority."""
+    if any(other[: len(command)] == command and other != command for other in ACCESS_COMMANDS):
+        assert_failed(cli.run(*command, "--invalid-release-option"), "No such option")
+        return
+    arguments = {
+        "folder convert": ["alice", "--shared", "acme", "--backup", "unused.tgz"],
+        "folder create": ["acme", "--shared"],
+        "folder destroy": ["acme"],
+        "folder remove": ["acme"],
+        "folder resume": ["--operation-id", "missing"],
+        "folder member add": ["acme", "alice"],
+        "folder member remove": ["acme", "alice"],
+        "context password-manager revoke-device": ["missing"],
+    }
+    args = ["alice"] if command[0] == "user" else arguments.get(" ".join(command), [])
+    result = cli.run(*command, *args, "--context", "absent-target")
+    assert_failed(result, "absent-target")
+    assert "No such option" not in result.output
+    assert not (cli.cwd / "unused.tgz").exists()
 
 
 PROJECT_CONFIG_PATH_SET = set(PROJECT_CONFIG_PATHS)
@@ -89,9 +105,12 @@ CONTEXT_FIELD_COMMAND_SET = set(CONTEXT_FIELD_COMMANDS)
 
 
 @pytest.mark.release_validation
-@pytest.mark.parametrize("command", PUBLIC_HELP_COMMANDS)
+@pytest.mark.parametrize(
+    "command",
+    [["user", "create"], ["folder", "convert"], ["config", "ftp"], ["context", "password-manager"]],
+)
 def test_public_commands_have_help(cli: ReleaseCli, command: list[str]) -> None:
-    """Every public command registered in code should expose help without crashing."""
+    """Check representative public entry points in fresh processes."""
     result = cli.run(*command, "--help", timeout=30)
 
     assert_ok(result)
@@ -99,8 +118,18 @@ def test_public_commands_have_help(cli: ReleaseCli, command: list[str]) -> None:
 
 
 @pytest.mark.release_validation
-def test_release_surface_is_discovered_from_code() -> None:
-    """Release validation should follow the code-registered CLI, not documentation."""
+def test_release_surface_is_discovered_from_code(capsys) -> None:
+    """Render the complete installed registry once, including dynamically added fields."""
+    root = get_command(app)
+    for path in PUBLIC_HELP_COMMANDS:
+        command = root
+        ctx = root.context_class(root, info_name="sftpwarden")
+        for name in path:
+            command = command.commands[name]
+            ctx = command.context_class(command, info_name=name, parent=ctx)
+        help_text = command.get_help(ctx)
+        rendered = capsys.readouterr().out + help_text
+        assert "Usage:" in rendered and "--help" in rendered, path
     commands = {" ".join(command) for command in PUBLIC_HELP_COMMANDS}
 
     assert "user create" in commands
@@ -156,4 +185,4 @@ def test_root_help_does_not_emit_raw_exceptions(cli: ReleaseCli) -> None:
     result = cli.run(timeout=30)
 
     assert_no_traceback(result)
-    assert "Usage:" in result.output or result.returncode == 0
+    assert result.returncode == 2 and "Usage:" in result.output

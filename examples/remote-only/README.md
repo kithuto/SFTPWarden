@@ -13,7 +13,7 @@ deployment account, host and path:
 ```bash
 sftpwarden context add archive deploy@example.com:/opt/sftpwarden \
   --remote-only --critical
-sftpwarden context show archive
+sftpwarden context show --name archive
 sftpwarden refresh --context archive --dry-run
 sftpwarden health --context archive
 ```

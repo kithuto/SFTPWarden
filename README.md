@@ -40,7 +40,9 @@ environment needs them.
 This branch documents **SFTPWarden 1.5.0** as an unpublished candidate.
 Package installers select the latest published release. For candidate testing,
 use the matching CLI, runtime, watcher and chart. Check the
-[support matrix](docs/support-matrix.md) before upgrading.
+[support matrix](docs/support-matrix.md) and follow the
+[1.5 upgrade guide](docs/upgrading-to-1.5.md). Learn how to
+[manage issued passwords](docs/password-manager.md) for each context.
 
 ## Table of Contents
 

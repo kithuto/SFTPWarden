@@ -21,6 +21,8 @@ before using it with an existing installation.
 | What you want to do | Read |
 | --- | --- |
 | Try SFTPWarden and transfer your first file | [Getting Started](getting-started.md) |
+| Bring an existing installation to 1.5 | [Upgrade to 1.5](upgrading-to-1.5.md) |
+| Store, retrieve or rotate an issued password | [Manage issued passwords](password-manager.md) |
 | Give several accounts access to one directory | [Share an SFTP folder](shared-folders.md) |
 | Connect a partner who requires FTP | [Legacy FTP and explicit FTPS](legacy-ftp.md) |
 | Change the port or understand project settings | [Configuration](configuration.md) |
@@ -68,6 +70,8 @@ or validate a change.
 
 self
 getting-started
+upgrading-to-1.5
+password-manager
 shared-folders
 operations
 recovery

@@ -23,7 +23,7 @@ from sftpwarden.providers.schema import require_configured_schema
 from sftpwarden.services.credential_target import deployed
 from sftpwarden.services.credentials import activation_policy, compare_source, review, stage_global
 from sftpwarden.services.manager_storage import manager_for
-from sftpwarden.utils.errors import ProviderError
+from sftpwarden.utils.errors import ProviderError, SFTPWardenError
 from sftpwarden.utils.state_transactions import state_transaction
 
 
@@ -87,7 +87,13 @@ def configure(
         result["warning"] = PLAIN_WARNING
     if dry:
         return result
-    if deploy and not yes and not quiet and (not live or live.transport == "off"):
+    if (
+        deploy
+        and desired.ftp.transport != "off"
+        and not yes
+        and not quiet
+        and (not live or live.transport == "off")
+    ):
         from sftpwarden.cli_commands.config import choose_transport
         from sftpwarden.cli_commands.manager_input import terminal
 
@@ -104,6 +110,34 @@ def configure(
         and (desired.ftp.transport != "off" or original.ftp.transport == "off")
     ):
         raise ProviderError(" ".join(result["blockers"]))
+    if not global_on or (desired.ftp.transport == "off" and original.ftp.transport != "off"):
+        with state_transaction(path):
+            compare_source(path, original, provider, users)
+            if deployed(entry) != live:
+                raise ProviderError("Deployment changed during FTP review.")
+            if not deploy and original != desired:
+                write_config(path, desired)
+            if not global_on:
+                try:
+                    manager = manager_for(entry)
+                    manager.reconcile_batch(users, keep_conflicts=True)
+                    if manager.state.batch:
+                        result["next_action"] = (
+                            "Review conflicting credentials with "
+                            "'context password-manager resolve-batch --dry-run'."
+                        )
+                except (SFTPWardenError, OSError):
+                    result["next_action"] = (
+                        "Check the password manager for interrupted FTP issuance before reuse."
+                    )
+        if not quiet:
+            if not deploy and desired.ftp.transport == "off" and original.ftp.transport != "off":
+                typer.echo("Deploy to revoke FTP and remove the listener.")
+            elif not deploy:
+                typer.echo("FTP preference saved. Deploy to apply the change. SFTP is recommended.")
+            if "next_action" in result:
+                typer.echo(result["next_action"])
+        return result
     manager = manager_for(entry)
     batch = manager.state.batch
     from sftpwarden.runtime.folder_delivery import revision
@@ -120,20 +154,13 @@ def configure(
             )
         )
     )
-    if deploy and global_on and batch and batch.verifiers and not current:
+    if deploy and batch and batch.verifiers and not current:
         raise ProviderError(
             "Staged FTP inputs changed. Review global selection again before deployment."
         )
     values: dict[str, str] = {}
     key = None
-    if global_on and desired.ftp.transport == "off" and original.ftp.transport != "off":
-        with state_transaction(path):
-            compare_source(path, original, provider, users)
-            write_config(path, desired)
-        if not quiet:
-            typer.echo("Deploy to revoke FTP and remove the listener.")
-        return result
-    if global_on and not current:
+    if not current:
         if plan.missing and yes:
             raise ProviderError("Missing FTP credentials. Run interactive activation first.")
         if not quiet:
@@ -148,14 +175,14 @@ def configure(
         compare_source(path, original, provider, users)
         if deployed(entry) != live:
             raise ProviderError("Deployment changed during FTP review.")
-        if global_on and not current:
+        if not deploy and desired.ftp.transport == "off" and not plan.missing:
+            if batch:
+                manager.reconcile_batch(users, keep_conflicts=True)
+        elif not current:
             stage_global(manager, key, desired, users, plan, values)
         if not deploy and original != desired:
             write_config(path, desired)
-        if not global_on and batch:
-            manager.state.batch = None
-            manager.commit("ftp-activation", outcome="cancelled")
-    if global_on and manager.state.batch:
+    if manager.state.batch:
         result["operation"] = manager.state.batch.operation
     if not deploy and not quiet:
         typer.echo(
@@ -181,6 +208,19 @@ def deploy_check(
         from sftpwarden.services.deployment_upgrade import context_config
 
         config = context_config(entry)
+        if not dry_run and not unattended and config.ftp.transport != "off":
+            from sftpwarden.cli_commands.config import choose_transport
+            from sftpwarden.cli_commands.manager_input import terminal
+
+            live = deployed(entry)
+            if (
+                (not live or live.transport == "off")
+                and terminal()
+                and (choose_transport(config.ftp.transport) != config.ftp.transport)
+            ):
+                raise ProviderError(
+                    "Configure the selected transport on the remote host before deploying."
+                )
         if config.ftp.transport == "plain":
             if not unattended:
                 typer.echo(PLAIN_WARNING)

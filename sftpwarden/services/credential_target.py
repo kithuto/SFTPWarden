@@ -88,7 +88,12 @@ class Account:
             info = request(target, "inspect")
             if info["snapshot"] != (self.snapshot or revision(self.users)):
                 return "pending"
-            return "applied" if info["applied"] else "pending"
+            if self.user.password_scope == "ftp_only":
+                from sftpwarden.services.access_status import access_fields
+
+                status = access_fields(self.config, self.user, info, delivered=True)
+                return "applied" if status["phase"] == "applied" else "pending"
+            return "applied" if info["applied"] is True else "pending"
         except (SFTPWardenError, KeyError, OSError):
             return "unknown"
 
@@ -114,7 +119,7 @@ class Account:
             self.verify()
             from sftpwarden.services.access_status import guard_grant
 
-            guard_grant(self.entry, self.config, self.user, updated)
+            guard_grant(self.entry, self.config, self.user, updated, snapshot=self.snapshot)
             if issue:
                 issue.prepare(self.users, updated)
             if self.config.provider.type in (ProviderType.YAML, ProviderType.CSV):

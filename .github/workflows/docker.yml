@@ -58,7 +58,14 @@ jobs:
           python -m pip_audit
       - name: Check bounded load before the expensive external groups
         run: |
-          python -I tools/run_release_gates.py load --junitxml=load-results.xml -o junit_family=xunit1 -vv --tb=short
+          SFTPWARDEN_GATE_PROFILE=current python -I tools/run_release_gates.py load --junitxml=load-results.xml -o junit_family=xunit1 -vv --tb=short
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-evidence-load-${{ matrix.arch }}
+          path: |
+            receipt-*.json
+            load-results.xml
+          if-no-files-found: error
       - name: Verify watcher artifact
         run: docker run --rm --entrypoint sftpwarden "$SFTPWARDEN_RELEASE_WATCHER_IMAGE" --version
       - name: Record the tested runtime dependency inventory

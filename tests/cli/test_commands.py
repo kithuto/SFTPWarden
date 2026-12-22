@@ -40,6 +40,9 @@ from sftpwarden.system.commands import CommandResult
 from sftpwarden.users import ProviderUsers, SFTPUser
 from sftpwarden.watcher import WatchTarget
 
+pytestmark = pytest.mark.usefixtures("capable_candidate")
+
+
 TEST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFMsDFmvcbuEKKQ2nRx6M4jxyJuS9KoOesN7GyrXw+d+"
 SECOND_TEST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGv5cJFgm0ffn6oHXkIseBv94l3DX7v+2vbF0+qWC+M6"
 THIRD_TEST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO4yPXotP3j1CbR8K0q0gMB5l+dDIw21jyWrsXIwLFO2"

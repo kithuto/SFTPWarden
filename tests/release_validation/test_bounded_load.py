@@ -350,7 +350,7 @@ print(json.dumps({'processes': len(rows),
     )
 
 
-def mixed_transfers(server, accounts, tls, iteration):
+def mixed_transfers(server, accounts, tls, iteration, identities):
     """Time simultaneous authentication separately from bidirectional transfers."""
     import io
     import struct
@@ -373,7 +373,8 @@ def mixed_transfers(server, accounts, tls, iteration):
         payload = os.urandom(size)
         ready.wait()
         started = time.monotonic()
-        client = Channel(server.port, name, server.key) if index < count // 2 else ftp(name)
+        key, password = identities[name]
+        client = Channel(server.port, name, key) if index < count // 2 else ftp(name, password)
         try:
             login = time.monotonic() - started
             authenticated.wait()
@@ -432,7 +433,11 @@ def test_mixed_inventory_and_recovery(
     ]
     for user in server.users.values():
         user["keys"] = public_keys
-    names = [f"load{i:04}" for i in range(TRANSFER_COUNT)]
+    import secrets
+
+    from sftpwarden.security.passwords import hash_password
+
+    identities = {}
     reports = []
     probe = (
         "from sftpwarden.runtime.execution import execute_pass; "
@@ -482,14 +487,60 @@ def test_mixed_inventory_and_recovery(
             server.users[name] = dict(template, username=name)
             if i % 2:
                 server.users[name]["shared_folder"] = "acme"
+        # Sample pairs across the entire inventory, including the newest accounts.
+        pairs = TRANSFER_COUNT // 2
+        names = [
+            f"load{2 * ((count // 2 - 3) * i // (pairs - 1)) + parity:04}"
+            for i in range(pairs)
+            for parity in (0, 1)
+        ]
+        for name in names:
+            if name in identities:
+                continue
+            private, public = generate_keypair(tmp_path / name)
+            password = secrets.token_urlsafe(24)
+            identities[name] = private, password
+            server.users[name].update(
+                keys=[dict(name="personal", public_key=public), *public_keys[1:]],
+                password_hash=hash_password(password),
+            )
         for cycle in range(4):
             server.users["dave"]["disabled"] = cycle % 2 == 0
-            elapsed = reconcile(count)
+            if cycle == 0 and count == 1000:
+                # Exercise the same bounded lock used by the supervisor during cold creation.
+                from concurrent.futures import ThreadPoolExecutor
+
+                observer = """
+import time
+from pathlib import Path
+from sftpwarden.runtime.admission import admission_barrier
+deadline = time.monotonic() + 30
+peak = 0.0
+while not Path('/run/w9-observed').exists():
+    if time.monotonic() >= deadline:
+        raise TimeoutError('No convergence during admission sampling')
+    start = time.monotonic()
+    with admission_barrier():
+        peak = max(peak, time.monotonic() - start)
+    time.sleep(0.1)
+print(peak)
+"""
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    check = pool.submit(server.exec, "python", "-c", observer)
+                    try:
+                        elapsed = reconcile(count)
+                    finally:
+                        server.exec("touch", "/run/w9-observed", check=False)
+                    peak = float(check.result(timeout=5).stdout)
+                    assert 0 < peak <= 2
+                    record_property("cold_admission_wait_seconds", peak)
+            else:
+                elapsed = reconcile(count)
             started = time.monotonic()
             assert "No user changes" in server.exec("python", "-c", probe).stdout
             noop = time.monotonic() - started
             assert noop < INTERVAL
-            transfers = mixed_transfers(server, names, tls, cycle)
+            transfers = mixed_transfers(server, names, tls, cycle, identities)
             eventually(
                 idle, timeout_seconds=5, interval_seconds=0.25, description="no orphaned sessions"
             )
@@ -510,7 +561,9 @@ def test_mixed_inventory_and_recovery(
             timeout_seconds=CONVERGENCE_SECONDS,
             description="missing provider refused",
         )
-        server.channel(names[0]).close()
+        from .shared_client import Channel
+
+        Channel(server.port, names[0], identities[names[0]][0]).close()
         server.users["dave"]["disabled"] = True
         reports[-1]["recovery_seconds"] = reconcile(count)
         server.ready()

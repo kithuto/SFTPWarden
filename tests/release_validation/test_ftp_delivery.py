@@ -106,12 +106,27 @@ def test_managed_ftp_batch_and_removal(
     write_config(path, config)
     entry = local_context(unique_name, root, config.provider.type)
     manager = manager_for(entry)
-    manager.state.mode = "off"
-    manager.commit("disable")
+    if kind == ProviderType.YAML:
+        from sftpwarden.security.vault import Vault
+
+        vault, unlock_key, _ = Vault.create(manager.state.context, secrets.token_urlsafe(24))
+        manager.install(vault, "setup")
+        monkeypatch.setattr(ftp_activation, "unlock", lambda _: unlock_key)
+    else:
+        manager.state.mode = "off"
+        manager.commit("disable")
     provider = provider_from_config(root, config)
-    provider.write(ProviderUsers(schema_version=3, users=[SFTPUser(username="alice")]))
+    users = [SFTPUser(username="alice")]
+    if kind == ProviderType.YAML:
+        users.append(SFTPUser(username="bob"))
+    provider.write(ProviderUsers(schema_version=3, users=users))
     password = secrets.token_urlsafe(24)
-    monkeypatch.setattr(ftp_activation, "hidden", lambda *a, **kw: password)
+    second = secrets.token_urlsafe(24)
+    monkeypatch.setattr(
+        ftp_activation,
+        "hidden",
+        lambda prompt, **kw: second if prompt.endswith("bob") else password,
+    )
     plan = ftp_activation.deploy_check(entry, dry_run=False, unattended=False, accept_plain=True)
     assert provider.read().users[0].ftp_password_hash is None
 
@@ -125,8 +140,33 @@ def test_managed_ftp_batch_and_removal(
     def deploy():
         return apply_deployment_plan(entry, runner=execute)
 
+    if kind == ProviderType.YAML:
+        from sftpwarden.services import ftp_delivery
+        from sftpwarden.services.access_status import inspect_access
+
+        def interrupted(_entry):
+            raise OSError("interrupted after provider publication")
+
+        with monkeypatch.context() as fault:
+            fault.setattr(ftp_delivery, "refresh_context", interrupted)
+            with pytest.raises(OSError, match="interrupted after provider publication"):
+                deliver(entry, plan, deploy)
+        staged = manager_for(entry).state.batch
+        assert staged and staged.operation == plan["operation"]
+        assert inspect_access(entry)["ftp_held"]
+        with pytest.raises(ftplib.error_perm):
+            exchange(port, password)
+        plan = ftp_activation.deploy_check(entry, dry_run=False, unattended=True, accept_plain=True)
+        assert plan["operation"] == staged.operation
     deliver(entry, plan, deploy)
-    assert plan["admitted"] == 1 and manager_for(entry).state.batch is None
+    assert plan["admitted"] == len(users) and manager_for(entry).state.batch is None
+    if kind == ProviderType.YAML:
+        stored = manager_for(entry)
+        recovered = provider_from_config(root, load_config(path)).read().users
+        if stored.disclose(unlock_key, recovered[1]) != second:
+            pytest.fail("The independent second credential was lost during recovery.")
+        if stored.disclose(unlock_key, recovered[0]) != password:
+            pytest.fail("Managed issuance did not survive FTP delivery.")
     exchange(port, password)
     config = load_config(path)
     if kind == ProviderType.SQLITE:
@@ -158,6 +198,26 @@ def test_managed_ftp_batch_and_removal(
     config.ftp.transport = "explicit_tls"
     config.ftp.tls = FTPReferences(certificate_ref="tls/tls.crt", private_key_ref="tls/tls.key")
     write_config(path, config)
+    if kind == ProviderType.YAML:
+        from sftpwarden.services.provider_transfer import write_provider_users
+        from sftpwarden.utils.errors import ProviderError
+
+        authority = provider_from_config(root, config)
+        before = authority.read()
+        proposed = before.model_copy(deep=True)
+        proposed.users[0].ftp_password_hash = hash_password(secrets.token_urlsafe(24))
+        with pytest.raises(ProviderError, match="Deploy"):
+            write_provider_users(
+                entry=entry,
+                config=config,
+                provider=authority,
+                source_users=proposed,
+                mode="replace",
+                dry_run=False,
+                no_refresh=True,
+            )
+        assert authority.read() == before
+        exchange(port, password)
     protected = ftp_activation.deploy_check(entry, dry_run=False, unattended=True)
     deliver(entry, protected, deploy)
     exchange(port, password, tls / "tls.crt")
@@ -172,7 +232,8 @@ def test_managed_ftp_batch_and_removal(
 
 @pytest.mark.release_kubernetes
 @pytest.mark.parametrize(
-    ("mode", "service"), [("kube", "ClusterIP"), ("helm", "NodePort"), ("kube", "LoadBalancer")]
+    ("mode", "service"),
+    [(m, s) for m in ("kube", "helm") for s in ("ClusterIP", "NodePort", "LoadBalancer")],
 )
 def test_passive_service_delivery(cli, tmp_path, cleanup_stack, unique_name, mode, service):
     """Use a real Service address for control, upload and download."""
@@ -222,7 +283,7 @@ def test_passive_service_delivery(cli, tmp_path, cleanup_stack, unique_name, mod
     )
     assert_ok(result)
     assert json.loads(result.stdout)["ftp"]["admitted"] == 1
-    if service == "ClusterIP":
+    if service == "ClusterIP" and mode == "kube":
         from sftpwarden.render.kubernetes import bootstrap_name
         from sftpwarden.services.kubernetes_identity import get_resource
 
@@ -247,6 +308,7 @@ def test_passive_service_delivery(cli, tmp_path, cleanup_stack, unique_name, mod
         assert get_resource(config, "secret", revisions[0]) is None
         for revision in revisions[1:]:
             assert get_resource(config, "secret", revision)["immutable"]
+    external = None
     if service == "LoadBalancer":
         from sftpwarden.services.kubernetes_identity import get_resource
 
@@ -254,10 +316,13 @@ def test_passive_service_delivery(cli, tmp_path, cleanup_stack, unique_name, mod
         endpoints = route.get("status", {}).get("loadBalancer", {}).get("ingress", [])
         if endpoints:
             ingress = endpoints[0]
-            exchange(port, password, host=ingress.get("ip") or ingress["hostname"])
-            return
-        # Kind has no external balancer. Exercise the Service from the Pod.
-        assert config.kubernetes.kube_context and config.kubernetes.kube_context.startswith("kind-")
+            external = ingress.get("ip") or ingress["hostname"]
+            exchange(port, password, host=external)
+        else:
+            # Kind has no ingress provider. Report only the independent internal check.
+            assert config.kubernetes.kube_context and config.kubernetes.kube_context.startswith(
+                "kind-"
+            )
     probe = """
 import ftplib,io,sys,json,ssl
 host,port,password,tls=json.load(sys.stdin)
@@ -266,7 +331,7 @@ class Protected(ftplib.FTP_TLS):
         conn,size=ftplib.FTP.ntransfercmd(self,cmd,rest)
         return self.context.wrap_socket(conn,server_hostname=host,session=self.sock.session),size
 if tls:
-    ctx=ssl.create_default_context(cafile="/run/sftpwarden-tls/tls.crt")
+    ctx=ssl.create_default_context(cadata=tls)
     client=Protected(timeout=10,context=ctx)
 else:
     client=ftplib.FTP(timeout=10)
@@ -284,6 +349,27 @@ with client:
     if config.kubernetes.kube_context:
         command.extend(["--context", config.kubernetes.kube_context])
     pod = config.kubernetes.release + "-0"
+    client = "transfer-client"
+    run_external(
+        [
+            *command,
+            "run",
+            client,
+            "--image=" + config.docker.image,
+            "--restart=Never",
+            "--image-pull-policy=IfNotPresent",
+            "--overrides",
+            '{"spec":{"automountServiceAccountToken":false}}',
+            "--command",
+            "--",
+            "sleep",
+            "1800",
+        ],
+        timeout=45,
+    )
+    run_external(
+        [*command, "wait", "pod/" + client, "--for=condition=Ready", "--timeout=90s"], timeout=100
+    )
     host = config.kubernetes.release
     if service == "NodePort":
         host = subprocess.check_output(
@@ -292,8 +378,8 @@ with client:
 
     def transfer(*, tls):
         completed = subprocess.run(
-            [*command, "exec", "-i", pod, "-c", "sftpwarden", "--", "python", "-c", probe],
-            input=json.dumps([host, port, password, tls]),
+            [*command, "exec", "-i", client, "--", "python", "-c", probe],
+            input=json.dumps([host, port, password, cert.read_text() if tls else None]),
             text=True,
             capture_output=True,
             timeout=40,
@@ -301,9 +387,17 @@ with client:
         assert completed.returncode == 0, "Passive Service round trip failed"
 
     transfer(tls=False)
-    if mode != "helm":
-        return
-    # Upgrade with an existing TLS Secret and verify both stored release revisions.
+    # Trust only the synthetic public certificate on the independent client.
+    import ipaddress
+
+    def subject(name):
+        try:
+            ipaddress.ip_address(name)
+        except ValueError:
+            return "DNS:" + name
+        return "IP:" + name
+
+    sans = [subject(host)] + ([subject(external)] if external else [])
     key, cert = root / "test.key", root / "test.crt"
     run_external(
         [
@@ -318,7 +412,7 @@ with client:
             "-subj",
             "/CN=localhost",
             "-addext",
-            "subjectAltName=IP:" + host,
+            "subjectAltName=" + ",".join(sans),
             "-keyout",
             str(key),
             "-out",
@@ -342,15 +436,18 @@ with client:
     config.ftp.advertised_address = host
     config.ftp.tls = FTPReferences(certificate_ref="test-tls", private_key_ref="test-tls")
     write_config(path, config)
-    assert_ok(cli.run("helm", "upgrade", "--context", unique_name, "--json", "--yes", timeout=300))
+    apply = ("helm", "upgrade") if mode == "helm" else ("kube", "apply")
+    assert_ok(cli.run(*apply, "--context", unique_name, "--json", "--yes", timeout=300))
     transfer(tls=True)
+    if external:
+        exchange(port, password, cert, host=external)
     markers = (
         key.read_bytes(),
         password.encode(),
         provider.read().users[0].password_hash.encode(),
         provider.path.read_bytes(),
     )
-    for number in ("1", "2"):
+    for number in ("1", "2") if mode == "helm" else ():
         args = [
             "helm",
             "get",
@@ -368,7 +465,7 @@ with client:
             pytest.fail("Sensitive input in Helm history.")
     config.ftp = FTPConfig()
     write_config(path, config)
-    removed = cli.run("helm", "upgrade", "--context", unique_name, "--json", "--yes", timeout=300)
+    removed = cli.run(*apply, "--context", unique_name, "--json", "--yes", timeout=300)
     assert_ok(removed)
     assert json.loads(removed.stdout)["ftp"]["admitted"] == 0
     service_spec = json.loads(

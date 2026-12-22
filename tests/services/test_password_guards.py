@@ -25,7 +25,8 @@ def unlocked(tmp_path):
     return m, key
 
 
-def test_native_store_selection_and_expiry(unlocked, monkeypatch):
+def test_native_store_selection_and_expiry(unlocked, monkeypatch, tmp_path):
+    monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     manager, key = unlocked
     cache = {}
 
@@ -33,7 +34,9 @@ def test_native_store_selection_and_expiry(unlocked, monkeypatch):
         cache[name] = value
 
     backend = SimpleNamespace(
-        set_password=set_value, get_password=lambda service, name: cache.get(name)
+        set_password=set_value,
+        get_password=lambda service, name: cache.get(name),
+        delete_password=lambda service, name: cache.pop(name),
     )
     monkeypatch.setattr(devices.platform, "system", lambda: "unsupported")
     with pytest.raises(ProviderError):
@@ -56,6 +59,7 @@ def test_native_store_selection_and_expiry(unlocked, monkeypatch):
     assert not State.parse(snapshot(manager)["payload"].encode()).devices
     monkeypatch.setattr(devices.time, "time", lambda: 1900)
     assert devices.remembered(manager) is None
+    assert name not in cache
     monkeypatch.setattr(devices.time, "time", lambda: 1899)
     cache.clear()
     assert devices.remembered(manager) is None
@@ -67,6 +71,89 @@ def test_native_store_selection_and_expiry(unlocked, monkeypatch):
         devices.native_store()
     devices.revoke(manager)
     assert manager.state.devices == {}
+
+
+def test_reconcile_after_publish_then_rotate(unlocked, test_password_hash):
+    from sftpwarden.services.credentials import batch_users, verify_known
+
+    manager, key = unlocked
+    config = default_project_config("staged")
+    config.ftp.enable_for_all_users = True
+    values = {"bob": token(), "carol": token()}
+    source = ProviderUsers(
+        schema_version=3, users=[SFTPUser(username=n, account_id=token()) for n in values]
+    )
+    stage_global(manager, key, config, source, review(config, source), values)
+    with pytest.raises(ProviderError, match="Reconcile"):
+        manager.prepare(key, source.users[0], source.users[0], token())
+    with pytest.raises(RuntimeError, match="pending"):
+        snapshot(manager)
+    published = batch_users(source, manager.state.batch)
+    bob, carol = published.users
+    carol.disabled = True
+    restart = Manager(manager.target)
+    issue = Issuance(restart, key, token(), published)
+    replacement = credential(bob, test_password_hash, ftp=True)
+    issue.prepare(published, replacement)
+    with pytest.raises(RuntimeError, match="pending"):
+        snapshot(restart)
+    published.users[0] = replacement.model_copy(update={"comment": "changed after write"})
+    recovered = Manager(manager.target)
+    assert recovered.reconcile(published) == "committed"
+    assert Manager(manager.target).reconcile(published) == "idle"
+    assert not carol.password_hash and carol.password_scope == "ftp_only"
+    verify_known(carol, recovered.disclose(key, carol))
+    assert not recovered.state.batch
+
+
+def test_withdrawn_proposal_cannot_be_replayed(unlocked, test_password_hash):
+    manager, key = unlocked
+    before = SFTPUser(username="bob", account_id=token())
+    updated = credential(before, test_password_hash, ftp=True)
+    manager.prepare(key, before, updated, token())
+    manager.state.withdrawn["bob"] = manager.state.pending.proposed.records["bob"].revision
+    manager.commit("withdraw", "bob")
+    with pytest.raises(ProviderError, match="withdrawn"):
+        Manager(manager.target).reconcile(ProviderUsers(schema_version=3, users=[updated]))
+    assert Manager(manager.target).state.pending
+
+
+def test_revoke_retries_only_own_keyring_entries(unlocked, monkeypatch, tmp_path):
+    monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
+    manager, key = unlocked
+    items = {}
+    backend = SimpleNamespace(
+        set_password=lambda s, n, v: items.update({(s, n): v}),
+        get_password=lambda s, n: items.get((s, n)),
+        delete_password=lambda s, n: items.pop((s, n)),
+    )
+    monkeypatch.setattr(devices, "native_store", lambda: backend)
+    monkeypatch.setattr(devices, "owner", lambda: "first")
+    devices.remember(manager, key)
+    first = next(iter(manager.state.devices))
+    stale = Manager(manager.target)
+    with monkeypatch.context() as second:
+        second.setattr(devices, "owner", lambda: "second")
+        devices.remember(manager, key)
+        devices.revoke(manager, first)
+        assert len(items) == 2 and devices.remembered(manager) == key
+    devices.cleanup(stale)
+    assert len(items) == 2
+
+    def offline(*args):
+        raise OSError
+
+    with monkeypatch.context() as unavailable:
+        unavailable.setattr(backend, "delete_password", offline)
+        assert devices.remembered(manager) is None
+        assert len(items) == 2
+    assert devices.remembered(Manager(manager.target)) is None
+    assert len(items) == 1 and next(iter(items))[1] != first
+    with monkeypatch.context() as broken:
+        broken.setattr(manager.target, "publish", offline)
+        with pytest.raises(ProviderError, match="remember"):
+            devices.remember(manager, key)
+    assert len(items) == 1
 
 
 def test_delivery_fails_before_publication(tmp_path, monkeypatch):

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import runpy
 import sys
 from collections import Counter
 from pathlib import Path
@@ -59,6 +61,29 @@ EXTERNAL_GROUPS = {
 GROUPS = ("contracts", "load", "cluster", *EXTERNAL_GROUPS)
 
 
+def obligations(group: str, *, legacy: bool) -> dict[str, str]:
+    """Expand reviewed parameters independently of pytest discovery."""
+    manifest = Path(__file__).resolve().parents[1] / "tests/release_validation/acceptance.json"
+    expected = {}
+    for route, scenarios, test, parameters in json.loads(manifest.read_text())["assignments"]:
+        if route != group or (test == "test_installed_migration" and not legacy):
+            continue
+        for param in parameters:
+            name = test + (f"[{param}]" if param else "")
+            if name in expected:
+                raise pytest.UsageError(f"Duplicate acceptance assignment: {name}")
+            expected[name] = scenarios
+    return expected
+
+
+def check_inventory(expected: set[str], actual: list[str]) -> None:
+    """Check selected cases after marker, architecture and keyword filtering."""
+    counts = Counter(actual)
+    missing = sorted(name for name in expected if counts[name] != 1)
+    if missing:
+        raise pytest.UsageError(f"Missing or duplicate required observations: {missing}")
+
+
 def group_for(path: Path, markers: set[str]) -> str:
     """Assign each collected case exactly once; unknown external cases block CI."""
     if path.name == "legacy_143_migration.py" and (
@@ -82,6 +107,52 @@ class Selection:
 
     def __init__(self, group: str) -> None:
         self.group = group
+        self.observed: dict[str, set[str]] = {}
+        self.failures: set[str] = set()
+
+    def pytest_collection_finish(self, session: pytest.Session) -> None:
+        """Enforce the CI profile while allowing deliberate local test subsets."""
+        if not os.environ.get("SFTPWARDEN_GATE_PROFILE"):
+            return
+        historical = os.environ["SFTPWARDEN_GATE_PROFILE"] == "upgrade"
+        required = obligations(self.group, legacy=True)
+        if self.group == "cluster" and historical:
+            prefix = "test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall"
+            required = {
+                f"{prefix}[130-{mode}-{authority}]": "V17"
+                for mode in ("manifests", "helm")
+                for authority in ("generated", "external", "legacy-secret")
+                if mode == "helm" or authority != "legacy-secret"
+            }
+        check_inventory(set(required), [item.name for item in session.items])
+        for item in session.items:
+            self.observed[item.nodeid] = set()
+            if item.name in required:
+                item.user_properties.append(("scenarios", required[item.name]))
+            item.user_properties.append(("commit", os.environ["GITHUB_SHA"]))
+
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        """Record setup, execution and cleanup independently."""
+        if report.nodeid in self.observed:
+            if report.passed and not hasattr(report, "wasxfail"):
+                self.observed[report.nodeid].add(report.when)
+            else:
+                self.failures.add(report.nodeid)
+
+    def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> None:
+        """Reject missing outcomes and skipped cases in a required native run."""
+        if session.config.option.collectonly or exitstatus:
+            return
+        incomplete = self.failures | {
+            node
+            for node, stages in self.observed.items()
+            if stages != {"setup", "call", "teardown"}
+        }
+        if incomplete:
+            reporter = session.config.pluginmanager.getplugin("terminalreporter")
+            if reporter:
+                reporter.write_line(f"Incomplete release evidence: {sorted(incomplete)}")
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_collection_modifyitems(
@@ -129,10 +200,20 @@ def main() -> int:
     paths = ["tests/release_validation"]
     if args.group == "recovery" and os.environ.get("SFTPWARDEN_LEGACY_PYTHON"):
         paths.extend(["-o", "python_files=test_*.py *_test.py legacy_143_migration.py"])
-    return pytest.main(
+    selection = Selection(args.group)
+    result = pytest.main(
         [*paths, "--run-release-validation", "--durations=20", *pytest_args],
-        plugins=[Selection(args.group)],
+        plugins=[selection],
     )
+    if (
+        not result
+        and os.environ.get("SFTPWARDEN_GATE_PROFILE")
+        and "--collect-only" not in pytest_args
+    ):
+        (report,) = [arg.split("=", 1)[1] for arg in pytest_args if arg.startswith("--junitxml=")]
+        evidence = runpy.run_path(str(Path(__file__).with_name("release_evidence.py")))
+        evidence["record"](args.group, sorted(selection.observed), Path(report))
+    return result
 
 
 if __name__ == "__main__":

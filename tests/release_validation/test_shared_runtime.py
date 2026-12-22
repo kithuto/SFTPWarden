@@ -430,11 +430,11 @@ class ReusingTLS(ftplib.FTP_TLS):
 def start_probe(shared, tls):
     context = ssl.create_default_context(cafile=str(shared.work / "tls/tls.crt")) if tls else None
 
-    def connect(name):
+    def connect(name, password=None):
         client = ReusingTLS(context=context) if tls else ftplib.FTP()  # noqa: S321 - loopback only
         shared.cleanup.add(client.close)
         client.connect("127.0.0.1", shared.ftp_port, timeout=8)
-        client.login(name, shared.password)
+        client.login(name, password or shared.password)
         if tls:
             client.prot_p()
         assert client.pwd() == "/"

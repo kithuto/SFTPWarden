@@ -37,7 +37,10 @@ save the required individual grants first, turn off global selection and deploy.
 3. For explicit FTPS, provision a root-owned certificate chain, leaf first,
    with the exact advertised DNS or IP subject alternative name. Keep the
    matching key separate from SSH, mode `0600`. Compose reads files on the
-   service host, including over SSH. Kubernetes and Helm take existing Secret
+   service host, including over SSH. Use an absolute path or a path relative
+   to the directory of the Compose file on that host. For a custom filename
+   in the project root, the base is still the project root.
+   Kubernetes and Helm take existing Secret
    names with `tls.crt` and `tls.key`. Keep private keys out of project files,
    Helm values and backups. Plan [separate recovery](recovery.md#optional-ftp-runtime-recovery-in-15).
 
@@ -93,8 +96,19 @@ missing unattended input prevents partial activation. A prepared batch stays
 outside the active provider until deployment verifies the service. File
 delivery may require two brief interruptions. Provision credentials upstream
 first on shared databases and where the CLI cannot publish a protected batch.
-An incompatible pending transport blocks individual grants until deployment.
-Revocations remain available.
+If the running service cannot confirm the selected transport and current
+provider revision, deploy or complete the pending refresh before granting
+access. This check also applies to imports and copies. Split independent
+revocations out of a rejected batch. For an interrupted activation, follow
+the [password manager recovery steps](password-manager.md) before restaging.
+If the manager is unavailable when you turn off global access, deploy the
+withdrawal and review any pending credential records once access returns.
+
+With `--json`, inspect `delivered`, `phase` and `ftp_effective` separately.
+A matching provider file can still be waiting for refresh. A held listener
+has not released the batch. If a refresh fails after saving, the command
+exits unsuccessfully and reports the next action. Check the saved preference
+before retrying.
 
 ## Test from the client network
 

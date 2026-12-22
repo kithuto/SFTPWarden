@@ -15,6 +15,11 @@ from sftpwarden.users import ProviderUsers, SFTPUser
 from sftpwarden.utils.errors import ProviderError, RuntimeError
 
 
+@pytest.fixture
+def isolated_manager_storage():
+    """Exercise the real storage adapters with isolated transport doubles."""
+
+
 def test_checked_local_revisions_and_recovery(tmp_path, test_password_hash):
     target = storage.LocalStore(tmp_path)
     m = Manager(target)

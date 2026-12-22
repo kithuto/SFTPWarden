@@ -314,7 +314,7 @@ def preference(
     from sftpwarden.config.access import FTPConfig
     from sftpwarden.runtime.folder_delivery import revision
 
-    live = FTPConfig.model_validate(evidence["ftp"]) if evidence else None
+    live = FTPConfig.model_validate(evidence["ftp"]) if evidence.get("ftp") else None
     requested = user.ftp_enabled if enabled is None else enabled
     plan = review(config, account.users, target=username)
     missing = bool((requested or config.ftp.enable_for_all_users) and plan.missing)
@@ -340,7 +340,7 @@ def preference(
             user.model_copy(update={"ftp_enabled": requested}),
             evidence,
             delivered=(account.snapshot or revision(account.users)) == evidence["snapshot"]
-            if evidence
+            if "snapshot" in evidence
             else None,
         ),
         read_only=bool(config.provider.query),
@@ -377,6 +377,37 @@ def preference(
         data["delivered"] = False
         data["phase"] = "pending"
         data["blockers"] = access_fields(config, updated, evidence)["blockers"]
+        if as_json and not no_refresh:
+            from sftpwarden.cli_commands.workflows import refresh_advice
+            from sftpwarden.refresh import refresh_context
+
+            advice = refresh_advice(account.entry)
+            if advice:
+                data["next_action"] = advice
+            else:
+                try:
+                    refresh_context(account.entry)
+                except (SFTPWardenError, OSError):
+                    data["next_action"] = (
+                        "Provider saved. Refresh failed. Verify delivery and retry."
+                    )
+                    display(data, True)
+                    raise typer.Exit(1) from None
+                latest = Account(context, username)
+                observed = inspect_access(latest.entry)
+                if latest.user == updated:
+                    data.update(
+                        access_fields(
+                            config,
+                            updated,
+                            observed,
+                            delivered=(latest.snapshot or revision(latest.users))
+                            == observed["snapshot"]
+                            if "snapshot" in observed
+                            else None,
+                        )
+                    )
+                    data["effective"] = data["ftp_effective"]
     display(data, as_json)
     if not as_json:
         if not enabled and (
@@ -388,7 +419,7 @@ def preference(
                 "Pending deployment. Select plain FTP or explicit FTPS and configure the "
                 "network. SFTP remains recommended."
             )
-    if not no_refresh and updated != user:
+    if not as_json and not no_refresh and updated != user:
         print_refresh_after_user_change(account.entry)
 
 
