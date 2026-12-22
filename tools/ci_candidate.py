@@ -159,7 +159,9 @@ def request(repository: str, path: str) -> dict:
         return json.load(response)
 
 
-def reusable_run(repository: str, tree: str, current_run: int) -> dict | None:
+def reusable_run(
+    repository: str, tree: str, current_run: int, *, dev_push: bool = False
+) -> dict | None:
     """Trust complete dev push/manual validations, never fork/PR artifacts."""
     for page in range(1, 6):
         runs = request(
@@ -173,9 +175,12 @@ def reusable_run(repository: str, tree: str, current_run: int) -> dict | None:
                 or run.get("head_branch") != "dev"
                 or run.get("path") != ".github/workflows/release.yml"
                 or run.get("head_repository", {}).get("full_name", "").lower() != repository.lower()
-                or run.get("head_commit", {}).get("tree_id") != tree
+                or (run.get("head_commit") or {}).get("tree_id") != tree
             ):
                 continue
+            if dev_push and (run["status"] != "completed" or run["conclusion"] != "success"):
+                # A new dev run can replace incomplete evidence. Promotion cannot.
+                return None
             if run["status"] != "completed":
                 return run
             if run["conclusion"] != "success":
@@ -189,6 +194,12 @@ def reusable_run(repository: str, tree: str, current_run: int) -> dict | None:
             # A docs-only or old workflow run is not proof of full validation.
             if available >= ARTIFACTS:
                 return run
+            # Reuse uploads copies without issuing a new full-validation receipt.
+            # Only the original successful run can supply that proof.
+            copies = ARTIFACTS - {"candidate-validation"}
+            names = {a["name"] for a in artifacts if a["name"].startswith("candidate-")}
+            if names == copies and available >= copies:
+                continue
             return None
         if len(runs) < 100:
             break
@@ -276,14 +287,20 @@ def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repos
         and pr.get("head", {}).get("ref") == "dev"
         and pr.get("head", {}).get("repo", {}).get("full_name", "").lower() == repository.lower()
     )
-    if promotion_pr or (event_name == "push" and ref == "refs/heads/main") or publish:
+    source = None
+    if event_name == "push" and ref == "refs/heads/dev" and paths is not None:
+        try:
+            source = reusable_run(repository, result["tree"], run_id, dev_push=True)
+        except (OSError, KeyError, json.JSONDecodeError):
+            print("Candidate history unavailable. Running full validation.", flush=True)
+    elif promotion_pr or (event_name == "push" and ref == "refs/heads/main") or publish:
         source = select_candidate(
             repository, result["tree"], run_id, discovery_seconds=90 if promotion_pr else 0
         )
-        if source:
-            result.update(
-                mode="reuse", candidate_commit=source["head_sha"], source_run_id=str(source["id"])
-            )
+    if source:
+        result.update(
+            mode="reuse", candidate_commit=source["head_sha"], source_run_id=str(source["id"])
+        )
     return result
 
 

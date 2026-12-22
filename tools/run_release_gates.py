@@ -59,6 +59,7 @@ EXTERNAL_GROUPS = {
     },
 }
 GROUPS = ("contracts", "load", "cluster", *EXTERNAL_GROUPS)
+EVIDENCE = runpy.run_path(str(Path(__file__).with_name("release_evidence.py")))
 
 
 def obligations(group: str, *, legacy: bool) -> dict[str, str]:
@@ -114,15 +115,21 @@ class Selection:
         """Enforce the CI profile while allowing deliberate local test subsets."""
         if not os.environ.get("SFTPWARDEN_GATE_PROFILE"):
             return
-        historical = os.environ["SFTPWARDEN_GATE_PROFILE"] == "upgrade"
+        profile = os.environ["SFTPWARDEN_GATE_PROFILE"]
         required = obligations(self.group, legacy=True)
-        if self.group == "cluster" and historical:
+        if self.group == "cluster" and profile == "upgrade":
             prefix = "test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall"
             required = {
                 f"{prefix}[130-{mode}-{authority}]": "V17"
                 for mode in ("manifests", "helm")
                 for authority in ("generated", "external", "legacy-secret")
                 if mode == "helm" or authority != "legacy-secret"
+            }
+        elif self.group == "cluster":
+            required = {
+                name: scenarios
+                for name, scenarios in required.items()
+                if EVIDENCE["cluster_profile"](name) == profile
             }
         check_inventory(set(required), [item.name for item in session.items])
         for item in session.items:
@@ -162,6 +169,9 @@ class Selection:
         selected, deselected = [], []
         counts: Counter[str] = Counter()
         seen: set[str] = set()
+        profile = os.environ.get("SFTPWARDEN_GATE_PROFILE")
+        if self.group == "cluster" and profile and profile not in {"a", "b", "upgrade"}:
+            raise pytest.UsageError(f"Unknown cluster profile: {profile}")
         for item in items:
             if item.nodeid in seen:
                 raise pytest.UsageError(f"Duplicate release case: {item.nodeid}")
@@ -171,7 +181,12 @@ class Selection:
             except ValueError as exc:
                 raise pytest.UsageError(str(exc)) from None
             counts[group] += 1
-            (selected if group == self.group else deselected).append(item)
+            if group != self.group or (
+                group == "cluster" and profile and EVIDENCE["cluster_profile"](item.name) != profile
+            ):
+                deselected.append(item)
+            else:
+                selected.append(item)
         if self.group == "recovery" and os.environ.get("SFTPWARDEN_LEGACY_PYTHON"):
             expected = {
                 f"test_installed_migration[{version}-{provider}]"
@@ -211,8 +226,7 @@ def main() -> int:
         and "--collect-only" not in pytest_args
     ):
         (report,) = [arg.split("=", 1)[1] for arg in pytest_args if arg.startswith("--junitxml=")]
-        evidence = runpy.run_path(str(Path(__file__).with_name("release_evidence.py")))
-        evidence["record"](args.group, sorted(selection.observed), Path(report))
+        EVIDENCE["record"](args.group, sorted(selection.observed), Path(report))
     return result
 
 

@@ -26,7 +26,7 @@ backups in owned private temporary directories. Register cleanup first.
 | `delivery` | Watcher and SSH delivery, remote manager, database transport | Both native external jobs |
 | `databases` | Concurrent writers, read-only policy and protected manager changes | Both native external jobs |
 | `recovery` | Conversion, fresh restore, mixed readers and database recovery | Both native external jobs |
-| `cluster` | Manifest and Helm PVC recovery, migration and passive Services | Both native current jobs plus AMD64 for 1.3.0 |
+| `cluster` | Manifest and Helm PVC recovery, migration and passive Services | Two groups per architecture plus AMD64 for 1.3.0 |
 
 Run `python -I tools/run_release_gates.py GROUP --collect-only` with the
 candidate installed. The router checks duplicate IDs and assignment before
@@ -54,15 +54,15 @@ recovery-code replay rejection and disclosure. Do not record that terminal.
 
 In the full route, each native job requires successful setup, execution and
 teardown. [The evidence checker](../../tools/release_evidence.py) validates
-the selected node IDs against the inventory and joins 16 receipts by commit,
+the selected node IDs against the inventory and joins 18 receipts by commit,
 workflow attempt, installed wheel digest and native runtime and watcher image
 IDs. It checks the SHA-256 digest of the JUnit file stored alongside each
 receipt. A missing job, skipped
 test, new unassigned parameter, stale result or mixed artifact blocks the
 aggregate. Re-run the complete candidate after a partial retry. Use
-`SFTPWARDEN_GATE_PROFILE=current` only for complete CI groups and
-`upgrade` for the separate AMD64 cluster job using the published 1.3.0
-runtime. Local subsets do not produce qualifying receipts.
+`SFTPWARDEN_GATE_PROFILE=current` for complete non-cluster CI groups. Cluster
+jobs use `a` and `b` on both architectures and `upgrade` for the separate AMD64
+job using the published 1.3.0 runtime. Local subsets do not produce qualifying receipts.
 
 The 1.4.3 upgrade cases run on both architectures. Fetch the complete Git
 history for the original chart. The manifest case renders with the original
@@ -211,7 +211,7 @@ The package gate also installs the candidate sdist in an isolated environment an
 exercises local user, provider and recovery workflows through that installation.
 
 CI runs these gates when a full candidate needs validation. Documentation-only
-changes run Sphinx instead. Promotion from `dev` to `main` can reuse a completed,
+changes run Sphinx instead. Pushes to `dev` and promotion to `main` can reuse a completed,
 successful dev push or manual validation with an identical Git tree, including
 tests and workflows.
 It verifies the full-validation receipt, source run, original artifact hashes
@@ -238,8 +238,12 @@ group and rejects unassigned external tests. Adding a new external module requir
 assigning it to a group; nothing is silently omitted. Every group remains required
 by `Release aggregate`. Reports include the slowest cases so the execution layout
 can be adjusted using measurements.
-Current Kubernetes/Helm behavior runs on both native architectures; the separate
-amd64 legacy-upgrade job runs concurrently, preserving the complete cluster matrix.
+Each native architecture runs two independent Kind clusters. Group `a` runs the
+Helm cases and the custom Secret identity check. Group `b` runs the manifest
+cases and the PVC identity check. Each group covers 11 cases, including one
+1.4.3 upgrade. The five 1.3.0 upgrades run separately on AMD64. To compare CI
+costs, sum all five job durations including cluster setup and teardown. Measure
+elapsed time from the first cluster job start to the last completion.
 Each external or cluster job stops at its first failure; a passing run still
 executes its complete assigned group. Failed groups block publication, and their
 unexecuted cases are not counted as passing.

@@ -123,23 +123,25 @@ def test_cluster_capture_fresh_restore_and_configuration_activation(
     config.auth.allow_password = False
     config.healthcheck.interval_seconds = 1
     config.sync.interval_seconds = 5
-    for namespace in (config.kubernetes.namespace, config.kubernetes.namespace + "-recovered"):
-        cleanup_stack.add(
-            lambda namespace=namespace: run_external(
-                kubectl_command(
-                    config,
-                    [
-                        "delete",
-                        "namespace",
-                        namespace,
-                        "--ignore-not-found",
-                        "--wait=true",
-                        "--timeout=150s",
-                    ],
-                ),
-                timeout=180,
-            )
+    # Start both deletions together and wait for both before completing teardown.
+    source = config.kubernetes.namespace
+    cleanup_stack.add(
+        lambda: run_external(
+            kubectl_command(
+                config,
+                [
+                    "delete",
+                    "namespace",
+                    source,
+                    source + "-recovered",
+                    "--ignore-not-found",
+                    "--wait=true",
+                    "--timeout=150s",
+                ],
+            ),
+            timeout=180,
         )
+    )
     material = {}
     if authority == "secret":
         config.kubernetes.host_keys_secret = "operator-identity"

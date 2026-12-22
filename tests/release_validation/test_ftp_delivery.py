@@ -20,6 +20,7 @@ from sftpwarden.providers import provider_from_config
 from sftpwarden.security.passwords import hash_password
 from sftpwarden.services.deploy import apply_deployment_plan
 from sftpwarden.services.ftp_delivery import deliver
+from sftpwarden.services.kubernetes_identity import idle_helper_command
 from sftpwarden.services.manager_storage import manager_for
 from sftpwarden.system.commands import CommandResult, run
 from sftpwarden.users import ProviderUsers, SFTPUser
@@ -362,8 +363,7 @@ with client:
             '{"spec":{"automountServiceAccountToken":false}}',
             "--command",
             "--",
-            "sleep",
-            "1800",
+            *idle_helper_command(),
         ],
         timeout=45,
     )

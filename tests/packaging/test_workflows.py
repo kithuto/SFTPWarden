@@ -392,9 +392,14 @@ def test_publication_depends_on_complete_candidate_graph_and_never_rebuilds() ->
         for item in jobs["cluster"]["strategy"]["matrix"]["include"]
     )
     assert "KUBECONFIG" not in jobs["cluster"]["env"]
-    assert {
-        (item["arch"], item["group"]) for item in jobs["cluster"]["strategy"]["matrix"]["include"]
-    } == {("amd64", "current"), ("arm64", "current"), ("amd64", "upgrade")}
+    runners = jobs["cluster"]["strategy"]["matrix"]["include"]
+    assert sorted((item["arch"], item["group"]) for item in runners) == [
+        ("amd64", "a"),
+        ("amd64", "b"),
+        ("amd64", "upgrade"),
+        ("arm64", "a"),
+        ("arm64", "b"),
+    ]
     assert any(
         'echo "KUBECONFIG=$RUNNER_TEMP/candidate-kubeconfig" >> "$GITHUB_ENV"'
         in step.get("run", "")

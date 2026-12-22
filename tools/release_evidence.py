@@ -19,6 +19,14 @@ LEGACY = {
 }
 
 
+def cluster_profile(test: str) -> str:
+    """Pair each Helm case with its manifest counterpart on the other runner."""
+    if "[130-" in test:
+        return "upgrade"
+    # The two doctor cases exercise different identity sources, independent of Helm.
+    return "a" if "helm" in test or test.endswith("[custom-secret]") else "b"
+
+
 def matrix() -> dict[str, list[str]]:
     """Expand the reviewed node IDs with the narrow 1.3.0 image exception."""
     groups = json.loads((SUITE / "inventory.json").read_text())
@@ -33,7 +41,7 @@ def matrix() -> dict[str, list[str]]:
                 owners.add(node)
                 legacy = test in LEGACY or "[130-" in test
                 for arch in ("amd64",) if group == "contracts" or legacy else ARCHES:
-                    profile = "upgrade" if legacy and group == "cluster" else "current"
+                    profile = cluster_profile(test) if group == "cluster" else "current"
                     jobs.setdefault(f"{group}-{arch}-{profile}", []).append(node)
     return jobs
 

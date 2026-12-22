@@ -139,7 +139,7 @@ selects the work from the complete Git diff:
 - Code changes build candidate packages, chart and native images, record their
   hashes and validate those artifacts. The matrix covers Linux, macOS and Windows
   with Python 3.11–3.14, plus the applicable external release gates.
-- A same-repository `dev` → `main` PR, and the subsequent push to `main`, can reuse
+- A push to `dev`, a same-repository `dev` → `main` PR and the subsequent push to `main` can reuse
   a successful `dev` push or manual validation candidate with an identical Git
   tree. This compares
   all tracked files, including documentation, tests and workflows. The source
@@ -189,6 +189,13 @@ Once the workflow is on the default branch, select **Actions → Fuzzing → Run
 workflow** and choose `dev` to run this check in isolation.
 
 ### Candidate reuse
+
+A PR targeting `dev` cannot supply a trusted candidate. The first integration of
+a new tree on `dev` runs the full matrix for code changes. A later push of the
+same tree can reuse a completed full validation on `dev`. If the lookup fails
+or the previous run is incomplete, the push runs the matrix again. Reusing
+artifacts never creates a new full-validation receipt. Promotion checks the
+original run and its artifacts.
 
 If an identical dev candidate is still running, promotion waits up to 35 minutes
 instead of repeating its tests. A failed/cancelled candidate blocks promotion;

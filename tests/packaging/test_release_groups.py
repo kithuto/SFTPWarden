@@ -72,12 +72,16 @@ def test_native_results_must_match_each_other_and_the_reviewed_inventory(tmp_pat
     for field in ("GITHUB_RUN_ID", "GITHUB_SHA", "GITHUB_RUN_ATTEMPT"):
         monkeypatch.setenv(field, "candidate")
     jobs = evidence["matrix"]()
-    assert len(jobs) == 16
+    assert len(jobs) == 18
+    for arch in ("amd64", "arm64"):
+        a, b = (jobs[f"cluster-{arch}-{profile}"] for profile in ("a", "b"))
+        assert len(a) == len(b) == 11
+        assert set(a).isdisjoint(b)
+        assert all(sum("[143-" in node for node in group) == 1 for group in (a, b))
+    assert len(jobs["cluster-amd64-upgrade"]) == 5
     for job, nodes in jobs.items():
         if "arm64" in job:
             assert not any("[130-" in node for node in nodes)
-        if job.startswith("cluster-") and job.endswith("current"):
-            assert sum("[143-" in node for node in nodes) == 2
         report = tmp_path / job / "results.xml"
         report.parent.mkdir()
         report.write_text(f'<testsuite name="{job}" />')
@@ -112,6 +116,42 @@ def test_native_results_must_match_each_other_and_the_reviewed_inventory(tmp_pat
     path.unlink()
     with pytest.raises(ValueError, match="Missing jobs"):
         verify(tmp_path)
+
+
+def test_cluster_workflow_partitions_the_full_reviewed_inventory(monkeypatch):
+    import json
+
+    jobs = module["EVIDENCE"]["matrix"]()
+    cluster = json.loads(Path("tests/release_validation/inventory.json").read_text())["cluster"]
+    items = [
+        SimpleNamespace(
+            name=name,
+            path=Path(file),
+            nodeid=f"tests/release_validation/{file}::{name}",
+            iter_markers=lambda: [SimpleNamespace(name="release_kubernetes")],
+            user_properties=[],
+        )
+        for file, names in cluster.items()
+        for name in names
+    ]
+    config = SimpleNamespace(
+        pluginmanager=SimpleNamespace(getplugin=lambda _: None),
+        hook=SimpleNamespace(pytest_deselected=lambda items: None),
+    )
+    monkeypatch.setenv("GITHUB_SHA", "candidate")
+    observed = []
+    for profile in ("a", "b", "upgrade"):
+        monkeypatch.setenv("SFTPWARDEN_GATE_PROFILE", profile)
+        selected = items.copy()
+        selection = Selection("cluster")
+        selection.pytest_collection_modifyitems(config, selected)
+        selection.pytest_collection_finish(SimpleNamespace(items=selected))
+        assert sorted(selection.observed) == sorted(jobs[f"cluster-amd64-{profile}"])
+        observed.extend(selection.observed)
+    assert sorted(observed) == sorted(item.nodeid for item in items)
+    monkeypatch.setenv("SFTPWARDEN_GATE_PROFILE", "unknown")
+    with pytest.raises(pytest.UsageError, match="Unknown cluster profile"):
+        Selection("cluster").pytest_collection_modifyitems(config, items)
 
 
 def test_missing_transport_or_duplicate_parameter_blocks_approval():

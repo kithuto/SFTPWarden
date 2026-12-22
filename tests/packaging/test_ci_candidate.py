@@ -244,6 +244,48 @@ def test_incomplete_or_expired_artifacts_require_fresh_validation(
     assert routing.reusable_run("test/repo", "b" * 40, 99) is None
 
 
+@pytest.mark.parametrize("history", ["full", "pr", "failed", "busy", "expired", "offline"])
+def test_dev_push_only_reuses_a_completed_identical_dev_validation(
+    routing, candidate, monkeypatch, history
+):
+    monkeypatch.setattr(routing, "changes", lambda *_: ["sftpwarden/cli.py"])
+    monkeypatch.setattr(routing, "git", lambda *_: "b" * 40)
+    if history == "pr":
+        candidate["event"] = "pull_request"
+    if history == "failed":
+        candidate["conclusion"] = "failure"
+    if history == "busy":
+        candidate.update(status="in_progress", conclusion=None)
+    expired = "candidate-images-arm64" if history == "expired" else None
+    install_api(monkeypatch, routing, [candidate], expired=expired)
+    if history == "offline":
+
+        def unavailable(*_):
+            raise TimeoutError
+
+        monkeypatch.setattr(routing, "request", unavailable)
+    plan = routing.plan({}, "push", "refs/heads/dev", "d" * 40, 99, "test/repo")
+    assert plan["mode"] == ("reuse" if history == "full" else "full")
+    assert plan["source_run_id"] == ("40" if history == "full" else "99")
+    assert plan["candidate_commit"] == ("a" * 40 if history == "full" else "d" * 40)
+    assert plan["publish"] == "false"
+
+
+def test_promotion_looks_past_reuploaded_copies_to_the_original_proof(
+    routing, candidate, monkeypatch
+):
+    def request(repository, path):
+        if "/artifacts?" not in path:
+            return {"workflow_runs": [{**candidate, "id": 41}, candidate]}
+        names = routing.ARTIFACTS | {"security-reports-arm64"}
+        if "/41/" in path:
+            names = names - {"candidate-validation"}
+        return {"artifacts": [{"name": name, "expired": False} for name in names]}
+
+    monkeypatch.setattr(routing, "request", request)
+    assert routing.reusable_run("test/repo", "b" * 40, 99) == candidate
+
+
 def test_waits_for_same_candidate_and_does_not_start_duplicate_validation(
     routing, candidate, monkeypatch
 ):
@@ -453,6 +495,7 @@ def test_event_routing_and_original_candidate_identity(
         return candidate
 
     monkeypatch.setattr(routing, "select_candidate", select)
+    install_api(monkeypatch, routing, [])
     event = {"before": "c" * 40}
     if head_repo:
         event["pull_request"] = {
