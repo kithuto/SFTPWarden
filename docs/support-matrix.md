@@ -12,7 +12,7 @@ support for a provider format.
 | Management CLI | SFTPWarden 1.5.0 wheel on Python 3.14.6 | Local ARM64 validation. The ordinary suite targets Python 3.11 through 3.14. |
 | Documentation and release packages | Python 3.13 or later | CI builds with Python 3.14. CLI installation from a wheel or source distribution still supports Python 3.11 and 3.12. |
 | Runtime | Alpine 3.24, Python 3.14.11, OpenSSH 10.3_p1-r2 | Linux ARM64. The managed session patch is required for shared creation modes and channel checks. |
-| Optional listener | vsftpd 3.0.5-r3 and Linux-PAM 1.7.1-r2 | Plain FTP and explicit FTPS tested separately. Both default to off. |
+| Optional listener | vsftpd 3.0.5-r3 and Linux-PAM 1.7.1-r2 | ARM64 uses the Alpine binary. AMD64 uses the [seccomp compatibility patch](security.md). Plain FTP and explicit FTPS default to off and are tested separately. |
 | Clients | OpenSSH 10.3p1, Python 3.14.6 ftplib with OpenSSL 3.6.2 | Passive FTP and verified explicit FTPS with TLS session reuse. No automatic fallback. |
 | Local engine | Docker Desktop engine 29.10.2, Compose 5.8.1 | Eight CPUs and about 7.7 GiB shared by Docker. Load tests used Linux volumes with no extra CPU limit. |
 | Cluster reference | Kubernetes 1.36.1, kubectl 1.36.2, Helm 4.2.2 | Docker Desktop, single writable replica. Check external routing separately on a cluster with a real load balancer. |

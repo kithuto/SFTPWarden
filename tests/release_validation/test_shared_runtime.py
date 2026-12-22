@@ -471,6 +471,31 @@ def test_same_path_legacy_probe(shared, tls):
     sftp = shared.channel("bob")
     ftp = start_probe(shared, tls)
     alice = ftp("alice")
+    # Compare against an ordinary process in the same container. Docker's own
+    # seccomp profile can otherwise mask a missing vsftpd filter on x86-64.
+    shared.exec(
+        "python",
+        "-c",
+        """
+from pathlib import Path
+import os, pwd
+if os.uname().machine == 'x86_64':
+    def fields(path):
+        return dict(line.split(':', 1) for line in path.read_text().splitlines())
+    baseline = int(fields(Path('/proc/self/status'))['Seccomp_filters'])
+    uid = pwd.getpwnam('alice').pw_uid
+    found = False
+    for path in Path('/proc').glob('[0-9]*/status'):
+        try:
+            row = fields(path)
+        except (ProcessLookupError, FileNotFoundError):
+            continue
+        if row['Name'].strip() == 'vsftpd' and int(row['Uid'].split()[1]) == uid:
+            assert int(row['Seccomp_filters']) > baseline
+            found = True
+    assert found, 'No sandboxed FTP session for Alice'
+""",
+    )
     bob = ftp("bob")
     alice.mkd(ROOT + "/ftp")
     assert shared.identity("/data/.shared/acme" + ROOT + "/ftp")[-1] == "2770"

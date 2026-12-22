@@ -27,7 +27,10 @@ def test_dockerfile_keeps_runtime_lightweight() -> None:
     assert "build-base" in builder and "build-base" not in runtime
     assert "COPY --from=session-build /out/ /" in runtime
     assert "gcc" in builder and "gcc" not in runtime
-    assert "pam_sftpwarden.so" in builder and "vsftpd=3.0.5-r3" in runtime
+    assert "pam_sftpwarden.so" in builder and "ARG VSFTPD_VERSION=3.0.5-r3" in builder
+    assert '"vsftpd=$VSFTPD_VERSION"' in runtime
+    assert "COPY --from=ftp-build /out/ /" in runtime
+    assert "sha256sum -c usr/share/sftpwarden/vsftpd.sha256" in runtime
     assert "apt-get" not in dockerfile
     assert "tini" in dockerfile
     assert "--no-cache-dir" in dockerfile

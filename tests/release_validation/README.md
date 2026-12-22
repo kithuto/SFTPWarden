@@ -1,5 +1,14 @@
 # SFTPWarden Release Validation Suite
 
+When updating Alpine, musl, OpenSSL or vsftpd, build both runtime variants
+and run the native AMD64 and ARM64 load and policy groups. Check the pinned
+Alpine recipe and source checksums in `docker/runtime/build-vsftpd.sh`.
+On AMD64, review every rule in `vsftpd-musl.patch` against the new source.
+The plain FTP and explicit FTPS tests in `test_same_path_legacy_probe`
+check the session's additional seccomp filter on AMD64 and exercise file
+operations on both architectures. Keep the port-conflict and negative TLS
+cases enabled. An emulated test cannot replace either native job.
+
 ## Candidate groups and evidence
 
 Review the [support matrix](../../docs/support-matrix.md) for version

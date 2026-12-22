@@ -47,9 +47,14 @@ for the advertised endpoint. Clients must verify the server's certificate.
 Rotate both files together and deploy under maintenance. Invalid material
 prevents startup. Preserve the previous working pair for recovery.
 
-The runtime packages Alpine's vsftpd 3.0.5-r3 (GPL-2.0-only) and libcap2
+The runtime uses Alpine's vsftpd 3.0.5-r3 (GPL-2.0-only) and libcap2
 (BSD-3-Clause or GPL-2.0-only). Their licenses apply independently of the MIT
-license for SFTPWarden. See the [Alpine build recipe](https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.24-stable/community/vsftpd).
+license for SFTPWarden. ARM64 uses the Alpine binary. On AMD64 the image
+rebuilds vsftpd from the verified [Alpine recipe](https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.24-stable/community/vsftpd)
+with a compatibility patch for its x86-64 seccomp filter. The daemon keeps
+the filter active during authentication and transfers. The corresponding
+source, patches and build script are in `/usr/share/sftpwarden/vsftpd-source`
+and the license is in `/usr/share/licenses/vsftpd` in the AMD64 runtime.
 
 ## Administrator password storage
 

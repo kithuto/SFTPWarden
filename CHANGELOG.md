@@ -81,6 +81,10 @@ the runtime stops and may interrupt other clients. Review the
 
 - Require Python 3.13 or later to build documentation and release packages
   with patched Docutils. The CLI continues to support Python 3.11–3.14.
+- Check free space and allocation units for backups on Windows. Keep mount
+  checks in place when deleting private data with Python 3.11.
+- Keep the vsftpd seccomp filter active on AMD64 with a compatibility patch
+  for Alpine. ARM64 continues to use the Alpine binary.
 - Check the deployed folder generation and transport before granting access,
   including provider imports and copies. Report delivery separately from
   application. Review interrupted FTP credentials with
