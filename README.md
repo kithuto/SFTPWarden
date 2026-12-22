@@ -267,14 +267,18 @@ history and the longer future roadmap.
 
 ### v1.5 - Shared Folders and Optional Legacy FTP
 
-Private chroot by default, optional shared folders and controlled conversion of
-existing folders. Optional legacy FTP stays disabled by default, with per-user
-or explicit global activation, password prompts when needed, and the same files,
-permissions and isolation. SFTP remains the recommended protocol.
+Keep private chroots by default or convert a populated folder for several
+accounts after checking recovery capacity. Removing the last member retains
+the files. SFTP remains recommended. Legacy FTP/FTPS is off by default.
+Enabling it per user or project-wide requires a usable password for each
+active account selected. The CLI prompts for missing passwords. Both
+protocols use the same files, permissions and isolation.
 
-### v1.6 - Audit and Transfer Visibility
+### v1.6 - Audit, Sessions and Maintenance
 
-Audit events, SFTP/FTP transfer visibility and richer runtime status.
+Investigate transfers, inspect live sessions and disconnect a session.
+Put a user, folder or deployment into maintenance by blocking new logins,
+waiting for transfers to finish or disconnecting immediately.
 
 ## Contributing
 

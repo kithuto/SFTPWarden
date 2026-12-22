@@ -1,5 +1,52 @@
 # SFTPWarden Release Validation Suite
 
+## Reproduce the 1.4.3 upgrade inputs
+
+[legacy_143.py](legacy_143.py) runs explicitly in an isolated historical
+installation. Keep this environment separate from candidate collection. Use
+a disposable local Docker engine with Compose, Helm, OpenSSH clients, Python
+3.14 and a private temporary directory. Inspect the selected Docker context
+before running. The following example assumes a clean engine with neither
+platform of the historical image present.
+
+```bash
+(
+  set -eu
+  umask 077
+  image=ghcr.io/kithuto/sftpwarden:1.4.3@sha256:9efcdd13ecd80803d356d7004743cc85597ee33fc47e8b0ef21b3cd4fa77db11
+  if docker image inspect "$image" >/dev/null 2>&1; then
+    echo "Use a clean engine or borrow the existing image without removing it."
+    exit 1
+  fi
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  python3.14 -m venv "$work/venv"
+  py="$work/venv/bin/python"
+  "$py" -m pip download --only-binary=:all: --no-deps -d "$work" sftpwarden==1.4.3
+  wheel="$work/sftpwarden-1.4.3-py3-none-any.whl"
+  echo "66cccaa4e6b367e39cd3d60644621be2c421892099b2b74567b680ddc5aff19d  $wheel" | shasum -a 256 -c -
+  "$py" -m pip install "$wheel" pytest
+  helm pull oci://ghcr.io/kithuto/charts/sftpwarden --version 1.4.3 -d "$work"
+  export SFTPWARDEN_143_CHART="$work/sftpwarden-1.4.3.tgz"
+  export SFTPWARDEN_TEST_INSTALLED_ARTIFACT=1
+  trap 'rm -rf -- "$work"; docker image rm "$image"' EXIT
+  docker pull "$image"
+  "$py" -I -m pytest tests/release_validation/legacy_143.py --run-release-validation \
+    -o junit_family=legacy --junitxml="$work/baseline.xml" --tb=short
+)
+```
+
+Each case checks the installed reader, renders the pinned chart, runs Compose
+on loopback, performs real SFTP operations, verifies a maintenance archive
+and starts a fresh restore. The fixture retains the live project and archive
+only for the lifetime of the test. The `legacy_143` JUnit property contains
+the public host fingerprints, client path and expected file metadata. Inspect
+it inside the subshell if needed. Never publish project directories, private
+keys, provider snapshots or archives. The chart check is offline. Cluster
+activation and mixed-version SQL readers require separate live tests.
+
+## Candidate validation
+
 Management-update cases exercise real owning pip, pipx and uv installations in
 private temporary environments. Watcher-update cases replace actual Docker and
 Linux supervisord processes, retain checkpoints and verify their versions. The
