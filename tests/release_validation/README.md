@@ -68,9 +68,14 @@ The 1.4.3 upgrade cases run on both architectures. Fetch the complete Git
 history for the original chart. The manifest case renders with the original
 runtime. The chart case waits for the OnDelete pod and verifies its existing
 host-key claim. Both retain data and host identity across failure and retry.
-Run the [target acceptance checklist](target-acceptance.md) separately for
-observations that require external client networks or independent hosts.
-An internal Service transfer alone never establishes external reachability.
+The full workflow also checks the native credential store on Python 3.14
+once per hosted OS. It uses two local profiles on the same runner. Never
+run this check against a personal profile.
+
+Before production, run the [target acceptance checklist](target-acceptance.md)
+for each applicable installation. External client networks and independent
+hosts require separate evidence. An internal Service transfer alone never
+establishes external reachability.
 
 ## Reproduce the 1.4.3 upgrade inputs
 

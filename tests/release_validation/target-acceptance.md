@@ -1,4 +1,9 @@
-# Qualify a candidate on independent targets
+# Qualify an installation on independent targets
+
+The release workflow qualifies the built artifacts on the environments in
+the [support matrix](../../docs/support-matrix.md). Use this checklist before
+putting a specific installation into production. Keep the two records
+separate. Never infer an independent observation from a CI result.
 
 Use the [release suite](README.md) on dedicated hosts. Keep SFTP as the
 baseline. Run plain FTP only on a trusted isolated network with disposable
@@ -15,14 +20,15 @@ expected result, observed result and cleanup. Use only public identifiers
 and synthetic file checksums. Disable shell tracing and terminal recording.
 Keep secrets, private logs, provider rows and backups out of reports.
 
-The [assignment file](acceptance.json) identifies the scenarios required on
-all five targets. Run the sequences below on local Compose, SSH local-sync,
-SSH remote-only, Kubernetes manifests and Helm. Use a fresh project per
-destructive variant. Run current images on native AMD64 and ARM64. Only the
-1.3.0 image cases are AMD64-only. Evaluate independently on each target.
+The [assignment file](acceptance.json) covers five targets. Repeat these
+sequences for each target in use (local Compose, SSH local-sync, SSH
+remote-only, Kubernetes manifests or Helm). Use a fresh project per
+destructive variant. Test each deployed architecture natively. Only the
+1.3.0 image cases are AMD64-only. Record why a variant does not apply.
 Record passed, failed, blocked, skipped and unrun separately. Require a
 successful comparison and cleanup before marking a row passed. Missing
-observations block release even if a related automated test passed.
+observations block production use of that target even if a related automated
+test passed.
 
 ## Independent clients and authorities
 

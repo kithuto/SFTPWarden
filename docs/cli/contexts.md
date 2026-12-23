@@ -125,19 +125,19 @@ sftpwarden context show
 sftpwarden context show --name prod
 ```
 
-### Arguments
-
-| Argument | Required | Value | What it means |
-| --- | --- | --- | --- |
-| `name` | No | `TEXT` | Context to show. If omitted, the active context is shown. |
-
 ### Options
 
-No command-specific options.
+| Flag | Value | Default | What it does |
+| --- | --- | --- | --- |
+| `--name` | `TEXT` | active context | Shows a specific registered context. |
 
 ## `sftpwarden context add`
 
-Registers an existing local or remote project.
+Registers an existing local or remote project. A second administrator
+inherits the destination's [password manager](../password-manager.md)
+policy. If enrollment is pending, the CLI asks for a choice even with
+`--yes`. For unattended enrollment, supply both protected paths below
+or choose `--no-password-manager`.
 
 ```bash
 sftpwarden context add dev
@@ -166,8 +166,12 @@ sftpwarden context add archive deploy@example.com:/opt/sftpwarden --remote-only 
 | `--ssh-key` | `PATH` | SSH default | Explicit SSH key for remote operations and Docker watcher mode. |
 | `--watcher` | `auto`, `systemd`, `openrc`, `runit`, `supervisord`, `launchd`, `windows-task`, `docker` | auto when needed | Watcher backend to install or reuse for remote local-sync contexts. |
 | `--critical` | flag | false | Marks the context as critical. |
-| `--skip-checks` | flag | false | Skips remote prerequisite checks. |
-| `--yes`, `-y` | flag | false | Accepts prompts, including production-like non-critical confirmation and watcher prompts. |
+| `--skip-checks` | flag | false | Skips remote prerequisites. With `--no-password-manager`, offline SSH and Kubernetes registration defers the policy check until deployment. |
+| `--no-password-manager` | flag | false | Choose verifier-only operation when enrollment is pending. An existing manager keeps its settings. |
+| `--master-file` | `PATH` | unset | Read the new master from a private file during enrollment. |
+| `--recovery-out` | `PATH` | unset | Write the one-time recovery code to a new file in a protected directory. |
+| `--accept-weak-master` | flag | false | Separately accept a weak, nonempty master after review. |
+| `--yes`, `-y` | flag | false | Accept ordinary setup and watcher prompts. Enrollment and weak master approval remain separate. |
 
 ### When To Use It
 

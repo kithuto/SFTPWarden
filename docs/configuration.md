@@ -146,7 +146,9 @@ identity or deployment targets, read [Recovery and upgrades](recovery.md).
 
 ## Project Config
 
-Minimum valid config:
+Minimal configuration for a new project with a matching v3 provider.
+For an existing project, keep the current schema until you have
+[prepared all readers for migration](upgrading-to-1.5.md).
 
 ```yaml
 version: 1
@@ -155,7 +157,7 @@ project:
 provider:
   type: yaml
   path: /etc/sftpwarden/users.yaml
-  user_schema: 2
+  user_schema: 3
 ```
 
 Common runtime settings:
@@ -283,7 +285,9 @@ The project config is organized into focused sections:
 | --- | --- |
 | `server` | Host bind address, exposed SFTP port, container data paths and Linux group. |
 | `sync` | Runtime refresh behavior, periodic reconciliation and missing-user handling. |
-| `auth` | Public-key/password enablement and password hash policy. |
+| `auth` | SSH public key and password authentication and password hash policy. |
+| `shared_folders` | [Shared chroots](#shared-folder-definitions), upload paths and generations. |
+| `ftp` | [Optional FTP or explicit FTPS](#optional-ftp-transport), network settings, TLS references and global access. |
 | `isolation` | Chroot mode, upload directory, ownership and directory permissions. |
 | `uid_gid` | Automatic UID/GID allocation range and whether existing IDs are preserved. |
 | `provider` | User provider type, path/DSN/table/collection and user schema version. |
@@ -333,11 +337,6 @@ Runtime server and sync behavior:
 | `sync.disable_missing_users` | Disables missing private accounts. Missing shared members always lose access. | Keep enabled for declarative providers. |
 | `sync.delete_missing_user_data` | Accepted safety field for future missing-user data deletion policy. Current runtime does not delete user data automatically. | Leave disabled. Use explicit user deletion flags for destructive data removal. |
 
-Authentication, isolation and UID/GID allocation:
-
-| Field | Purpose | When to change it |
-| --- | --- | --- |
-
 #### Authentication
 
 | Field | Purpose | When to change it |
@@ -356,16 +355,11 @@ Authentication, isolation and UID/GID allocation:
 | `isolation.root_owner` | Chroot roots are owned by `root`. Other values are rejected. | Keep `root`; non-root chroot ownership is unsupported. |
 | `isolation.root_group` | Chroot roots use group `root`. Other values are rejected. | Keep `root`; changing this field cannot change directory ownership. |
 | `isolation.root_permissions` | Permissions for chroot roots. Default `755`; must not be group/other writable. | Change only with OpenSSH chroot rules in mind. Unsafe values are rejected. |
-| `isolation.upload_permissions` | Permissions for writable upload directories. Default `750`; must not be world writable. | Change when group access policy requires it, while keeping the directory safe. |
+| `isolation.upload_permissions` | Private upload directory permissions. Default `750`. World write access is rejected. | Shared directories use [mode `2770`](security.md#shared-sftp-storage) to preserve group access. |
 | `uid_gid.mode` | UID/GID allocation strategy. Current supported value is `auto`. | Do not change; manual modes are not implemented. |
 | `uid_gid.start` | First automatically allocated UID/GID. Default `10000`. | Change to avoid collisions with existing users inside the runtime image or host-mounted files. |
 | `uid_gid.end` | Highest automatically allocated UID/GID. Default `60000`. | Change when you need a wider or narrower allocation range. Must be greater than `start`. |
 | `uid_gid.preserve_existing` | Accepted compatibility field. Runtime currently preserves allocations through state for existing users. | Leave enabled; preserve the `state/` volume to keep IDs stable. |
-
-Provider, logging, healthcheck and Compose rendering:
-
-| Field | Purpose | When to change it |
-| --- | --- | --- |
 
 #### Provider
 
@@ -807,7 +801,8 @@ edit cannot convert a private tree with existing files.
 
 SFTP is recommended. Only enable one legacy transport when a partner requires
 it. Both share the SFTP home, permissions and isolation. New projects use
-`ftp.transport: off` and `ftp.enable_for_all_users: false`.
+`ftp.transport` set to `"off"` and `ftp.enable_for_all_users` set to `false`.
+Quote `"off"` in YAML so it is read as a string.
 
 ```bash
 sftpwarden config ftp --transport explicit_tls --host 0.0.0.0 --port 30210 \

@@ -55,7 +55,7 @@ Enrollment, sealing, recovery and reset do not change running accounts.
 | `server.group` | Linux account reconciliation | Deploy; inspect account group and file access. |
 | `sync.enabled` | Runtime supervisor | Deploy; inspect worker process and health. Manual refresh remains explicit. |
 | `sync.interval_seconds` | Runtime worker | Deploy; observe convergence and expiry without a provider edit. |
-| `sync.disable_missing_users` | Runtime policy | Deploy config, then refresh/poll; check missing users are disabled when enabled. |
+| `sync.disable_missing_users` | Runtime policy | Deploy, then refresh or wait for polling. When enabled, missing private users are disabled. Missing shared members lose access regardless of this setting. Explicit `user remove` always requires revocation on deployed services. |
 | `sync.delete_missing_user_data` | Compatibility field | Reserved; no automatic deletion. Use explicit user deletion safeguards. |
 | `sync.apply_on_startup` | Compatibility field | Reserved; startup always reconciles before serving SSH. False cannot bypass policy. |
 | `auth.allow_public_key`, `auth.allow_password` | SSH configuration/policy | Deploy; test allowed and denied access, including removal of the last credential. |

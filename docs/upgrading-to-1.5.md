@@ -1,9 +1,9 @@
 # Upgrade an existing installation to 1.5
 
-This guide covers a working 1.4.3 installation. During candidate testing,
-use a disposable copy and the matching candidate artifacts. The public
-installer selects a published version. Check the [support matrix](support-matrix.md)
-before scheduling a change.
+This guide covers the upgrade from a working 1.4.3 installation to 1.5.0.
+Check the [support matrix](support-matrix.md) and rehearse the upgrade and
+rollback on a disposable copy before scheduling maintenance. Use matching
+CLI, runtime, watcher and chart versions for the target installation.
 
 ## 1. Record a working baseline
 

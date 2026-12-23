@@ -14,7 +14,7 @@ independently of its number; a major release need not break existing deployments
 
 ### Planned
 
-After the 1.5 candidate, the main sequence prioritizes complete
+After version 1.5, the main sequence prioritizes complete
 CLI workflows on local storage, followed by the optional management API and
 administrator portal. Roadmap entries have no delivery dates. They describe
 future work. Stabilization patches and released changes are recorded separately.
@@ -70,7 +70,7 @@ Transfer bandwidth and volume limits, incremental backups and a recycle bin
 are feasibility studies without assigned releases. LDAP/AD, complex per-path
 policies and auditing changes outside the runtime remain outside the schedule.
 
-## [1.5.0] - Unpublished candidate
+## [1.5.0] - Shared folders, password management and optional FTP
 
 **Upgrade impact.** Back up the full installation before deployment. Upgrade
 the runtime and watcher on the current schema before migrating to v3.

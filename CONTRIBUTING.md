@@ -145,7 +145,10 @@ selects the work from the complete Git diff:
   Linux and 3.11 and 3.14 on macOS and Windows, plus the external release
   gates. Version changes, manual validations and unknown diffs require all
   twelve OS/Python combinations. A reusable candidate for those cases must
-  retain the twelve original test reports.
+  retain the twelve original test reports. Full runs check native password
+  manager device grants once per OS in the existing Python 3.14 jobs.
+  Follow the [independent target checklist](tests/release_validation/target-acceptance.md)
+  before putting an installation into production.
 - A push to `dev`, a same-repository `dev` → `main` PR and the subsequent push to `main` can reuse
   a successful `dev` push or manual validation candidate with an identical Git
   tree. This compares

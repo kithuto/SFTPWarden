@@ -34,7 +34,7 @@ sftpwarden users --json
 | --- | --- | --- | --- |
 | `--context`, `-c` | `TEXT` | active context | Selects a registered context. |
 | `--config` | `PATH` | none | Reads users through a project config directly. |
-| `--json` | flag | false | Prints the complete provider user model as JSON. |
+| `--json` | flag | false | Lists accounts without password verifiers. Schema v3 also includes access status. |
 
 ## `sftpwarden user`
 
@@ -226,8 +226,8 @@ sftpwarden user enable alice --no-refresh
 
 ## `sftpwarden user remove`
 
-Removes a user from the provider. User files are kept unless `--delete-files` is
-explicitly passed.
+Removes a user from the provider and retains files by default. Choose one
+of the following commands. Only the last one erases the private root.
 
 ```bash
 sftpwarden user remove alice
@@ -248,7 +248,7 @@ sftpwarden user remove alice --delete-files --yes
 | `--context`, `-c` | `TEXT` | active context | Selects a registered context. |
 | `--yes`, `-y` | flag | false | Accepts the removal confirmation prompt. |
 | `--no-refresh` | flag | false | Skips the optional refresh. Deployed accounts still require verified revocation. |
-| `--delete-files`, `--force-delete-files` | flag | false | Permanently deletes the user's runtime data directory after removing the provider user. |
+| `--delete-files`, `--force-delete-files` | flag | false | Permanently deletes the user's verified private root after removing the provider entry. |
 
 ### Safety
 

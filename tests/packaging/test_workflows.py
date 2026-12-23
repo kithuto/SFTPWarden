@@ -138,6 +138,14 @@ def test_ci_runs_all_supported_python_versions_on_each_native_host() -> None:
     assert job["runs-on"] == "${{ matrix.os }}"
     assert job.get("continue-on-error", False) is False
     assert job["strategy"]["fail-fast"] is False
+    assert (
+        release["ordinary"]["with"]["full-validation"]
+        == "${{ needs.version.outputs.mode == 'full' }}"
+    )
+    native = [s for s in job["steps"] if "tools.check_native_device" in s.get("run", "")]
+    assert len(native) == 1
+    assert native[0]["if"] == "inputs.full-validation && matrix.python-version == '3.14'"
+    assert native[0].get("continue-on-error", False) is False
     execution = next(step for step in job["steps"] if step.get("id") == "tests")
     assert execution["run"] == "tox -e ${{ matrix.tox-env }} -- --junitxml=test-results.xml"
     assert execution.get("continue-on-error", False) is False

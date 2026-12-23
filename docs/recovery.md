@@ -71,7 +71,8 @@ reconciliation completes.
 - Resume with `sftpwarden folder resume acme --operation-id TOKEN --backup PATH`.
   Use the original context and archive path. Omit the backup for other
   operations. For account removal or private reassignment omit the folder ID.
-- Before a move or publication, `--cancel` releases only a verified original
+- Resume is the default (`--no-cancel`). Before a move or publication,
+  `--cancel` releases only a verified original
   generation. If capture was interrupted before the archive reached the
   administrator, cancel and repeat the review with an unused path.
 - Once movement or deletion starts, resume the recorded work. A conflicting

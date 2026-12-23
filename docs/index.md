@@ -13,8 +13,8 @@ timing and how changes reach each deployment type.
 
 Start with one server on your computer. The same CLI can manage a Docker server
 over SSH or deploy to Kubernetes with manifests or Helm. This documentation
-covers SFTPWarden **1.5.0**, an unpublished candidate. Check [tested versions and upgrade boundaries](support-matrix.md)
-before using it with an existing installation.
+covers SFTPWarden **1.5.0**. Check the [support matrix](support-matrix.md)
+and [upgrade procedure](upgrading-to-1.5.md) before updating an existing server.
 
 ## Start Here
 

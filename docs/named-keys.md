@@ -140,7 +140,7 @@ users:
       - ssh-ed25519 AAAA...
 ```
 
-Schema v2 is the named-key format:
+Schemas v2 and v3 use the same named-key format. This example shows v2.
 
 ```yaml
 schema_version: 2
@@ -160,12 +160,13 @@ users:
           owner: platform
 ```
 
-Schema v1 is supported for simplicity. Schema v2 is recommended when operators
-need per-key control, rotation, expiry, disable/enable, import or metadata.
+Use v2 or v3 for per-key control, rotation, expiry, import and metadata.
+New projects use v3. Existing v2 providers can keep their schema until they
+need shared folders or FTP access.
 Key names must match `^[a-z][a-z0-9._-]{0,63}$`. Fingerprints are derived from
 the public key when omitted and are validated when present.
 
-In schema v2, an explicit `keys` list takes precedence over legacy `public_keys`.
+In v2 and v3, an explicit `keys` list takes precedence over legacy `public_keys`.
 An empty list means no key authorization. Omitting `keys` still converts legacy
 `public_keys` for compatibility; `keys: null` and other non-list values are invalid.
 

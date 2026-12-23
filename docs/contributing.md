@@ -206,6 +206,10 @@ unknown diff requires the full matrix. Integration of new code on `dev` also
 tests native images and real services. Integration covers Python 3.11–3.14 on
 Linux and 3.11 and 3.14 on macOS and Windows. Version changes, manual validation
 and unknown diffs cover all four Python versions on all three platforms.
+Full runs use the Python 3.14 jobs to check device unlock, revocation and
+cleanup in each operating system's native credential store. Follow the
+[support matrix](support-matrix.md#before-using-a-deployment-in-production)
+for the separate checks required before using a target in production.
 
 Pushes to `dev`, promotions from `dev` to `main` and subsequent pushes to `main`
 can reuse a successful full validation from a push or manual run on `dev`

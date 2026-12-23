@@ -82,7 +82,7 @@ sftpwarden init prod --deploy helm --namespace sftpwarden --yes
 | `--ssh-key` | `PATH` | SSH default | Explicit SSH private key path for remote contexts and Docker watcher mode. |
 | `--watcher` | `auto`, `systemd`, `openrc`, `runit`, `supervisord`, `launchd`, `windows-task`, `docker` | auto when needed | Watcher backend to install or reuse for remote local-sync contexts. |
 | `--remote-only` | flag | false | Registers a context that exists only on the remote host. No local project files are created. |
-| `--skip-checks` | flag | false | Skips remote and Kubernetes prerequisite checks. Use when preparing files before the target exists. |
+| `--skip-checks` | flag | false | Skips remote and Kubernetes prerequisite checks. Offline preparation also requires `--no-password-manager`. Enrolling the manager requires a connection. |
 | `--critical` | flag | false | Marks the context as critical so destructive or deployment commands ask for confirmation. |
 | `--no-password-manager` | flag | false | Choose verifier-only operation for the context. |
 | `--master-file` | Path | unset | Read the master from a protected file in unattended setup. |
@@ -99,7 +99,7 @@ accepts defaults, including a non-critical context if `--critical` is omitted.
 | --- | --- |
 | Local Compose | Local project files, provider storage, `docker-compose.yml`, context registry entry, active context. |
 | Remote local-sync | Local editable project, remote context metadata, optional watcher setup, active context. |
-| Remote-only | Local registry entry only. SFTPWarden checks the remote host unless `--skip-checks` is used. |
+| Remote-only | A registry entry without a local project copy. Manager enrollment writes to the remote host. With `--skip-checks --no-password-manager`, the policy is checked on the first connected deployment. |
 | Kubernetes manifests | Local project plus Kubernetes deployment settings. The namespace is checked or created unless checks are skipped. |
 | Helm | Local project plus Helm deployment settings. The namespace is checked or created unless checks are skipped. |
 

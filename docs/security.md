@@ -99,9 +99,13 @@ and [secret management](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_M
   host, its SSH credentials and cluster permissions independently.
 - `sftpwarden user create alice` prompts privately and stores a password hash.
 - Host keys, user data and UID/GID state are persisted outside the image.
-- Removed users are disabled; their data is not deleted.
-- User data is deleted only with the explicit `sftpwarden user remove --delete-files`
-  flag.
+- On a deployed service, `sftpwarden user remove` revokes access and closes
+  the user's sessions before removing the provider entry, even with
+  `--no-refresh`. Files are retained by default.
+- `--delete-files` and its alias `--force-delete-files` can erase only a
+  verified private root. Shared files survive removal of the last member.
+  [Destroying a retired folder](shared-folders.md#withdraw-and-restore-membership)
+  requires its ID and the revision shown in a fresh preview.
 - `.env`, `data/`, `state/`, `host_keys/`, Git metadata and Python caches are not
   watched or synced by the watcher.
 - Production watcher installs should prefer a native host scheduler so SSH uses
@@ -280,16 +284,20 @@ Kubernetes deployments keep the same boundaries:
 Follow the ordered [recovery procedure](recovery.md) to capture an installation
 and test restoration. Archive creation alone does not prove recovery.
 
-`sftpwarden backup` excludes SFTP user data under `data/` by default, but it still
-captures operational material that can be sensitive:
+`sftpwarden backup` excludes uploaded files by default. Depending on the
+provider and backup type, the archive can still contain sensitive material:
 
 - `sftpwarden.yaml`, including DSNs or environment variable names;
 - raw YAML/CSV/SQLite provider files when they are local;
 - exported `provider/users.json`;
 - `host_keys/`;
-- runtime `state/`.
+- runtime `state/`;
+- encrypted password manager state. Keep the master password and recovery
+  code separate. Device grants cannot be restored.
 
-Use `--include-data` only when the actual SFTP files must be part of the archive.
+Use `--include-data` on both backup and restore to recover private and shared
+files. SFTP, FTP and FTPS use the same files. A configuration-only backup
+cannot recover uploaded files.
 Store backups encrypted or in a restricted location and avoid attaching them to
 issues or support tickets.
 

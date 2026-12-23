@@ -632,19 +632,27 @@ so server fingerprints do not change on restart.
 
 ## Deleting User Data
 
-By default, removing a user removes the provider entry and disables access after
-refresh. User files remain on disk:
+On a deployed service, [removing a user](cli/users.md#sftpwarden-user-remove)
+blocks new connections and closes that user's sessions before deleting the
+provider entry. This applies even with `--no-refresh` or
+`sync.disable_missing_users: false`. If the service cannot be verified,
+restore connectivity and retry. The following command keeps the files.
 
 ```bash
 sftpwarden user remove alice --yes
 ```
 
-As an alternative to the command above, use the explicit delete flag only when
-the data should be destroyed:
+To permanently erase a verified private root during removal, use this
+alternative instead.
 
 ```bash
 sftpwarden user remove alice --delete-files --yes
 ```
+
+Neither `--delete-files` nor its alias `--force-delete-files` can erase a
+shared folder. Removing the last member keeps its files and identity.
+To erase them, [retire the folder](shared-folders.md#withdraw-and-restore-membership)
+and confirm destruction with its ID and the reviewed revision.
 
 ## Troubleshooting
 

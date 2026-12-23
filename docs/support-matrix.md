@@ -1,15 +1,14 @@
 # Tested versions and upgrade boundaries
 
-**1.5.0 is a candidate.** The table distinguishes local observations from
-release checks still required on the exact publication artifacts. Use matching
-CLI, runtime, watcher and chart builds. A version label alone cannot establish
-support for a provider format.
+This matrix covers **SFTPWarden 1.5.0**. Use matching CLI, runtime, watcher
+and chart builds. Verify that every reader supports the provider format
+before migrating the data.
 
 ## Reference environment
 
 | Component | Version or setting | Scope |
 | --- | --- | --- |
-| Management CLI | SFTPWarden 1.5.0 wheel on Python 3.14.6 | Local ARM64 validation. The ordinary suite targets Python 3.11 through 3.14. |
+| Management CLI | SFTPWarden 1.5.0 | The release matrix covers Python 3.11 through 3.14 on Linux, macOS and Windows. The local ARM64 reference used the wheel on Python 3.14.6. |
 | Documentation and release packages | Python 3.13 or later | CI builds with Python 3.14. CLI installation from a wheel or source distribution still supports Python 3.11 and 3.12. |
 | Runtime | Alpine 3.24, Python 3.14.11, OpenSSH 10.3_p1-r2 | Linux ARM64. The managed session patch is required for shared creation modes and channel checks. |
 | Optional listener | vsftpd 3.0.5-r3 and Linux-PAM 1.7.1-r2 | ARM64 uses the Alpine binary. AMD64 uses the [seccomp compatibility patch](security.md). Plain FTP and explicit FTPS default to off and are tested separately. |
@@ -19,11 +18,34 @@ support for a provider format.
 | Historical CLI | 1.4.3 installed separately | YAML, CSV and SQLite migration from v1 and v2. |
 | Database migration fixtures | PostgreSQL 16.15, MySQL 8.4.13, MariaDB 11.8.9, MongoDB 7.0.45 | Local disposable storage checks with the 1.4.3 reader, including a MongoDB replica set. These checks cover provider compatibility. Validate client login separately. |
 
-Linux AMD64 and ARM64 require their respective native candidate jobs. The
-historical 1.3.0 runtime upgrade gate runs on AMD64 only. Native systemd
-requires an isolated Linux host. Test native desktop service replacement
-on the target OS. Emulation and rendered manifests cannot validate those
-operations.
+Native Linux AMD64 and ARM64 jobs exercise transfers, deployment, databases,
+recovery, the systemd watcher's lifecycle and upgrades from 1.4.3. The
+historical 1.3.0 runtime upgrade runs on AMD64 only. Check native service
+replacement and password manager device unlock on the target operating system.
+
+## Before using a deployment in production
+
+The full release workflow checks device unlock, revocation from a second
+administrator profile and local cleanup on disposable Linux, macOS and
+Windows runners. The two profiles share one host. Windows administrators
+should repeat the check with the actual Windows account and Credential
+Manager policy. On any platform, use the master password if the native
+store is unavailable.
+
+Validate the following on an isolated copy of each installation. A passing
+release workflow covers the tested environments only.
+
+- Use a separate client to check each required protocol, the selected IP
+  family, passive ports and any external NAT or LoadBalancer route. The
+  Kind jobs exercise the internal Service path for LoadBalancer.
+- [Restore a complete backup](recovery.md) on another host. Compare host
+  keys, numeric ownership and file contents. Test an authorized account
+  and a revoked account before switching clients.
+- Where administrators work from separate machines, revoke a remembered
+  device from the second machine and check denial and cleanup on the first.
+  Verify the native watcher restarts and delivers the expected revision.
+
+Keep the affected deployment out of production until these checks pass.
 
 ## Deployment limits
 

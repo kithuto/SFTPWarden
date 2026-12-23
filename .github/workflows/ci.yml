@@ -6,6 +6,9 @@ on:
       test-matrix:
         required: true
         type: string
+      full-validation:
+        required: true
+        type: boolean
 
 permissions:
   contents: read
@@ -42,6 +45,32 @@ jobs:
           PIP_FIND_LINKS: "${{ runner.temp }}/wheels"
           VIRTUALENV_NO_PERIODIC_UPDATE: "1"
         run: tox -e ${{ matrix.tox-env }} -- --junitxml=test-results.xml
+
+      - name: Verify native device unlock and revocation
+        if: inputs.full-validation && matrix.python-version == '3.14'
+        timeout-minutes: 3
+        shell: bash
+        env:
+          SFTPWARDEN_RUNNER: ${{ runner.environment }}
+        run: |
+          # The build lock already includes keyring and its platform dependencies.
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/watcher.txt -r requirements/build.txt
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            if ! command -v gnome-keyring-daemon >/dev/null; then
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends gnome-keyring
+            fi
+            profile=$(mktemp -d)
+            trap 'rm -rf -- "$profile"' EXIT
+            export HOME="$profile" XDG_RUNTIME_DIR="$profile"
+            dbus-run-session -- bash -euo pipefail -c '
+              openssl rand -hex 32 | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+              gnome-keyring-daemon --start --components=secrets >/dev/null
+              python -m tools.check_native_device
+            '
+          else
+            python -m tools.check_native_device
+          fi
 
       - name: Upload test report
         if: always()

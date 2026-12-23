@@ -8,7 +8,7 @@ OpenSSH server in Docker and manages its users. You will use Docker Compose,
 which runs the container and connects it to persistent folders on your computer.
 User accounts will be stored in a YAML text file.
 
-This tutorial is for the **SFTPWarden 1.5.0** candidate. Everything runs on your own computer.
+This tutorial uses **SFTPWarden 1.5.0**. Everything runs on your own computer.
 The server will listen only on `127.0.0.1`, so this is a local learning environment.
 
 ## Before You Start
@@ -40,12 +40,12 @@ Python executable is named `python3` or has a version suffix, use that instead o
 
 ## Install
 
-For this unpublished candidate, use [Install from Source](contributing.md#install-from-source)
-from the matching checkout. The command below installs the latest published
-version, which can have different prompts and defaults.
+Install the latest published release and check the version before continuing.
+Earlier versions have different prompts and defaults.
 
 ```bash
 python -m pip install sftpwarden
+sftpwarden --version
 ```
 
 Deployment uses a runtime image matching the installed CLI version. The first
@@ -116,9 +116,10 @@ sftpwarden user create alice --no-refresh
 sftpwarden users
 ```
 
-The CLI asks for a password and then asks you to repeat it. Choose a strong
-password for this account. Your input is hidden and SFTPWarden stores a password
-hash rather than the password itself.
+Enter a strong password for Alice twice. The CLI hides your input and stores
+a hash in the provider. If you enabled the [password manager](password-manager.md),
+unlock it when prompted. It keeps a separate encrypted copy so an authorized
+administrator can retrieve Alice's password later.
 
 The user list should include `alice`. `--no-refresh` saves the account without
 trying to contact a server that has not been deployed yet. The first deployment

@@ -37,12 +37,11 @@ environment for development. Start with Docker Compose and a YAML file of users.
 Remote servers, database-backed users and Kubernetes are available when your
 environment needs them.
 
-This branch documents **SFTPWarden 1.5.0** as an unpublished candidate.
-Package installers select the latest published release. For candidate testing,
-use the matching CLI, runtime, watcher and chart. Check the
-[support matrix](docs/support-matrix.md) and follow the
-[1.5 upgrade guide](docs/upgrading-to-1.5.md). Learn how to
-[manage issued passwords](docs/password-manager.md) for each context.
+This guide covers **SFTPWarden 1.5.0**. Check the
+[support matrix](docs/support-matrix.md) before upgrading an existing server.
+The [1.5 upgrade guide](docs/upgrading-to-1.5.md) explains when to update the
+runtime and watcher and how to [manage issued passwords](docs/password-manager.md)
+for each context.
 
 ## Table of Contents
 
@@ -86,10 +85,11 @@ have no shell or web portal.
 You need Python **3.11 or newer**. The quick start also needs a running Docker
 engine with **Compose v2**, plus the OpenSSH `sftp` and `ssh-keygen` clients.
 
-Install SFTPWarden:
+Install the latest published release and check the CLI version.
 
 ```bash
 python -m pip install sftpwarden
+sftpwarden --version
 ```
 
 For development from source, see
@@ -175,7 +175,8 @@ immediately. You can also edit the active provider directly: automatic
 synchronization is enabled by default and its periodic interval is 60 seconds.
 Use the provider's supported format; passwords stored there must be hashes.
 
-Removing a user does not delete their uploaded files unless you explicitly request that.
+On a deployed server, removing an account revokes access and closes its sessions.
+Files are retained by default. Account removal cannot erase shared files.
 See the [user command reference](docs/cli/users.md) for updates, disablement,
 removal and deployment-specific behavior.
 
@@ -228,7 +229,8 @@ run `sftpwarden upgrade` to update the CLI and installed watcher. Servers keep
 their current version until `sftpwarden deploy --context NAME` applies the update.
 Take a verified backup before maintenance. Upgrade readers before migrating
 to schema v3. Revoking access on 1.5 closes affected sessions and can
-interrupt transfers. Rotate old passwords to enroll them in the manager.
+interrupt transfers. To populate the password manager, enroll known passwords
+or coordinate a rotation with each client.
 
 If the new watcher is incompatible with a deployment, upgrade warns before making
 changes and asks permission to deploy **all contexts**, which may interrupt
