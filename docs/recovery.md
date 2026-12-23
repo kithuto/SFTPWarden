@@ -15,18 +15,18 @@ the original installation and retain the secrets for its generation.
 
 An unfinished password change or a global batch containing credentials
 blocks capture, including the backup required for conversion. Check
-`context password-manager status --json`, then follow the
+`password-manager status --json`, then follow the
 [interrupted publication procedure](password-manager.md) before retrying.
 Verify that the backup completes and check the archive before retiring the source.
 
 Restore into a clean destination, register it with `context add`, then use
-`context password-manager unlock` or `context password-manager recover`.
+`password-manager unlock` or `password-manager recover`.
 Verify a known account's status, delivery and actual login. An existing
 different vault blocks replacement. For an independent project initialize
 a separate manager and enroll or rotate its accounts. Older archives have
 no recoverable originals.
 
-If both unlock methods are lost, preview `context password-manager reset`.
+If both unlock methods are lost, preview `password-manager reset`.
 Check the context and revision before confirming. Issue a new master and
 store the new code, then rotate only the accounts you want to manage.
 Existing client passwords continue working until changed. An old archive

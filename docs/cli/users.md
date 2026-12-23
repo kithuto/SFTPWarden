@@ -267,29 +267,34 @@ Follow [Manage issued passwords](../password-manager.md) for enrollment,
 interrupted batches and device cleanup. Review [the upgrade guide](../upgrading-to-1.5.md)
 before changing a legacy installation.
 
-The 1.5 CLI offers a separate manager for each context. Use
-`--context NAME` on the commands below. The destination administrator needs
+Use `sftpwarden password-manager` to manage the encrypted store and
+`sftpwarden user password` to work with one account. Both use the active
+context by default. Add `--context NAME` or `-c NAME` to a command to target
+another context without changing the active one. The destination administrator needs
 access to the private store and a valid unlock method. An SFTP login or
 database password alone grants no access. Each user has one password scope.
 An account password can also serve FTP when selected. An FTP-only password
 cannot authenticate SFTP. All [account management operations](../providers.md#account-identity-in-all-user-schemas)
 work with v1 and v2 account passwords. Only v3 supports FTP-only scope.
 
+**Compatibility in 1.5.1.** The temporary alias `sftpwarden context password-manager`
+prints a warning to standard error. From 1.6, use only `sftpwarden password-manager`.
+
 | Command | Effect |
 | --- | --- |
-| `sftpwarden context password-manager status --json` | Read the destination, enrollment, retained entry count, revision and pending operations. |
-| `sftpwarden context password-manager resolve-batch --dry-run` | Review interrupted FTP issuance. Keep matching records. Discard only unresolved and unpublished proposals after supplying `--confirm-context NAME --revision REVISION`. Unlock only for a partial merge, interactively or with `--master-file PATH`. This does not change logins or release FTP access. |
-| `sftpwarden context password-manager enable` | Create the store or reopen a sealed one with its existing master. |
-| `sftpwarden context password-manager disable` | Seal encrypted entries and withdraw device grants. Password updates continue through the provider. |
-| `sftpwarden context password-manager unlock` | Check the master for this operation. Add `--remember` for 15 minutes using the optional `devices` extra and a supported OS keyring. |
-| `sftpwarden context password-manager devices` | List live grant IDs and expiration timestamps. |
-| `sftpwarden context password-manager revoke-device ID` | Withdraw one grant at the destination. |
-| `sftpwarden context password-manager lock` | Withdraw this workstation's grants. |
-| `sftpwarden context password-manager change-master` | Confirm a new master twice, re-encrypt the entries and replace the recovery code. |
-| `sftpwarden context password-manager replace-code` | Use the current master to replace a lost code and re-encrypt the store. |
-| `sftpwarden context password-manager recover` | Use the current code once to set a new master and issue a new code. |
-| `sftpwarden context password-manager reset --dry-run` | Preview irreversible replacement with an empty manager after losing both secrets. |
-| `sftpwarden context password-manager delete --dry-run` | Preview removal of the live store. This leaves the manager off. |
+| `sftpwarden password-manager status --json` | Read the destination, enrollment, retained entry count, revision and pending operations. |
+| `sftpwarden password-manager resolve-batch --dry-run` | Review interrupted FTP issuance. Keep matching records. Discard only unresolved and unpublished proposals after supplying `--confirm-context NAME --revision REVISION`. Unlock only for a partial merge, interactively or with `--master-file PATH`. This does not change logins or release FTP access. |
+| `sftpwarden password-manager enable` | Create the store or reopen a sealed one with its existing master. |
+| `sftpwarden password-manager disable` | Seal encrypted entries and withdraw device grants. Password updates continue through the provider. |
+| `sftpwarden password-manager unlock` | Check the master for this operation. Add `--remember` for 15 minutes using the optional `devices` extra and a supported OS keyring. |
+| `sftpwarden password-manager devices` | List live grant IDs and expiration timestamps. |
+| `sftpwarden password-manager revoke-device ID` | Withdraw one grant at the destination. |
+| `sftpwarden password-manager lock` | Withdraw this workstation's grants. |
+| `sftpwarden password-manager change-master` | Confirm a new master twice, re-encrypt the entries and replace the recovery code. |
+| `sftpwarden password-manager replace-code` | Use the current master to replace a lost code and re-encrypt the store. |
+| `sftpwarden password-manager recover` | Use the current code once to set a new master and issue a new code. |
+| `sftpwarden password-manager reset --dry-run` | Preview irreversible replacement with an empty manager after losing both secrets. |
+| `sftpwarden password-manager delete --dry-run` | Preview removal of the live store. This leaves the manager off. |
 
 Reset and delete require a fresh preview followed by the same command without
 `--dry-run` and with `--confirm-context NAME --revision REVISION`. They preserve

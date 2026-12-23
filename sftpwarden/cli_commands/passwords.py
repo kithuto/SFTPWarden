@@ -55,7 +55,7 @@ def issuance(
         Enrollment(master=master).check_paths(Path(entry.root))
     if manager.state.mode == "pending":
         if not terminal():
-            raise ProviderError("Choose context password-manager enable or disable first.")
+            raise ProviderError("Choose password-manager enable or disable first.")
         Enrollment().enroll(manager, entry.name)
         if entry.config:
             rotation_advice(entry)

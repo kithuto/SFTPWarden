@@ -18,7 +18,7 @@ they can use that vault from different workstations.
 
 Start with one server on your computer. The same CLI can manage a Docker server
 over SSH or deploy to Kubernetes with manifests or Helm. This documentation
-covers SFTPWarden **1.5.0**. Check the [support matrix](support-matrix.md)
+covers SFTPWarden **1.5.1**. Check the [support matrix](support-matrix.md)
 and [upgrade procedure](upgrading-to-1.5.md) before updating an existing server.
 
 ## Start Here

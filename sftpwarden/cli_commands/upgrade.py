@@ -150,7 +150,7 @@ def upgrade(
                 result["password_manager_pending"] = pending
                 if not json_output:
                     typer.echo(
-                        "Password manager setup pending. Run context password-manager enable "
+                        "Password manager setup pending. Run password-manager enable "
                         "for each context and rotate legacy passwords when ready."
                     )
         if json_output:

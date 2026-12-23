@@ -170,7 +170,7 @@ class Manager:
     def current(self, *, sealed: bool = False) -> Vault:
         """Require a usable vault in the selected context."""
         if self.state.vault is None or (self.state.mode != "enabled" and not sealed):
-            raise ProviderError("Enable the context password manager first.")
+            raise ProviderError("Run 'sftpwarden password-manager enable' first.")
         return self.state.vault
 
     def unlock(self, secret: str, *, recovery: bool = False, sealed: bool = False) -> bytes:
@@ -242,8 +242,7 @@ class Manager:
         review = self.batch_review(users)
         if review["conflicts"] and not reviewed and not keep_conflicts:
             raise ProviderError(
-                "Conflicting FTP credentials. "
-                "Review 'context password-manager resolve-batch --dry-run'."
+                "Conflicting FTP credentials. Review 'password-manager resolve-batch --dry-run'."
             )
         committed = review["committed"]
         partial = bool(batch.proposed and committed and len(committed) != len(batch.verifiers))

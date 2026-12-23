@@ -42,7 +42,6 @@ Subcommands:
 - `rename`
 - `remove`
 - `clear`
-- [`password-manager`](users.md#administrator-password-manager)
 - dynamic field commands documented under [`sftpwarden context FIELD`](#sftpwarden-context-field)
 
 ## `sftpwarden context ls`

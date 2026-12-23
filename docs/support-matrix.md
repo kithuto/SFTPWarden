@@ -1,6 +1,6 @@
 # Tested versions and upgrade boundaries
 
-This matrix covers **SFTPWarden 1.5.0**. Use matching CLI, runtime, watcher
+This matrix covers **SFTPWarden 1.5.1**. Use matching CLI, runtime, watcher
 and chart builds. Verify that every reader supports the provider format
 before migrating the data.
 
@@ -8,7 +8,7 @@ before migrating the data.
 
 | Component | Version or setting | Scope |
 | --- | --- | --- |
-| Management CLI | SFTPWarden 1.5.0 | The release matrix covers Python 3.11 through 3.14 on Linux, macOS and Windows. The local ARM64 reference used the wheel on Python 3.14.6. |
+| Management CLI | SFTPWarden 1.5.1 | The release matrix covers Python 3.11 through 3.14 on Linux, macOS and Windows. The local ARM64 reference used the wheel on Python 3.14.6. |
 | Documentation and release packages | Python 3.13 or later | CI builds with Python 3.14. CLI installation from a wheel or source distribution still supports Python 3.11 and 3.12. |
 | Runtime | Alpine 3.24, Python 3.14.11, OpenSSH 10.3_p1-r2 | Linux ARM64. The managed session patch is required for shared creation modes and channel checks. |
 | Optional listener | vsftpd 3.0.5-r3 and Linux-PAM 1.7.1-r2 | ARM64 uses the Alpine binary. AMD64 uses the [seccomp compatibility patch](security.md). Plain FTP and explicit FTPS default to off and are tested separately. |

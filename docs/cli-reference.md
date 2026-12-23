@@ -136,6 +136,8 @@ The 1.5 runtime also closes sessions using the withdrawn credential. See
 - [sftpwarden backup](cli/core.md#sftpwarden-backup)
 - [sftpwarden restore](cli/core.md#sftpwarden-restore)
 - [sftpwarden folder](#shared-folder-maintenance)
+- [sftpwarden password-manager](cli/users.md#administrator-password-manager)
+- [sftpwarden user password](cli/users.md#administrator-password-manager)
 - [sftpwarden users](cli/users.md#sftpwarden-users)
 - [sftpwarden user show](cli/users.md#sftpwarden-user-show)
 - [sftpwarden user create](cli/users.md#sftpwarden-user-create)

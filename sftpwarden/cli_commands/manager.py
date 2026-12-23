@@ -7,6 +7,7 @@ from typing import Annotated, Any
 
 import typer
 
+from sftpwarden.cli_commands.app import app as root_app
 from sftpwarden.cli_commands.app import context_app
 from sftpwarden.cli_commands.manager_input import (
     Accept,
@@ -27,8 +28,22 @@ from sftpwarden.services.manager_storage import manager_for
 from sftpwarden.services.password_manager import Manager
 from sftpwarden.utils.errors import ProviderError, SFTPWardenError
 
+ALIAS_NOTICE = (
+    "The 'sftpwarden context password-manager' alias is deprecated and will be removed "
+    "in 1.6. Use 'sftpwarden password-manager' instead."
+)
+
+
+def warn_alias() -> None:
+    """Keep the compatibility notice separate from machine-readable output."""
+    typer.echo(ALIAS_NOTICE, err=True)
+
+
 app = typer.Typer(help="Manage the selected context's encrypted password store.")
-context_app.add_typer(app, name="password-manager")
+root_app.add_typer(app, name="password-manager")
+context_app.add_typer(
+    app, name="password-manager", hidden=True, callback=warn_alias, help=ALIAS_NOTICE
+)
 Context = Annotated[str | None, typer.Option("--context", "-c")]
 Json = Annotated[bool, typer.Option("--json")]
 Revision = Annotated[str | None, typer.Option("--revision")]
