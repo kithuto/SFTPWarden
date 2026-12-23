@@ -40,8 +40,7 @@ environment needs them.
 This guide covers **SFTPWarden 1.5.0**. Check the
 [support matrix](docs/support-matrix.md) before upgrading an existing server.
 The [1.5 upgrade guide](docs/upgrading-to-1.5.md) explains when to update the
-runtime and watcher and how to [manage issued passwords](docs/password-manager.md)
-for each context.
+runtime and watcher and how to bring existing accounts into the password manager.
 
 ## Table of Contents
 
@@ -63,22 +62,29 @@ for each context.
 
 ## Key Features
 
-- **Synchronize users automatically:** keep server accounts aligned with your
-  provider, whether changes come from a command, a manual edit or another system.
-- **Manage access:** add users, use passwords or SSH keys and revoke access.
-- **Keep user files:** store uploads, server keys and operational state outside
-  the container image.
-- **Choose where users live:** use a file or connect to a supported database.
-- **Manage several environments:** select a named context instead of repeating
-  connection settings.
-- **Deploy where you need it:** use local or remote Docker Compose, Kubernetes
-  manifests or Helm.
+- **User synchronization and migration.** Keep accounts in sync automatically
+  with a file or database. Preview changes before you
+  [copy accounts between providers](docs/providers.md#transfer-and-migration).
+- **Private and shared folders.** Each account starts in a private SFTP chroot.
+  [Share an existing folder](docs/shared-folders.md) with a team while keeping
+  a separate login for each member.
+- **Built-in password manager.** Generate, retrieve and rotate passwords you
+  issue to users. Each context has its own optional
+  [encrypted vault](docs/password-manager.md). Revealing a password requires
+  an unlocked vault and confirmation for that account.
+- **Named SSH keys.** Rotate or expire keys per device or integration. When
+  the server [revokes a key](docs/named-keys.md#revocation-and-expiry), it closes
+  active sessions that used it without revoking the user's other keys.
+- **Persistent files and server identity.** Keep uploads, host keys and
+  operational state across container replacements. Include private and shared
+  files in a [backup](docs/recovery.md) with `--include-data`.
+- **One CLI for multiple servers.** Switch between named contexts to manage
+  SFTPWarden locally, on [remote Docker hosts over SSH](docs/operations.md#remote-deploy)
+  or on Kubernetes with manifests or Helm.
 
-Each account starts in a private SFTP chroot. You can
-[share a folder](docs/shared-folders.md) with separate logins while retaining
-the same files. SFTP is recommended. [FTP and explicit FTPS](docs/legacy-ftp.md)
-are disabled by default and intended only for legacy clients. Transfer accounts
-have no shell or web portal.
+SFTP is recommended. [FTP and explicit FTPS](docs/legacy-ftp.md) are disabled
+by default. For legacy clients, enable one of them with the same folders and
+permissions as SFTP. Transfer accounts have no shell or web portal.
 
 ## Installation
 
@@ -181,6 +187,19 @@ Files are retained by default. Account removal cannot erase shared files.
 See the [user command reference](docs/cli/users.md) for updates, disablement,
 removal and deployment-specific behavior.
 
+### Password Manager
+
+If you enabled the password manager, check whether it has Bob's current
+password before sharing it with him. These commands show status only.
+
+```bash
+sftpwarden context password-manager status
+sftpwarden user password status bob
+```
+
+The manager cannot recover an original password from a hash. For an existing
+account, [enroll a known password or rotate it](docs/password-manager.md#choose-the-right-account-operation).
+
 ### User Schemas and Named Keys
 
 New projects use schema v3 with named keys, rotation and expiry. Accounts stay
@@ -266,6 +285,8 @@ out of source control.
 | Understand and change settings | [Configuration](docs/configuration.md) |
 | Know how a change becomes active | [Configuration Effects](docs/configuration-effects.md) |
 | Choose account storage | [Providers](docs/providers.md) |
+| Generate, retrieve or rotate a password | [Password Manager](docs/password-manager.md) |
+| Give several users access to the same files | [Shared Folders](docs/shared-folders.md) |
 | Rotate or expire SSH keys | [Named Keys](docs/named-keys.md) |
 | Deploy and administer an environment | [Operations](docs/operations.md) |
 | Recover or upgrade an installation | [Recovery](docs/recovery.md) |
