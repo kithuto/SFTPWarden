@@ -408,8 +408,9 @@ def test_shared_recovery_after_detach(
     actual = next(u for u in current.read().users if u.username == "operator")
     if last:
         assert recovered.state.mode == "sealed"
-        with pytest.raises(ProviderError, match="Enable"):
+        with pytest.raises(ProviderError) as error:
             recovered.current()
+        assert str(error.value) == "Run 'sftpwarden password-manager enable' first."
         recovered_key = recovered.unlock(code, recovery=True, sealed=True)
         recovered.install(recovered.current(sealed=True), "enable")
     else:
