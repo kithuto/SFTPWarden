@@ -26,7 +26,7 @@ def recovery(tmp_path, monkeypatch, memory_provider_factory):
     for root in (source, connection):
         root.mkdir(mode=0o700)
     config = default_project_config(
-        "source", ProviderType.MYSQL, dsn="mysql://synthetic.invalid/source"
+        "source", ProviderType.MYSQL, user_schema=2, dsn="mysql://synthetic.invalid/source"
     )
     write_config(source / "sftpwarden.yaml", config)
     write_compose(config, source, allow_local_build=False)

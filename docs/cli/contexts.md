@@ -9,6 +9,14 @@ Changing your shell directory does not change the active context.
 selection. `context remove` is a cleanup operation that can stop a runtime and
 delete a project directory. Read its effects before using it.
 
+Registration checks the [password manager](users.md#administrator-password-manager)
+at the actual destination. An alias shares that decision. A new destination
+offers enrollment by default with the same protected input options as
+[`init`](init.md). To register a fresh SSH target for a restore, use
+`--skip-checks --no-password-manager` and restore the backup before the first
+deploy. This keeps the remote root empty for recovery. Back up the project
+and review separate password manager deletion before removing its last root.
+
 Examples below are alternatives. Inspect `context show` before commands that
 change an installation.
 
@@ -114,7 +122,7 @@ Shows one context as JSON.
 
 ```bash
 sftpwarden context show
-sftpwarden context show prod
+sftpwarden context show --name prod
 ```
 
 ### Arguments

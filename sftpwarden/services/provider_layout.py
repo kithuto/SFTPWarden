@@ -95,6 +95,14 @@ def _snapshot(path: Path, config: SFTPWardenConfig, target: Path) -> None:
     snapshot_sqlite(path, target)
 
 
+def _validate_snapshot(root: Path, config: SFTPWardenConfig, path: Path) -> None:
+    """Open every SQLite copy with the same project key as the live provider."""
+    provider = provider_for_config(config.provider, path)
+    provider.project = config
+    provider.state_dir = root / "state"
+    provider.read()
+
+
 def migrate_provider_layout(root: Path, config_path: Path) -> SFTPWardenConfig:
     """Publish a provider copy before committing its config path, retaining recovery material.
 
@@ -111,13 +119,13 @@ def migrate_provider_layout(root: Path, config_path: Path) -> SFTPWardenConfig:
         reject_symlink(layout.source)
         validate_provider_directory(layout.destination)
         if not layout.needs_migration:
-            provider_for_config(config.provider, layout.source).read()
+            _validate_snapshot(root, config, layout.source)
             if config.provider.path != layout.runtime_path:
                 config.provider.path = layout.runtime_path
                 atomic_bytes(config_path, dump_config(config).encode())
             return config
         with file_lock(layout.source), file_lock(layout.destination):
-            provider_for_config(config.provider, layout.source).read()
+            _validate_snapshot(root, config, layout.source)
             return _commit_migration(root, config_path, config, layout)
 
 
@@ -147,7 +155,7 @@ def _commit_migration(
         ) as folder:
             staging = Path(folder)
             _snapshot(layout.source, config, staging / "provider")
-            provider_for_config(config.provider, staging / "provider").read()
+            _validate_snapshot(root, config, staging / "provider")
             if _source_digest(layout.source) != source_digest:
                 raise ProviderError(
                     "Provider changed during migration; stop external writers and retry."
@@ -180,7 +188,7 @@ def _commit_migration(
     ):
         raise ProviderError("Provider migration destination changed; refusing to overwrite.")
     atomic_bytes(layout.destination, snapshot)
-    provider_for_config(config.provider, layout.destination).read()
+    _validate_snapshot(root, config, layout.destination)
     atomic_bytes(
         pending_deploy_marker(layout.destination), b"Retry deploy until runtime readiness.\n"
     )

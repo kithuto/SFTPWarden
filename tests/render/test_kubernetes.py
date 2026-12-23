@@ -71,6 +71,8 @@ from sftpwarden.system.commands import CommandResult
 from sftpwarden.utils._version import get_version
 from sftpwarden.utils.errors import ContextError, ProviderError, RuntimeError, SFTPWardenError
 
+pytestmark = pytest.mark.usefixtures("capable_candidate")
+
 
 def register_kubernetes_project(
     local_project_factory: Callable[..., tuple[Path, ContextEntry]],
@@ -101,10 +103,14 @@ def fake_init_kubernetes_namespace_check(monkeypatch: pytest.MonkeyPatch) -> Non
     # These exercise CLI/render contracts. Preparation and activation have their
     # own service tests and real cluster gates; never contact an operator cluster.
     monkeypatch.setattr(
-        identity_module, "get_resource", lambda *_args: {"metadata": {"uid": "old"}}
+        identity_module,
+        "get_resource",
+        lambda _, kind, name: None if kind == "secret" else {"metadata": {"uid": "old"}},
     )
     monkeypatch.setattr(identity_module, "prepare_identity", lambda *_args: None)
     monkeypatch.setattr(identity_module, "prepare_provider_secret", lambda *_args: None)
+    monkeypatch.setattr(identity_module, "request", lambda *a, **kw: b"")
+    monkeypatch.setattr("sftpwarden.services.ftp_delivery.inspect_access", lambda e: {})
     monkeypatch.setattr(identity_module, "wait_for_activation", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(identity_module, "ensure_release_retention", lambda *_args: None)
     monkeypatch.setattr(identity_module, "pin_context", lambda config: config)
@@ -226,14 +232,19 @@ def test_kubernetes_and_helm_sync_local_text_provider(
     init_container = statefulset["spec"]["template"]["spec"]["initContainers"][0]
     init_command = init_container["command"][-1]
 
-    assert "alice" in manifest_text
-    assert configmap["data"][filename] == provider_text
+    assert "alice" not in manifest_text and "alice" not in str(values)
+    assert filename not in configmap["data"]
     assert "sftpwarden.runtime.bootstrap_provider --config /config/sftpwarden.yaml" in init_command
     assert "cp " not in init_command
     assert {"name": "config", "mountPath": "/config", "readOnly": True} in init_container[
         "volumeMounts"
     ]
-    assert values["provider"]["bootstrapContent"] == provider_text
+    assert "bootstrapContent" not in values["provider"]
+    secret = next(
+        v for v in statefulset["spec"]["template"]["spec"]["volumes"] if v["name"] == "bootstrap"
+    )
+    assert secret["secret"]["secretName"] == values["provider"]["bootstrapSecret"]
+    assert secret["secret"]["defaultMode"] == 0o600
 
 
 def test_kubernetes_text_provider_sync_validates_local_file(tmp_path: Path) -> None:
@@ -260,7 +271,7 @@ def test_helm_values_model_reserves_runtime_replicas() -> None:
     assert values["persistence"]["data"]["size"] == "50Gi"
     assert values["probes"]["startup"]["failureThreshold"] == 30
     assert values["probes"]["liveness"]["periodSeconds"] == 45
-    assert values["provider"]["bootstrapContent"] == "schema_version: 2\nusers: []\n"
+    assert values["provider"]["bootstrapSecret"].startswith("prod-users-")
     assert "sftpwardenConfig" in values
 
     external = default_project_config(
@@ -269,7 +280,7 @@ def test_helm_values_model_reserves_runtime_replicas() -> None:
         dsn="postgresql://user:pass@db/sftp",
     )
     external_values = helm_values_model(external)
-    assert external_values["provider"]["bootstrapContent"] == ""
+    assert external_values["provider"]["bootstrapSecret"] == ""
     assert external_values["persistence"]["provider"]["enabled"] is False
 
 
@@ -323,11 +334,26 @@ def test_init_deploy_flag_persists_compose_kube_and_helm(
     compose_root = tmp_path / "compose"
     kube_root = tmp_path / "kube"
     helm_root = tmp_path / "helm"
-    compose = runner.invoke(app, ["init", "compose", "--root", str(compose_root), "--yes"])
-    kube = runner.invoke(
-        app, ["init", "kube", "--root", str(kube_root), "--deploy", "kube", "--yes"]
+    compose = runner.invoke(
+        app, ["init", "--no-password-manager", "compose", "--root", str(compose_root), "--yes"]
     )
-    helm = runner.invoke(app, ["init", "helm", "--root", str(helm_root), "-d", "helm", "--yes"])
+    kube = runner.invoke(
+        app,
+        [
+            "init",
+            "--no-password-manager",
+            "kube",
+            "--root",
+            str(kube_root),
+            "--deploy",
+            "kube",
+            "--yes",
+        ],
+    )
+    helm = runner.invoke(
+        app,
+        ["init", "--no-password-manager", "helm", "--root", str(helm_root), "-d", "helm", "--yes"],
+    )
 
     assert compose.exit_code == 0, compose.output
     assert kube.exit_code == 0, kube.output
@@ -360,6 +386,7 @@ def test_init_kubernetes_namespace_option_uses_existing_namespace(
         app,
         [
             "init",
+            "--no-password-manager",
             "kube",
             "--root",
             str(root),
@@ -393,6 +420,7 @@ def test_init_helm_namespace_option_uses_existing_namespace(
         app,
         [
             "init",
+            "--no-password-manager",
             "helm",
             "--root",
             str(root),
@@ -429,6 +457,7 @@ def test_init_kubernetes_namespace_creation_when_missing(
         app,
         [
             "init",
+            "--no-password-manager",
             "kube",
             "--root",
             str(tmp_path / "kube"),
@@ -462,7 +491,7 @@ def test_init_default_kubernetes_namespace_is_created_with_yes(
     root = tmp_path / "kube"
     result = CliRunner().invoke(
         app,
-        ["init", "kube", "--root", str(root), "--deploy", "kube", "--yes"],
+        ["init", "--no-password-manager", "kube", "--root", str(root), "--deploy", "kube", "--yes"],
     )
 
     assert result.exit_code == 0, result.output
@@ -480,7 +509,10 @@ def test_kubernetes_user_mutation_reports_deploy_instead_of_refresh(
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "kube"
     runner = CliRunner()
-    init = runner.invoke(app, ["init", "kube", "--root", str(root), "--deploy", "kube", "--yes"])
+    init = runner.invoke(
+        app,
+        ["init", "--no-password-manager", "kube", "--root", str(root), "--deploy", "kube", "--yes"],
+    )
     refresh_calls: list[object] = []
     monkeypatch.setattr(
         cli_workflows,
@@ -524,6 +556,7 @@ def test_init_kubernetes_namespace_refusal_is_actionable(
         app,
         [
             "init",
+            "--no-password-manager",
             "kube",
             "--root",
             str(tmp_path / "kube"),
@@ -795,7 +828,9 @@ def test_config_error_conversion_and_init_deploy_validation() -> None:
 
     assert "Kubernetes replicas > 1 are not supported yet" in converted.message
     assert converted.suggestion == "Set kubernetes.replicas to 1."
-    invalid = CliRunner().invoke(app, ["init", "dev", "--deploy", "nomad", "--yes"])
+    invalid = CliRunner().invoke(
+        app, ["init", "--no-password-manager", "dev", "--deploy", "nomad", "--yes"]
+    )
     assert invalid.exit_code == 1
     assert "Unsupported deploy method" in invalid.output
 
@@ -832,7 +867,7 @@ def test_deploy_services_cover_apply_paths_and_diff_detection(
     config.deploy.target = DeployTarget.KUBERNETES
     config.kubernetes.mode = KubernetesMode.MANIFESTS
     write_config(root / "sftpwarden.yaml", config)
-    (root / "users.yaml").write_text("schema_version: 2\nusers: []\n")
+    (root / "users.yaml").write_text("schema_version: 3\nusers: []\n")
     entry = local_context("prod", root, ProviderType.YAML)
     save_registry(ContextRegistry(default="prod", contexts={"prod": entry}))
     calls: list[tuple[list[str], str | None]] = []
@@ -895,7 +930,7 @@ def test_deploy_services_cover_compose_and_error_edges(
     root.mkdir()
     config = default_project_config("compose")
     write_config(root / "sftpwarden.yaml", config)
-    (root / "users.yaml").write_text("schema_version: 2\nusers: []\n", encoding="utf-8")
+    (root / "users.yaml").write_text("schema_version: 3\nusers: []\n", encoding="utf-8")
     entry = local_context("compose", root, ProviderType.YAML)
 
     def runner(command: list[str], *, cwd: str | None = None) -> CommandResult:
@@ -976,7 +1011,7 @@ def test_deploy_services_cover_remaining_edges(
     with pytest.raises(ContextError, match="requires a local"):
         apply_deployment_plan(no_config, runner=runner)
     assert calls == []
-    (root / "users.yaml").write_text("schema_version: 2\nusers: []\n")
+    (root / "users.yaml").write_text("schema_version: 3\nusers: []\n")
 
     with pytest.raises(ContextError, match="requires a local project root"):
         apply_deployment_plan(
@@ -1053,7 +1088,7 @@ def test_core_deploy_wrapper_and_kubernetes_change_reasons(
     assert core_commands.deploy_context(entry, dry_run=True) == plan.text()
     assert core_commands.deploy_context(entry) == "applied"
 
-    (root / "users.yaml").write_text("schema_version: 2\nusers: []\n")
+    (root / "users.yaml").write_text("schema_version: 3\nusers: []\n")
     helm_reasons = core_commands.deploy_config_change_reasons(entry, config)
     assert "deploy target is kubernetes" in helm_reasons
     assert "kubernetes mode is helm" in helm_reasons

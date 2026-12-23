@@ -125,7 +125,9 @@ def cluster_receiver(tmp_path, monkeypatch, streamed_archive):
     config.server.host_keys_dir = str(mounts["host_keys"])
     config.server.data_dir = str(mounts["data"])
     config.provider.path = str(mounts["provider"] / "users.yaml")
-    manifest = SimpleNamespace(config=config, entries=list(streamed_archive.entries))
+    manifest = SimpleNamespace(
+        config=config, entries=list(streamed_archive.entries), uploads={"alice": "nested/in"}
+    )
     monkeypatch.setattr(restore_cluster, "validate_backup_manifest", lambda *args: manifest)
     monkeypatch.setattr(
         restore_cluster,
@@ -137,7 +139,7 @@ def cluster_receiver(tmp_path, monkeypatch, streamed_archive):
     monkeypatch.setattr(
         restore_cluster,
         "write_recovery_record",
-        lambda source, metadata, config: (source / "state/recovery.json").write_text(
+        lambda source, metadata, config, *, uploads: (source / "state/recovery.json").write_text(
             json.dumps(metadata)
         ),
     )

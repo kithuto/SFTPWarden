@@ -11,6 +11,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse
 
+import pytest
 import yaml
 
 import sftpwarden
@@ -121,13 +122,17 @@ def test_release_versions_are_consistent() -> None:
     assert changelog_headings[0].startswith(f"## [{version}] - ")
 
 
-def test_documentation_version_tracks_package_releases() -> None:
+def test_documentation_version_tracks_package_releases(monkeypatch) -> None:
     """Refresh published documentation metadata whenever the package version changes."""
     config = runpy.run_path("docs/conf.py")
     workflow = yaml.safe_load(Path(".github/workflows/docs.yml").read_text(encoding="utf-8"))
 
     assert config["release"] == config["version"] == get_version()
     assert "pyproject.toml" in workflow[True]["push"]["paths"]
+
+    monkeypatch.setattr(sys, "version_info", (3, 12))
+    with pytest.raises(RuntimeError, match="Python 3.13"):
+        config["setup"](None)
 
 
 def test_examples_are_cli_first_guides() -> None:

@@ -14,7 +14,7 @@ Helm. Cluster nodes must be able to pull the runtime image.
 ```bash
 mkdir -p ~/sftpwarden-cluster
 cd ~/sftpwarden-cluster
-sftpwarden init cluster --deploy kube --yes
+sftpwarden init --no-password-manager cluster --deploy kube --yes
 sftpwarden user create alice --no-refresh
 sftpwarden deploy --dry-run
 sftpwarden kube apply
@@ -25,7 +25,7 @@ sftpwarden kube apply
 ```bash
 mkdir -p ~/sftpwarden-helm
 cd ~/sftpwarden-helm
-sftpwarden init helm-demo --deploy helm --yes
+sftpwarden init --no-password-manager helm-demo --deploy helm --yes
 sftpwarden user create alice --no-refresh
 sftpwarden helm lint
 sftpwarden deploy --dry-run

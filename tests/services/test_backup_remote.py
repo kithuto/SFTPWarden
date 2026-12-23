@@ -127,7 +127,7 @@ def test_remote_restore_stream_is_private_and_uncertain_results_are_failures(
     def run(args, **kwargs):
         calls.append(args)
         assert kwargs["timeout"] == (60 if dry_run else 540)
-        assert kwargs["stdout"] == kwargs["stderr"] == subprocess.DEVNULL
+        assert kwargs["stdout"] == subprocess.PIPE and kwargs["stderr"] == subprocess.DEVNULL
         if dry_run:
             assert kwargs["stdin"] == subprocess.DEVNULL
         else:
@@ -135,7 +135,9 @@ def test_remote_restore_stream_is_private_and_uncertain_results_are_failures(
             assert "--protected-external" in args[-1]
         if outcome == "timeout":
             raise subprocess.TimeoutExpired(args, 540, stderr=b"private-sentinel")
-        return subprocess.CompletedProcess(args, int(outcome == "exit"))
+        from sftpwarden.services.recovery_contract import receipt
+
+        return subprocess.CompletedProcess(args, int(outcome == "exit"), receipt(archive, True))
 
     monkeypatch.setattr(restore_remote.subprocess, "run", run)
     if outcome == "success":
@@ -149,6 +151,20 @@ def test_remote_restore_stream_is_private_and_uncertain_results_are_failures(
             )
         assert "private-sentinel" not in str(caught.value)
     assert len(calls) == 1
+
+
+def test_wrong_restore_receipt_blocks_remote_success(tmp_path, remote_entry, monkeypatch):
+    archive = tmp_path / "archive"
+    archive.write_bytes(b"synthetic")
+    monkeypatch.setattr(
+        restore_remote.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a, 0, b"wrong"),
+    )
+    with pytest.raises(RuntimeError):
+        restore_remote.restore_fresh_remote(
+            remote_entry, archive, include_data=False, dry_run=False
+        )
 
 
 def test_remote_restore_requires_matching_configuration(remote_entry):

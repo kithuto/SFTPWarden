@@ -23,6 +23,8 @@ from sftpwarden.services.provider_transfer import ProviderMutationResult
 from sftpwarden.system.commands import CommandResult
 from sftpwarden.utils.errors import SFTPWardenError
 
+pytestmark = pytest.mark.usefixtures("capable_candidate")
+
 
 def test_context_warns_when_watcher_kept_without_local_sync_targets(
     tmp_path: Path,

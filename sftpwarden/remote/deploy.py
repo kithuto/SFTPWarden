@@ -5,7 +5,13 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 
-from sftpwarden.config import FILE_PROVIDER_TYPES, RemoteStorage, load_config, provider_local_path
+from sftpwarden.config import (
+    FILE_PROVIDER_TYPES,
+    ProviderType,
+    RemoteStorage,
+    load_config,
+    provider_local_path,
+)
 from sftpwarden.contexts import ContextEntry, ContextType, RemoteEndpoint
 from sftpwarden.remote.checks import verify_remote_runtime_requirements
 from sftpwarden.remote.preparation import PREPARATION_FILE, validate_relative_config
@@ -36,8 +42,8 @@ class CommandRunner(Protocol):
         Optional working directory.
     """
 
-    def __call__(self, command: list[str], *, cwd: str | None = None) -> None:
-        """Execute one deployment command."""
+    def __call__(self, command: list[str], *, cwd: str | None = None) -> str | None:
+        """Return captured stdout for probes and raise on unsuccessful commands."""
         ...
 
 
@@ -164,6 +170,22 @@ def deploy_plan(context: ContextEntry) -> DeployPlan:
     return _remote_local_sync_deploy_plan(context)
 
 
+def ftp_preflight(*, build: bool = False) -> list[str]:
+    """Run on the destination with its own image, DNS and read-only mounts."""
+    return [
+        "run",
+        "--rm",
+        "--no-deps",
+        "-T",
+        *(["--build"] if build else []),
+        "--entrypoint",
+        "python",
+        "sftpwarden",
+        "-m",
+        "sftpwarden.runtime.ftp_preflight",
+    ]
+
+
 def _local_deploy_plan(context: ContextEntry) -> DeployPlan:
     """Build the Docker Compose deployment plan for a local context."""
     if not context.root or not context.config:
@@ -185,7 +207,9 @@ def _local_deploy_plan(context: ContextEntry) -> DeployPlan:
         "--wait-timeout",
         "90",
     ]
-    if image.local_build:
+    if config.ftp.transport != "off":
+        commands.append([*up_command[:4], *ftp_preflight(build=image.local_build)])
+    elif image.local_build:
         up_command.append("--build")
     commands.extend(
         [
@@ -232,6 +256,16 @@ def _remote_local_sync_deploy_plan(context: ContextEntry) -> DeployPlan:
             remote_shell_command(context.remote, mkdir_command),
             *transfer_commands,
             remote_shell_command(context.remote, remote_compose_command(context.remote, "pull")),
+            *(
+                [
+                    remote_shell_command(
+                        context.remote,
+                        remote_compose_command(context.remote, shlex.join(ftp_preflight())),
+                    )
+                ]
+                if load_config(context.config).ftp.transport != "off"
+                else []
+            ),
             remote_shell_command(
                 context.remote,
                 remote_compose_command(
@@ -285,6 +319,9 @@ def _remote_only_deploy_plan(context: ContextEntry) -> DeployPlan:
             remote_shell_command(remote, bootstrap),
             remote_shell_command(remote, apply),
             remote_shell_command(remote, remote_compose_command(remote, "pull")),
+            remote_shell_command(
+                remote, remote_compose_command(remote, shlex.join(ftp_preflight()))
+            ),
             remote_shell_command(
                 remote,
                 remote_compose_command(remote, "up -d --force-recreate --wait --wait-timeout 90"),
@@ -357,6 +394,31 @@ def required_sync_files(
     return files
 
 
+def prepare_sqlite_key(context: ContextEntry) -> None:
+    """Send only a previously validated credential key over the selected SSH channel."""
+    from sftpwarden.providers import provider_from_config
+    from sftpwarden.services.folder_target import private_run
+
+    if not context.remote or not context.config:
+        return
+    config = load_config(context.config)
+    if config.provider.type != ProviderType.SQLITE or config.provider.user_schema < 3:
+        return
+    source = provider_from_config(context.root, config)
+    source.read()
+    key = source.sql_reader.key if source.sql_reader else None
+    if not key:
+        return
+    image = runtime_image_reference(config, allow_local_build=False).image
+    root = remote_path_expression(context.remote.remote_root)
+    helper = (
+        f"cd -- {root} && test ! -L state && docker run --rm -i --network none "
+        f'-v "$PWD:/project" --entrypoint python {shlex.quote(image)} '
+        "-m sftpwarden.runtime.sqlite_delivery"
+    )
+    private_run(remote_shell_command(context.remote, helper), key)
+
+
 def prepare_compose_deployment(context: ContextEntry) -> None:
     """Apply the explicit local input migration and render deployment artifacts."""
     if not context.root or not context.config:
@@ -365,10 +427,16 @@ def prepare_compose_deployment(context: ContextEntry) -> None:
         _remote_compose_filename(context) if context.type == ContextType.REMOTE else None
     )
     config = migrate_provider_layout(Path(context.root), Path(context.config))
+    if context.type == ContextType.LOCAL and config.provider.type == ProviderType.SQLITE:
+        from sftpwarden.security.sql_credentials import prepare_sqlite_state
+
+        prepare_sqlite_state(Path(context.root))
     if remote_filename is not None:
         config = config.model_copy(deep=True)
         config.docker.compose_file = remote_filename
     write_compose(config, context.root, allow_local_build=context.type == ContextType.LOCAL)
+    if context.type == ContextType.REMOTE:
+        prepare_sqlite_key(context)
     if context.type == ContextType.REMOTE and config.remote.include_env:
         from sftpwarden.remote.environment import deliver_environment
 
@@ -456,8 +524,8 @@ def deploy_context(
     else:
 
         def adapted_runner(args: list[str], *, cwd: str | None = None) -> CommandResult:
-            command_runner(args, cwd=cwd if context.type == ContextType.LOCAL else None)
-            return CommandResult(args=args, returncode=0, stdout="", stderr="")
+            output = runner(args, cwd=cwd if context.type == ContextType.LOCAL else None)
+            return CommandResult(args=args, returncode=0, stdout=output or "", stderr="")
 
         apply_deployment_plan(context, runner=adapted_runner)
     return f"Deployed {context.name}."

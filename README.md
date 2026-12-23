@@ -37,8 +37,12 @@ environment for development. Start with Docker Compose and a YAML file of users.
 Remote servers, database-backed users and Kubernetes are available when your
 environment needs them.
 
-This documentation covers **SFTPWarden 1.4.3**. If you are upgrading an existing
-installation, read the [recovery and upgrade guide](docs/recovery.md) first.
+This branch documents **SFTPWarden 1.5.0** as an unpublished candidate.
+Package installers select the latest published release. For candidate testing,
+use the matching CLI, runtime, watcher and chart. Check the
+[support matrix](docs/support-matrix.md) and follow the
+[1.5 upgrade guide](docs/upgrading-to-1.5.md). Learn how to
+[manage issued passwords](docs/password-manager.md) for each context.
 
 ## Table of Contents
 
@@ -71,8 +75,11 @@ installation, read the [recovery and upgrade guide](docs/recovery.md) first.
 - **Deploy where you need it:** use local or remote Docker Compose, Kubernetes
   manifests or Helm.
 
-The server provides SFTP access within each user's restricted directory. It does
-not provide an end-user web portal, FTP/FTPS or a general-purpose SSH shell.
+Each account starts in a private SFTP chroot. You can
+[share a folder](docs/shared-folders.md) with separate logins while retaining
+the same files. SFTP is recommended. [FTP and explicit FTPS](docs/legacy-ftp.md)
+are disabled by default and intended only for legacy clients. Transfer accounts
+have no shell or web portal.
 
 ## Installation
 
@@ -101,8 +108,11 @@ helps you find commands and options as you type.
 ## Quick Start
 
 This example creates a local server accessible only from your own machine.
-Use a new directory and context name. Choose and confirm Alice's password when
-prompted:
+Use a new directory and context name. During setup, choose
+whether to enable the [context password manager](docs/cli/init.md) and save
+its recovery code if enabled. Choose Alice's login password separately.
+The manager supports account passwords on v1, v2 and v3. For an existing
+database, check [identity storage](docs/providers.md#account-identity-in-all-user-schemas).
 
 ```bash
 mkdir ~/sftpwarden-demo
@@ -171,8 +181,8 @@ removal and deployment-specific behavior.
 
 ### User Schemas and Named Keys
 
-New projects use schema v2, which supports named keys, rotation and expiry.
-Schema v1 remains supported for existing projects. You do not need to choose a
+New projects use schema v3 with named keys, rotation and expiry. Accounts stay
+private by default. Existing v1 and v2 projects keep their schema. You do not need to choose a
 schema to complete the quick start.
 
 See [Named Keys](docs/named-keys.md) when you need to manage several credentials
@@ -216,7 +226,9 @@ synchronization, health and troubleshooting.
 Check releases with `sftpwarden upgrade --check`, preview with `--dry-run`, then
 run `sftpwarden upgrade` to update the CLI and installed watcher. Servers keep
 their current version until `sftpwarden deploy --context NAME` applies the update.
-Take a verified backup before maintenance.
+Take a verified backup before maintenance. Upgrade readers before migrating
+to schema v3. Revoking access on 1.5 closes affected sessions and can
+interrupt transfers. Rotate old passwords to enroll them in the manager.
 
 If the new watcher is incompatible with a deployment, upgrade warns before making
 changes and asks permission to deploy **all contexts**, which may interrupt
@@ -226,7 +238,7 @@ installer update needed by CLIs older than 1.4.0.
 ## Backup and Restore
 
 Backups can preserve configuration, users, server identity and runtime state.
-Uploaded files require an explicit `--include-data` option. Archives may contain
+Use `--include-data` on both backup and restore for private and shared files. Archives may contain
 secrets and must be protected accordingly.
 
 Follow the [recovery guide](docs/recovery.md) to choose a capture and restore
@@ -265,16 +277,16 @@ The documentation uses Sphinx. Build instructions are in
 These are planned capabilities. See the [changelog](CHANGELOG.md) for release
 history and the longer future roadmap.
 
-### v1.5 - Shared Folders and Optional Legacy FTP
+### v1.6 - Audit, Sessions and Maintenance
 
-Private chroot by default, optional shared folders and controlled conversion of
-existing folders. Optional legacy FTP stays disabled by default, with per-user
-or explicit global activation, password prompts when needed, and the same files,
-permissions and isolation. SFTP remains the recommended protocol.
+Investigate transfers, inspect live sessions and disconnect a session.
+Put a user, folder or deployment into maintenance by blocking new logins,
+waiting for transfers to finish or disconnecting immediately.
 
-### v1.6 - Audit and Transfer Visibility
+### v1.7 - Security and Client Trust
 
-Audit events, SFTP/FTP transfer visibility and richer runtime status.
+Manage trusted keys, security profiles, source networks, connection limits
+and temporary blocks.
 
 ## Contributing
 

@@ -2,7 +2,7 @@
 
 `sftpwarden user key` manages SSH keys for one provider user.
 
-New projects use schema v2, with named keys, metadata and expiry. Key names must
+New projects use schema v3, with named keys, metadata and expiry. Key names must
 match `^[a-z][a-z0-9._-]{0,63}$`. Follow [Named Keys](../named-keys.md) for a
 practical Alice example.
 

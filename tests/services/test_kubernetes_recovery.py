@@ -15,8 +15,9 @@ import pytest
 from sftpwarden.config import default_project_config, load_config
 from sftpwarden.render.kubernetes import kubernetes_manifests
 from sftpwarden.services import backup_kubernetes, kubernetes_lock
-from sftpwarden.services.backup import create_backup
+from sftpwarden.services.backup import write_backup_archive
 from sftpwarden.services.backup_kubernetes import capture_specification, create_kubernetes_backup
+from sftpwarden.services.recovery_contract import receipt
 from sftpwarden.utils.errors import RuntimeError
 
 
@@ -74,7 +75,9 @@ def test_cluster_restore_preflight_and_failed_stream_preserve_claims(
     monkeypatch.setattr(
         restore_kubernetes.subprocess,
         "run",
-        lambda *a, **kw: subprocess.CompletedProcess(a, int(outcome == "stream")),
+        lambda *a, **kw: subprocess.CompletedProcess(
+            a, int(outcome == "stream"), receipt(archive, True)
+        ),
     )
     if outcome in {"dry-run", "helm"}:
         restore_kubernetes.restore_new_cluster(
@@ -126,7 +129,7 @@ def test_restore_helper_uses_linux_mount_paths_on_windows(local_project_factory,
     monkeypatch.setattr(
         restore_kubernetes.subprocess,
         "run",
-        lambda *a, **kw: subprocess.CompletedProcess(a, 0),
+        lambda *a, **kw: subprocess.CompletedProcess(a, 0, receipt(archive, False)),
     )
     restore_kubernetes.restore_new_cluster(
         entry, config, archive, root, manifest, include_data=False, dry_run=False
@@ -216,6 +219,35 @@ def test_capture_helper_limits_mounts_and_requires_persistent_provider():
     invalid["spec"]["template"]["spec"]["volumes"][2] = {"name": "provider", "emptyDir": {}}
     with pytest.raises(RuntimeError, match="persistent"):
         capture_specification(invalid, pod, config)
+    mounts[0]["subPath"] = "partial"
+    with pytest.raises(RuntimeError, match="complete"):
+        capture_specification(workload, pod, config)
+    del mounts[0]["subPath"]
+    from sftpwarden.config.access import FTPConfig
+
+    config.ftp = FTPConfig(
+        host="127.0.0.1",
+        advertised_address="127.0.0.1",
+        port=2121,
+        passive_min_port=35000,
+        passive_max_port=35005,
+        transport="explicit_tls",
+        tls=dict(certificate_ref="test-tls", private_key_ref="test-tls"),
+    )
+    for label, key in (("ftp-cert", "tls.crt"), ("ftp-key", "tls.key")):
+        volumes.append(dict(name=label, secret=dict(secretName="test-tls")))
+        mounts.append(
+            dict(name=label, subPath=key, mountPath=f"/run/sftpwarden-tls/{key}", readOnly=True)
+        )
+    spec = capture_specification(workload, pod, config)
+    secrets = [v["secret"] for v in spec["volumes"] if "secret" in v]
+    assert secrets == [
+        dict(secretName="test-tls", defaultMode=384, items=[dict(key=key, path=key)])
+        for key in ("tls.crt", "tls.key")
+    ]
+    mounts[-1]["readOnly"] = False
+    with pytest.raises(RuntimeError, match="FTPS recovery mounts"):
+        capture_specification(workload, pod, config)
 
 
 def test_cluster_capture_requires_maintenance_even_with_local_project(tmp_path):
@@ -256,7 +288,23 @@ def test_absent_or_stopped_cluster_is_not_an_empty_recovery_source(tmp_path, mon
     assert not output.exists()
 
 
-@pytest.mark.parametrize("failure", [None, "capture", "corrupt", "cleanup", "resume", "identity"])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        "capture",
+        "corrupt",
+        "cleanup",
+        "resume",
+        "identity",
+        "foreign",
+        "ephemeral",
+        "missing-secret",
+        "different-secret",
+        "replaced",
+        "scaled",
+    ],
+)
 def test_cluster_capture_publishes_only_after_verified_resumption(
     local_project_factory,
     monkeypatch,
@@ -265,7 +313,28 @@ def test_cluster_capture_publishes_only_after_verified_resumption(
     root, entry = local_project_factory()
     config = load_config(entry.config)
     valid_archive = root.parent / "input.tgz"
-    create_backup(context_name=entry.name, output=str(valid_archive))
+    from sftpwarden.runtime.core import RuntimeState
+    from sftpwarden.users import ProviderUsers
+    from sftpwarden.users.policy import runtime_fingerprint
+
+    fingerprint = runtime_fingerprint(config, ProviderUsers(schema_version=3, users=[]))
+    (root / "state").mkdir(exist_ok=True)
+    RuntimeState({}, fingerprint=fingerprint).save(root / "state/state.json")
+    (root / "host_keys").mkdir(exist_ok=True)
+    (root / "host_keys/ssh_host_ed25519_key").write_bytes(b"synthetic")
+    monkeypatch.setattr(
+        "sftpwarden.runtime.host_keys.read_keys",
+        lambda path: {"ssh_host_ed25519_key": (b"synthetic", b"public")},
+    )
+    write_backup_archive(
+        output_path=valid_archive,
+        root=root,
+        entries=["sftpwarden.yaml", "users.yaml", "state", "host_keys"],
+        context_name=entry.name,
+        provider_type="yaml",
+        include_data=False,
+        applied_fingerprint=fingerprint,
+    )
     content = valid_archive.read_bytes()
     output = root.parent / "output.tgz"
     output.write_bytes(b"previous recovery point")
@@ -283,6 +352,19 @@ def test_cluster_capture_publishes_only_after_verified_resumption(
         "spec": {"nodeName": "node"},
     }
     resources = {("statefulset", name): workload, ("pod", name + "-0"): pod}
+    if failure == "foreign":
+        pod["metadata"]["ownerReferences"] = []
+    if failure in ("ephemeral", "missing-secret", "different-secret"):
+        volumes = workload["spec"]["template"]["spec"]["volumes"]
+        volumes[:] = [v for v in volumes if v["name"] != "host-keys"]
+        if failure != "ephemeral":
+            volumes.append(dict(name="host-key-secret", secret=dict(secretName="original")))
+        if failure == "different-secret":
+            resources["secret", "original"] = {"data": {}}
+            monkeypatch.setattr(
+                "sftpwarden.services.kubernetes_identity.decode_keys",
+                lambda data: ({}, {"ed25519": "different"}),
+            )
     events = []
     monkeypatch.setattr(backup_kubernetes, "pin_context", lambda cfg: cfg)
     monkeypatch.setattr(backup_kubernetes, "operation_lock", lambda *a: nullcontext())
@@ -319,6 +401,10 @@ def test_cluster_capture_publishes_only_after_verified_resumption(
             else:
                 workload["spec"]["replicas"] = 0
         if args[0] == "delete":
+            if failure == "replaced":
+                workload["metadata"]["uid"] = "replacement"
+            if failure == "scaled":
+                workload["spec"]["replicas"] = 2
             if failure == "cleanup":
                 raise RuntimeError("injected cleanup failure")
             resources.pop(("pod", args[2]))
@@ -350,6 +436,11 @@ def test_cluster_capture_publishes_only_after_verified_resumption(
         )
         assert result.path == output
         assert output.read_bytes() == content
-    assert workload["spec"]["replicas"] == (0 if failure == "resume" else 1)
+    if failure in ("foreign", "ephemeral", "missing-secret", "different-secret"):
+        assert not any(command[0] in ("scale", "delete") for command in events)
+        return
+    assert workload["spec"]["replicas"] == (
+        0 if failure in ("resume", "replaced") else 2 if failure == "scaled" else 1
+    )
     assert any(command[:2] == ["delete", "pod"] for command in events)
     assert not any(command[:2] == ["delete", "pvc"] for command in events)

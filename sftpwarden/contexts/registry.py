@@ -52,6 +52,7 @@ class ContextEntry(BaseModel):
     critical: bool = False
     storage: RemoteStorage | None = None
     watcher_required: bool = False
+    manager_opt_out_pending: bool = Field(default=False, exclude_if=lambda v: not v)
     remote: RemoteEndpoint | None = None
 
 

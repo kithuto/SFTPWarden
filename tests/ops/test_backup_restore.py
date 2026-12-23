@@ -130,7 +130,19 @@ def test_backup_restore_sqlite_round_trip(
     root = tmp_path / "project"
     backup = tmp_path / "backup.tar.gz"
 
-    runner.invoke(app, ["init", "dev", "--root", str(root), "--provider", "sqlite", "--yes"])
+    runner.invoke(
+        app,
+        [
+            "init",
+            "--no-password-manager",
+            "dev",
+            "--root",
+            str(root),
+            "--provider",
+            "sqlite",
+            "--yes",
+        ],
+    )
     runner.invoke(
         app,
         [
@@ -195,7 +207,7 @@ def test_backup_includes_external_provider_user_snapshot(
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "mysql-project"
     root.mkdir()
-    config = default_project_config("dev", ProviderType.MYSQL, dsn="mysql://db/sftp")
+    config = default_project_config("dev", ProviderType.MYSQL, user_schema=2, dsn="mysql://db/sftp")
     write_config(root / "sftpwarden.yaml", config)
     (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
     save_registry(
@@ -262,7 +274,7 @@ def test_remote_backup_restore_and_dry_run(
     )
     assert backup_result.entries[0].startswith("remote:")
 
-    remote_config = default_project_config("archive")
+    remote_config = default_project_config("archive", user_schema=2)
     remote_restore_archive = tmp_path / "remote-restore.tar.gz"
     with tarfile.open(remote_restore_archive, "w:gz") as archive:
         add_tar_text(
@@ -326,7 +338,7 @@ def test_restore_external_provider_snapshot_and_reject_incomplete_runtime_materi
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "external"
     root.mkdir()
-    config = default_project_config("dev", ProviderType.MYSQL, dsn="mysql://db/sftp")
+    config = default_project_config("dev", ProviderType.MYSQL, user_schema=2, dsn="mysql://db/sftp")
     write_config(root / "sftpwarden.yaml", config)
     write_compose(config, root, allow_local_build=False)
     entry = local_context("dev", root, ProviderType.MYSQL)

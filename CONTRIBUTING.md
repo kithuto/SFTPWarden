@@ -54,6 +54,10 @@ changes from `dev` to `main` when preparing production or release updates.
 
 ## Development Setup
 
+Use Python 3.13 or later for the full setup below. The CLI and its tests
+support Python 3.11–3.14. On 3.11 or 3.12, omit the `docs` extra and use
+a separate 3.13 or 3.14 environment for documentation and release packaging.
+
 ```bash
 git clone https://github.com/kithuto/sftpwarden.git
 cd sftpwarden
@@ -66,8 +70,7 @@ sftpwarden --version
 The `mysql` extra also enables MariaDB because both providers use PyMySQL. The
 `mariadb` extra is an alias for the same dependency.
 
-Use Python 3.11, 3.12, 3.13 or 3.14. The full test matrix uses all four through
-`tox`.
+Install all four Python versions to run the full `tox` matrix.
 
 ## Daily Development Commands
 
@@ -127,16 +130,23 @@ selects the work from the complete Git diff:
   The contributor guide may accompany these changes.
   The exact list is `RELEASE_CI_FILES` in
   `tools/ci_candidate.py`. This route cannot publish or provide a reusable
-  release candidate. Unknown paths and changes to application code, dependencies,
-  images or charts still require full validation or an identical verified candidate.
-- Updates confined to the CI, quality and security tool locks run the ordinary
-  jobs without building release artifacts. The docs and release-checks locks
-  use the corresponding focused routes. Runtime and build lock changes still
-  require a full candidate.
-- Code changes build candidate packages, chart and native images, record their
-  hashes and validate those artifacts. The matrix covers Linux, macOS and Windows
-  with Python 3.11–3.14, plus the applicable external release gates.
-- A same-repository `dev` → `main` PR, and the subsequent push to `main`, can reuse
+  release candidate.
+- Other PRs targeting `dev` run the ordinary suite with coverage on Linux and
+  Python 3.14, lint, typing, docs, dependency audit, examples and applicable
+  CodeQL and fuzz checks. A version change in `pyproject.toml`, an unknown
+  diff or an unverifiable base version requires full validation. A quick
+  run cannot issue a candidate receipt.
+- Outside that PR route, updates confined to the CI, quality and security tool
+  locks run the ordinary jobs without building release artifacts. The docs and
+  release-checks locks use the corresponding focused routes.
+- Full runs, including integration of new application code into `dev`,
+  build candidate packages, chart and native images, record their
+  hashes and validate those artifacts. Integrations cover Python 3.11–3.14 on
+  Linux and 3.11 and 3.14 on macOS and Windows, plus the external release
+  gates. Version changes, manual validations and unknown diffs require all
+  twelve OS/Python combinations. A reusable candidate for those cases must
+  retain the twelve original test reports.
+- A push to `dev`, a same-repository `dev` → `main` PR and the subsequent push to `main` can reuse
   a successful `dev` push or manual validation candidate with an identical Git
   tree. This compares
   all tracked files, including documentation, tests and workflows. The source
@@ -187,6 +197,13 @@ workflow** and choose `dev` to run this check in isolation.
 
 ### Candidate reuse
 
+A PR targeting `dev` cannot supply a trusted candidate. The first integration of
+a new tree on `dev` runs the full matrix for code changes. A later push of the
+same tree can reuse a completed full validation on `dev`. If the lookup fails
+or the previous run is incomplete, the push runs the matrix again. Reusing
+artifacts never creates a new full-validation receipt. Promotion checks the
+original run and its artifacts.
+
 If an identical dev candidate is still running, promotion waits up to 35 minutes
 instead of repeating its tests. A failed/cancelled candidate blocks promotion;
 an absent candidate or missing/expired artifacts require full validation.
@@ -228,6 +245,9 @@ python tools/lock_requirements.py --check
 
 Use `python tools/lock_requirements.py` after changing the inputs. The generator
 prefers existing versions and constrains shared packages across profiles.
+The `docs` and `build` profiles resolve for Python 3.13 and later so both
+use a patched Docutils with a compatible Sphinx. The backend for installing
+the source distribution retains the CLI's Python 3.11 minimum.
 Review version changes, new packages and changed hashes before committing.
 Investigate unexpected changes to an existing artifact. Never regenerate locks
 as part of a build to work around a hash mismatch.
@@ -341,16 +361,17 @@ the signatures before moving `latest` or creating the GitHub release. If
 signing fails, some versioned packages may already be available. Follow the
 recovery steps above and retain the original bundle if it was published.
 
-Build docs:
+Build the documentation with Python 3.13 or later.
 
 ```bash
 sphinx-build -b html docs docs/_build/html
 ```
 
-Build package artifacts:
+Build release packages in a dedicated Python 3.13 or later environment.
 
 ```bash
-python -m build
+python -m pip install --require-hashes --only-binary=:all: -r requirements/build.txt
+python -m build --no-isolation
 ```
 
 Optional cleanup after inspecting its scope (not a validation step):

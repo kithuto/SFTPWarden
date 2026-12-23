@@ -25,7 +25,7 @@ Run this in a new directory:
 python -m pip install "sftpwarden[mongodb]"
 mkdir -p ~/sftpwarden-mongodb
 cd ~/sftpwarden-mongodb
-sftpwarden init mongodb-example \
+sftpwarden init --no-password-manager mongodb-example \
   --provider mongodb \
   --dsn '${SFTPWARDEN_MONGODB_DSN}' \
   --collection sftp_users \

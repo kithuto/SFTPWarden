@@ -90,12 +90,15 @@ def restore_fresh_remote(
         entry, include_data=include_data, dry_run=dry_run, protected_external=protected_external
     )
     assert entry.remote is not None
+    from sftpwarden.services.recovery_contract import receipt
+
+    expected = None if dry_run else receipt(archive, include_data)
     try:
         with archive.open("rb") as stream:
             result = subprocess.run(
                 [*ssh_base_command(entry.remote), script],
                 stdin=subprocess.DEVNULL if dry_run else stream,
-                stdout=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 timeout=60 if dry_run else 540,
                 check=False,
@@ -104,7 +107,7 @@ def restore_fresh_remote(
         raise RuntimeError(
             "Remote recovery did not finish; inspect the destination before retrying."
         ) from None
-    if result.returncode:
+    if result.returncode or (expected is not None and result.stdout != expected):
         raise RuntimeError(
             "Remote recovery requires a verified empty, writable destination.",
             suggestion=(

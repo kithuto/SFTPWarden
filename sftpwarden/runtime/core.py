@@ -3,23 +3,32 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
+from dataclasses import field as state_field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Literal
 
 from sftpwarden.config import SFTPWardenConfig
-from sftpwarden.providers import ProviderUsers, SFTPUser, load_users, users_fingerprint
+from sftpwarden.providers import ProviderUsers, SFTPUser, load_users
 from sftpwarden.runtime.configuration import load_runtime_config as load_config
 from sftpwarden.runtime.execution import execute_pass
 from sftpwarden.runtime.filesystem import ensure_upload_tree
+from sftpwarden.runtime.folders import FolderState, managed_home, read_folders, resolve_history
 from sftpwarden.runtime.lifecycle import RETRY_CAP_SECONDS, atomic_json, read_json, runtime_lock
 from sftpwarden.runtime.polling import provider_stamp, wait_for_provider_change
 from sftpwarden.system.commands import run_checked
 from sftpwarden.users.models import SFTPUserKey
+from sftpwarden.users.policy import (
+    canonical_users,
+    deployed_policy,
+    resolve_access,
+    runtime_fingerprint,
+)
 from sftpwarden.users.service import runtime_user_data
 from sftpwarden.utils.constants import CONTAINER_CONFIG_PATH
 from sftpwarden.utils.errors import RuntimeError
@@ -54,6 +63,8 @@ class RuntimeUserState:
     gid: int
     disabled: bool = False
     applied_fingerprint: str | None = None
+    shared_folder: str | None = None
+    detached: bool = False
 
 
 @dataclass
@@ -63,6 +74,7 @@ class RuntimeState:
     users: dict[str, RuntimeUserState]
     fingerprint: str | None = None
     pending: bool = False
+    folders: dict[str, FolderState] = state_field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path) -> RuntimeState:
@@ -91,7 +103,10 @@ class RuntimeState:
                     f"Runtime state contains duplicate {attribute.upper()} mappings."
                 )
         return cls(
-            users=users, fingerprint=data.get("fingerprint"), pending=data.get("pending", False)
+            users=users,
+            fingerprint=data.get("fingerprint"),
+            pending=data.get("pending", False),
+            folders=read_folders(data, users),
         )
 
     @property
@@ -113,23 +128,24 @@ class RuntimeState:
         path
             Destination state file path.
         """
-        atomic_json(
-            path,
-            {
-                "version": 2,
-                "users": {
-                    username: {
-                        "uid": user_state.uid,
-                        "gid": user_state.gid,
-                        "disabled": user_state.disabled,
-                        "applied_fingerprint": user_state.applied_fingerprint,
-                    }
-                    for username, user_state in sorted(self.users.items())
-                },
-                "fingerprint": self.fingerprint,
-                "pending": self.pending,
-            },
-        )
+        atomic_json(path, self.to_dict())
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize the exact identity record used by a maintenance checkpoint."""
+        versioned = bool(self.folders or any(u.detached for u in self.users.values()))
+        records = {name: asdict(user) for name, user in self.users.items()}
+        if not versioned:
+            for record in records.values():
+                del record["shared_folder"], record["detached"]
+        payload: dict[str, Any] = {
+            "version": 3 if versioned else 2,
+            "users": records,
+            "fingerprint": self.fingerprint,
+            "pending": self.pending,
+        }
+        if versioned:
+            payload["folders"] = {name: f.model_dump() for name, f in self.folders.items()}
+        return payload
 
 
 @dataclass(frozen=True)
@@ -140,6 +156,7 @@ class ResolvedUser:
     uid: int
     gid: int
     policy_at: datetime | None = None
+    access_settings: str = ""
 
 
 @dataclass(frozen=True)
@@ -211,6 +228,8 @@ def parse_state_users(data: dict[str, Any]) -> dict[str, RuntimeUserState]:
                 gid=int(values.get("gid", values["uid"])),
                 disabled=bool(values.get("disabled", False)),
                 applied_fingerprint=values.get("applied_fingerprint"),
+                shared_folder=values["shared_folder"] if data.get("version") == 3 else None,
+                detached=values["detached"] if data.get("version") == 3 else False,
             )
             for username, values in data["users"].items()
         }
@@ -287,6 +306,8 @@ def render_sshd_config_text(config: SFTPWardenConfig) -> str:
         ``sshd_config`` text.
     """
     auth = config.auth
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", config.server.group):
+        raise RuntimeError("Invalid runtime admission group.")
     from sftpwarden.runtime.host_keys import KEY_TYPES
 
     available = [name for name in KEY_TYPES if (Path(config.server.host_keys_dir) / name).is_file()]
@@ -313,11 +334,16 @@ AllowStreamLocalForwarding no
 GatewayPorts no
 PermitUserEnvironment no
 PrintMotd no
+AllowGroups {config.server.group}
+ChrootDirectory %h
+PermitTTY no
 Subsystem sftp internal-sftp
 
+Match Group swf.*
+  ForceCommand internal-sftp -W -d / -u 0007 -P setstat,fsetstat,lsetstat,symlink,hardlink
+
 Match Group {config.server.group}
-  ChrootDirectory {config.server.data_dir}/%u
-  ForceCommand internal-sftp
+  ForceCommand internal-sftp -d /
   PasswordAuthentication {yes_no(auth.allow_password)}
   PubkeyAuthentication {yes_no(auth.allow_public_key)}
   PermitTunnel no
@@ -374,9 +400,16 @@ def validate_runtime_users(config: SFTPWardenConfig, users: ProviderUsers) -> No
 def effective_users(config: SFTPWardenConfig, users: ProviderUsers, now: datetime) -> ProviderUsers:
     """Freeze the effective authentication policy at one UTC planning instant."""
     effective = []
-    for user in users.users:
-        keys = user.active_keys(now) if config.auth.allow_public_key and not user.disabled else []
-        password = user.password_hash if config.auth.allow_password and not user.disabled else None
+    for user in canonical_users(users, config).users:
+        policy = resolve_access(config, user, now=now)
+        keys = user.active_keys(now) if policy.ssh_keys else []
+        # A password change still affects FTP when SSH allows only keys.
+        password = (
+            user.password_hash
+            if policy.ssh_password
+            or (config.ftp.transport != "off" and policy.active and policy.ftp_source != "none")
+            else None
+        )
         effective.append(
             user.model_copy(update={"keys": keys, "public_keys": [], "password_hash": password})
         )
@@ -445,6 +478,7 @@ def used_identity_ids(users: ProviderUsers, state: RuntimeState) -> set[int]:
         UID/GID values already reserved by provider data or preserved state.
     """
     used_ids = {user_state.uid for user_state in state.users.values()}
+    used_ids.update(f.gid for f in state.folders.values())
     used_ids.update(user_state.gid for user_state in state.users.values())
     if pwd is not None:
         used_ids.update(account.pw_uid for account in pwd.getpwall())
@@ -457,10 +491,13 @@ def used_identity_ids(users: ProviderUsers, state: RuntimeState) -> set[int]:
 
 def validate_reserved_id_claims(users: ProviderUsers, state: RuntimeState) -> None:
     """Reject explicit claims on another user's retained UID or GID independently."""
+    shared_ids = {f.gid for f in state.folders.values()}
     for field in ("uid", "gid"):
         reserved = {getattr(identity, field): name for name, identity in state.users.items()}
         for user in users.users:
             requested = getattr(user, field)
+            if requested in shared_ids:
+                raise RuntimeError("Identity reserved by a shared folder.")
             if requested in reserved and reserved[requested] != user.username:
                 raise RuntimeError(
                     f"{field.upper()} {requested} is reserved by retained user "
@@ -568,6 +605,7 @@ def allocate_users(
     next_id = config.uid_gid.start
     resolved: list[ResolvedUser] = []
     seen_ids: set[int] = set()
+    primary_groups = {identity.gid: name for name, identity in state.users.items()}
     for user in users.users:
         existing_state = state.users.get(user.username)
         uid, next_id = allocate_uid(
@@ -579,6 +617,8 @@ def allocate_users(
         )
         gid = resolved_gid(user, existing_state, uid)
         assert_unique_resolved_uid(uid, seen_ids)
+        if primary_groups.setdefault(gid, user.username) != user.username:
+            raise RuntimeError(f"GID {gid} is already reserved by another account.")
         state.users[user.username] = RuntimeUserState(uid=uid, gid=gid, disabled=user.disabled)
         resolved.append(ResolvedUser(spec=user, uid=uid, gid=gid))
     return resolved
@@ -598,15 +638,8 @@ def copy_runtime_state(state: RuntimeState) -> RuntimeState:
         Independent runtime state instance.
     """
     return RuntimeState(
-        users={
-            username: RuntimeUserState(
-                uid=user_state.uid,
-                gid=user_state.gid,
-                disabled=user_state.disabled,
-                applied_fingerprint=user_state.applied_fingerprint,
-            )
-            for username, user_state in state.users.items()
-        },
+        users={name: replace(identity) for name, identity in state.users.items()},
+        folders={name: f.model_copy(deep=True) for name, f in state.folders.items()},
         fingerprint=state.fingerprint,
         pending=state.pending,
     )
@@ -631,8 +664,6 @@ def missing_user_actions(
     list[RuntimeAction]
         Disable actions, or an empty list when the feature is disabled.
     """
-    if not config.sync.disable_missing_users:
-        return []
     return [
         RuntimeAction(
             action="disable",
@@ -642,7 +673,9 @@ def missing_user_actions(
             reason="missing from provider",
         )
         for username, user_state in state.users.items()
-        if username not in desired_names and (force or not user_state.disabled)
+        if username not in desired_names
+        and (config.sync.disable_missing_users or user_state.shared_folder or user_state.detached)
+        and (force or not user_state.disabled or user_state.shared_folder)
     ]
 
 
@@ -717,7 +750,7 @@ def applied_user_fingerprint(resolved: ResolvedUser) -> str:
     # Per-user checkpoints are new in 1.4.0. Keep the existing whole-provider
     # fingerprint unchanged, without paying for a YAML serializer per account.
     canonical = json.dumps(runtime_user_data(user), sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return hashlib.sha256((canonical + resolved.access_settings).encode("utf-8")).hexdigest()
 
 
 def build_runtime_plan(
@@ -750,18 +783,19 @@ def build_runtime_plan(
     """
     validate_runtime_users(config, users)
     reference = now or datetime.now(UTC)
-    users = effective_users(config, users, reference)
-    fingerprint = users_fingerprint(users)
+    users = effective_users(config, resolve_history(config, users, state), reference)
+    fingerprint = runtime_fingerprint(config, users)
     planning_state = copy_runtime_state(state)
     resolved_users = [
-        ResolvedUser(user.spec, user.uid, user.gid, reference)
+        ResolvedUser(user.spec, user.uid, user.gid, reference, deployed_policy(config, user.spec))
         for user in allocate_users(config, users, planning_state)
     ]
     desired_names = {resolved.spec.username for resolved in resolved_users}
 
     # A failed pass may have changed the OS even if the provider was reverted.
     force = force or state.pending
-    if not force and state.fingerprint == fingerprint:
+    # A v3 inventory digest alone does not establish that each grant was applied.
+    if users.schema_version < 3 and not force and state.fingerprint == fingerprint:
         actions = missing_user_actions(config, state, desired_names)
         return RuntimePlan(fingerprint=fingerprint, actions=actions, resolved_users=resolved_users)
 
@@ -850,9 +884,32 @@ def validate_system_accounts(resolved_users: list[ResolvedUser], state: RuntimeS
 def validate_retained_data(config: SFTPWardenConfig, state: RuntimeState) -> None:
     """Require authoritative identity state before reusing retained user data."""
     root = Path(config.server.data_dir)
+    if root.is_symlink():
+        raise RuntimeError("Managed data directory must not be a symbolic link.")
     if root.exists():
         for child in root.iterdir():
-            if child.name not in state.users:
+            if (
+                child.name == ".shared"
+                and state.folders
+                and not child.is_symlink()
+                and child.is_dir()
+            ):
+                if any(
+                    entry.name not in state.folders
+                    or state.folders[entry.name].status == "destroyed"
+                    or entry.is_symlink()
+                    or not entry.is_dir()
+                    for entry in child.iterdir()
+                ):
+                    raise RuntimeError("Unknown retained shared root.")
+                continue
+            if (
+                child.name not in state.users
+                or child.is_symlink()
+                or not child.is_dir()
+                or state.users[child.name].shared_folder
+                or state.users[child.name].detached
+            ):
                 raise RuntimeError(
                     "Runtime data contains an identity absent from managed state.",
                     suggestion="Restore matching state.json before refresh; retain the data.",
@@ -909,8 +966,8 @@ def ensure_system_user(config: SFTPWardenConfig, resolved: ResolvedUser) -> None
     ensure_group(config.server.group)
     shell = "/sbin/nologin" if Path("/sbin/nologin").exists() else "/usr/sbin/nologin"
     password = account_password(config, user)
-    # Set the final shadow value in the account operation itself: no transient
-    # unlock and no repeated rewrite of the complete shadow database per user.
+    if any(c in password for c in ":\r\n\0"):
+        raise RuntimeError("Account values contain an invalid record separator.")
     if user_exists(user.username):
         run_command(
             [
@@ -921,10 +978,12 @@ def ensure_system_user(config: SFTPWardenConfig, resolved: ResolvedUser) -> None
                 primary_group,
                 "-G",
                 config.server.group,
+                "-d",
+                managed_home(config, user),
                 "-s",
                 shell,
                 "-p",
-                password,
+                DISABLED_PASSWORD_HASH,
                 user.username,
             ]
         )
@@ -940,17 +999,28 @@ def ensure_system_user(config: SFTPWardenConfig, resolved: ResolvedUser) -> None
                 config.server.group,
                 "-M",
                 "-d",
-                f"{config.server.data_dir}/{user.username}",
+                managed_home(config, user),
                 "-s",
                 shell,
                 "-p",
-                password,
+                DISABLED_PASSWORD_HASH,
                 user.username,
             ]
         )
+    if not user.disabled:
+        run_checked(
+            ["chpasswd", "--encrypted"],
+            input_text=f"{user.username}:{password}\n",
+            error_type=RuntimeError,
+            message="Could not apply account authentication policy.",
+            fallback_suggestion="Repair account policy and retry.",
+            private_output=True,
+        )
 
 
-def create_locked_accounts(config: SFTPWardenConfig, users: list[ResolvedUser]) -> None:
+def create_locked_accounts(
+    config: SFTPWardenConfig, users: list[ResolvedUser], *, stage_only: bool = False
+) -> None:
     """Create new identities locked, then append their shared group membership once.
 
     The caller reserves identities and prepares safe chroots and key files first.
@@ -967,7 +1037,7 @@ def create_locked_accounts(config: SFTPWardenConfig, users: list[ResolvedUser]) 
             str(resolved.uid),
             f"{resolved.spec.username}_sftp",
             "",
-            f"{config.server.data_dir}/{resolved.spec.username}",
+            managed_home(config, resolved.spec),
             shell,
         )
         for resolved in users
@@ -990,6 +1060,8 @@ def create_locked_accounts(config: SFTPWardenConfig, users: list[ResolvedUser]) 
         private_output=True,
     )
     verify_locked_accounts([name for name, _ in values])
+    if stage_only:
+        return
     # Bound argv size even for inventories larger than the reference workload.
     for offset in range(0, len(users), 256):
         names = ",".join(user.spec.username for user in users[offset : offset + 256])
@@ -1026,6 +1098,8 @@ def ensure_directories(config: SFTPWardenConfig, resolved: ResolvedUser) -> None
     resolved
         Resolved provider user.
     """
+    if resolved.spec.upload_dir is None:
+        raise RuntimeError("The user has no managed private directory.")
     ensure_upload_tree(
         Path(config.server.data_dir),
         resolved.spec.username,
@@ -1148,6 +1222,7 @@ def load_runtime_inputs(
         collection=config.provider.collection,
         user_schema=config.provider.user_schema,
         require_schema_match=True,
+        project=config,
     )
     state = RuntimeState.load(state_path(config))
     return config, users, state
@@ -1171,12 +1246,24 @@ def apply_once(config_path: str | Path = CONTAINER_CONFIG_PATH, *, force: bool =
     config = load_config(config_path)
     directory = Path(config.server.state_dir)
     with runtime_lock(directory):
+        if (directory / "folder-operation.json").exists():
+            from sftpwarden.runtime.folder_operation import fence, record
+
+            operation = record(directory)
+            if force:
+                # Restart may have restored a previously open login group.
+                operation["restarted"] = True
+                atomic_json(directory / "folder-operation.json", operation)
+                fence(config, operation)
+                return "Maintenance hold restored. Resume the folder operation."
+            raise RuntimeError("Folder maintenance is pending. Resume it before refresh.")
         generation = read_json(directory / "lifecycle.json").get("generation")
         status = read_json(directory / "sync-status.json")
         if status.get("generation") != generation:
             status = {}
         if status.get("pending"):
             status["failure"] = "InterruptedAttempt"
+        status.pop("received_monotonic", None)
         status.update(
             {
                 "version": 1,
@@ -1194,6 +1281,12 @@ def apply_once(config_path: str | Path = CONTAINER_CONFIG_PATH, *, force: bool =
             status.update({"pending": False, "failure": type(exc).__name__})
             atomic_json(directory / "sync-status.json", status)
             raise
+        if (directory / "lifecycle.json").exists():
+            live = read_json(directory / "lifecycle.json")
+            if live.get("joint") and live["phase"] == "starting":
+                return result
+            if live.get("joint"):
+                status = read_json(directory / "sync-status.json")
         status.update(
             {
                 "pending": False,
@@ -1208,16 +1301,38 @@ def apply_once(config_path: str | Path = CONTAINER_CONFIG_PATH, *, force: bool =
 
 def _apply_once(config_path: str | Path, *, force: bool) -> str:
     """Reconcile while the caller owns the complete runtime state transaction."""
+    from sftpwarden.runtime import gate
+
     config, users, state = load_runtime_inputs(config_path)
     state_file = state_path(config)
     validate_retained_data(config, state)
     plan = build_runtime_plan(config, users, state, force=force)
-    if not plan.changed:
-        if state.fingerprint != plan.fingerprint:
+    if read_json(state_file.parent / "lifecycle.json").get("joint"):
+        status_path = state_file.parent / "sync-status.json"
+        status = read_json(status_path)
+        status["received_monotonic"] = time.monotonic()
+        atomic_json(status_path, status)
+    candidate = gate.restrict(config, users, state, plan)
+    if not plan.changed and not (state.pending and state.folders):
+        if state.folders:
+            from sftpwarden.runtime.shared_storage import prepare_shared
+
+            prepare_shared(Path(config.server.data_dir), state.folders, inspect=force)
+        if state.fingerprint != plan.fingerprint or candidate is not None:
             state.fingerprint = plan.fingerprint
-            state.save(state_file)
+            gate.finish(config, state, candidate)
         return "No user changes detected."
     validate_system_accounts(plan.resolved_users, state)
+    if (
+        state.folders
+        or config.shared_folders
+        or any(u.detached for u in users.users)
+        or any(u.detached for u in state.users.values())
+    ):
+        from sftpwarden.runtime.membership import apply_membership
+
+        apply_membership(config, users, state, plan, candidate=candidate)
+        return f"Applied {len(plan.actions)} action(s): {plan.summary()}"
     # Reserve before provisioning so an interrupted create can safely recover.
     # Keep the previous fingerprint until all required effects succeed.
     repair = force or state.pending
@@ -1260,7 +1375,7 @@ def _apply_once(config_path: str | Path, *, force: bool) -> str:
     disable_missing(config, users, state, repair)
     state.fingerprint = plan.fingerprint
     state.pending = False
-    state.save(state_file)
+    gate.finish(config, state, candidate)
     return f"Applied {len(plan.actions)} action(s): {plan.summary()}"
 
 

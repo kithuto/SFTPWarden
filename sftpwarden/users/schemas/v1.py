@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sftpwarden.users.models import ProviderUsers, SFTPUser, SFTPUserKey
+from sftpwarden.users.models import V3_FIELDS, ProviderUsers, SFTPUser, SFTPUserKey
 from sftpwarden.users.schemas.base import (
     BASIC_PUBLIC_KEYS,
     SFTPUserAuthFields,
@@ -49,6 +49,8 @@ class UserSchemaV1(UserSchema):
             if not isinstance(raw_user, dict):
                 raise ProviderError("Provider users must be mappings.")
             record = dict(raw_user)
+            if self.version < 3 and set(record).intersection(V3_FIELDS):
+                raise ProviderError("Access policy fields require explicit schema v3.")
             keys = record.get("keys", [])
             if not isinstance(keys, list) or keys:
                 raise ProviderError("Schema v1 users must use public_keys, not keys.")
@@ -60,17 +62,20 @@ class UserSchemaV1(UserSchema):
 
     def users_to_mapping(self, users: ProviderUsers) -> dict[str, Any]:
         """Serialize provider users as schema v1."""
+        if users.schema_version == 3 and self.version < 3:
+            raise ProviderError("Cannot downgrade schema v3.")
         return {"users": [self.user_to_mapping(user) for user in users.users]}
 
     def user_to_mapping(self, user: SFTPUser) -> dict[str, Any]:
         """Serialize one user as schema v1."""
+        user.validate_schema(self.version)
         data = user.model_dump(mode="json", exclude_none=True, exclude={"keys"})
         data["public_keys"] = [key.public_key for key in user.key_objects()]
         return data
 
     def csv_fieldnames(self) -> list[str]:
         """Return schema v1 CSV fieldnames."""
-        return list(CSV_V1_FIELDNAMES)
+        return [*CSV_V1_FIELDNAMES, "account_id"]
 
     def detect_csv(self, fieldnames: list[str]) -> bool:
         """Return whether CSV fieldnames appear to be schema v1."""
@@ -83,6 +88,7 @@ class UserSchemaV1(UserSchema):
         ]
         return SFTPUser(
             username=row["username"],
+            account_id=row.get("account_id") or None,
             public_keys=public_keys,
             password_hash=row.get("password_hash") or None,
             uid=int(row["uid"]) if row.get("uid") else None,

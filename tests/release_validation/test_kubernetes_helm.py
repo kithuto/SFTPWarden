@@ -20,6 +20,79 @@ from .conftest import (
 )
 
 
+@pytest.mark.release_validation
+@pytest.mark.release_external
+@pytest.mark.release_kubernetes
+@pytest.mark.parametrize("target", ["helm", "kube"])
+def test_cluster_password_manager(cli, tmp_path, cleanup_stack, unique_name, target):
+    """Exercise the standalone Secret without releasing unlock material to a chart."""
+    import secrets
+    import shutil
+
+    cleanup_stack.add(lambda: shutil.rmtree(tmp_path, ignore_errors=True))
+    require_kubernetes_cluster()
+    namespace = "sftpwarden-" + unique_name
+    cleanup_stack.add(lambda: cleanup_kubernetes_namespace(namespace))
+    master = tmp_path / "master"
+    master.touch(mode=0o600)
+    master.write_text(secrets.token_urlsafe(32))
+    root = tmp_path / "context"
+    result = cli.run(
+        "init",
+        unique_name,
+        "--root",
+        root,
+        "--deploy",
+        target,
+        "--namespace",
+        namespace,
+        "--master-file",
+        master,
+        "--recovery-out",
+        tmp_path / "code",
+        "--yes",
+    )
+    assert_ok(result)
+    assert_ok(cli.run("context", "password-manager", "unlock", "--master-file", master))
+    assert_ok(cli.run("context", "password-manager", "disable", "--master-file", master))
+    assert_ok(cli.run("context", "password-manager", "enable", "--master-file", master))
+    assert_ok(cli.run("context", "password-manager", "status", "--json"))
+    assert master.read_text() not in result.output
+    from .terminal import recover_and_verify
+
+    password = tmp_path / "issued"
+    password.touch(mode=0o600)
+    password.write_text(secrets.token_urlsafe(24))
+    assert_ok(
+        cli.run(
+            "user",
+            "create",
+            "alice",
+            "--password-file",
+            password,
+            "--master-file",
+            master,
+            "--no-refresh",
+        )
+    )
+    recover_and_verify(cli, tmp_path, tmp_path / "code", password.read_text())
+    from .terminal import dialogue
+    from .test_ftp_delivery import listener
+
+    path = root / "sftpwarden.yaml"
+    config = load_config(path)
+    config.ftp = listener(30210)
+    write_config(path, config)
+    before = path.read_bytes()
+    dialogue(
+        cli,
+        ["deploy", "--context", unique_name],
+        [("Transport for all FTP accounts", "explicit_tls")],
+        success=False,
+    )
+    assert path.read_bytes() == before
+
+
 def require_kubernetes_cluster() -> None:
     """Fail clearly when kubectl cannot reach a cluster."""
     require_executable("kubectl")
@@ -86,7 +159,7 @@ def test_kube_doctor_identity_against_real_cluster(
     run_external([*kubectl, "create", "namespace", namespace])
     context_name = f"doctor-{unique_name}"
     root = tmp_path / "doctor-project"
-    assert_ok(cli.run("init", context_name, "--root", root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", context_name, "--root", root, "--yes"))
     config = load_config(root / "sftpwarden.yaml")
     config.deploy.target = DeployTarget.KUBERNETES
     config.kubernetes.namespace = namespace
@@ -152,6 +225,7 @@ def test_kubernetes_manifest_release_flow_against_real_cluster(
     assert_ok(
         cli.run(
             "init",
+            "--no-password-manager",
             context_name,
             "--root",
             root,
@@ -215,6 +289,7 @@ def test_helm_release_flow_against_real_cluster(
     assert_ok(
         cli.run(
             "init",
+            "--no-password-manager",
             context_name,
             "--root",
             root,

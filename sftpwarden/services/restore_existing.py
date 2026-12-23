@@ -82,12 +82,8 @@ def inspect_existing_target(
         ) from None
 
 
-def _inspect_existing_target(
-    entry: ContextEntry, source: Path, manifest: ValidatedBackup, entries: list[str]
-) -> Path:
-    root = Path(entry.root).absolute()
-    if entry.type != ContextType.LOCAL:
-        raise RuntimeError("Local restore cannot replace the storage of a remote context.")
+def require_completed_restore(root: Path) -> None:
+    """Reject pending or corrupt local restore journals, accepting completed receipts."""
     check_managed_path(root, JOURNAL)
     journal = root / JOURNAL
     if journal.exists():
@@ -108,6 +104,15 @@ def _inspect_existing_target(
                     "into a separate empty directory with --root. Keep this target stopped."
                 ),
             )
+
+
+def _inspect_existing_target(
+    entry: ContextEntry, source: Path, manifest: ValidatedBackup, entries: list[str]
+) -> Path:
+    root = Path(entry.root).absolute()
+    if entry.type != ContextType.LOCAL:
+        raise RuntimeError("Local restore cannot replace the storage of a remote context.")
+    require_completed_restore(root)
     config_path = Path(entry.config).absolute()
     if config_path != root / manifest.config_path:
         raise RuntimeError("Restore configuration destination differs from this context.")
@@ -187,6 +192,36 @@ def verify_safety_archive(path: Path) -> ValidatedBackup:
         return validate_backup_manifest(root, headers)
 
 
+def _capture_safety_point(
+    entry: ContextEntry,
+    runtime: RuntimeCapture,
+    safety: Path,
+    incoming: ValidatedBackup,
+    include_data: bool,
+    owner: tuple[int, int] | None,
+) -> ValidatedBackup:
+    """Keep the live manager revision with the verified pre-replacement runtime."""
+    from sftpwarden.services import manager_recovery
+    from sftpwarden.services.manager_storage import manager_for
+
+    manager = manager_for(entry)
+    manager_recovery.restore(manager, incoming.manager, dry=True)
+    safety.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=safety.parent, prefix=".sftpwarden-safety-") as work:
+        staged = Path(work) / "runtime.tgz"
+        with staged.open("xb") as stream:
+            staged.chmod(0o600)
+            capture_runtime(runtime, stream, include_data=include_data)
+        protected = verify_safety_archive(staged)
+        protected.require_runtime(include_data)
+        if manager.raw:
+            manager_recovery.rewrite(staged, safety, manager, owner=owner)
+        else:
+            with staged.open("rb") as source, atomic_binary_output(safety, owner=owner) as output:
+                shutil.copyfileobj(source, output)
+        return protected
+
+
 def publish_existing_files(
     root: Path,
     source: Path,
@@ -206,6 +241,7 @@ def publish_existing_files(
             metadata,
             manifest.config,
             requires_recreate=runtime is not None,
+            uploads=manifest.uploads,
         )
     files: list[str] = []
     directories: set[str] = set()
@@ -391,9 +427,9 @@ def restore_existing_files(
             inspect_existing_target(entry, source, manifest, entries)
             inspect_runtime_destination(runtime, entry, manifest, source, entries)
             with stopped_runtime(runtime):
-                with atomic_binary_output(safety, owner=owner) as output:
-                    capture_runtime(runtime, output, include_data=include_data)
-                protected = verify_safety_archive(safety)
+                protected = _capture_safety_point(
+                    entry, runtime, safety, manifest, include_data, owner
+                )
                 current = load_config(entry.config)
                 lock = (
                     file_lock(provider_local_path(root, current), owner=owner)

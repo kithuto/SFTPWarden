@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
+from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -11,10 +14,13 @@ from rich.table import Table
 
 from sftpwarden.cli_commands.app import app, user_app, user_key_app
 from sftpwarden.cli_commands.errors import handle_error
+from sftpwarden.cli_commands.manager_input import Master
 from sftpwarden.cli_commands.output import print_json
-from sftpwarden.cli_commands.prompts import prompt_password_hash
+from sftpwarden.cli_commands.passwords import Input, account_input, promote
 from sftpwarden.cli_commands.workflows import print_refresh_after_user_change
+from sftpwarden.services.access_status import inventory
 from sftpwarden.services.users import UserKeyMutationResult, UserService
+from sftpwarden.users.policy import resolve_access
 from sftpwarden.users.schemas import (
     KEY_LIFECYCLE,
     first_schema_with_capability,
@@ -44,8 +50,18 @@ def users_list(
     try:
         service = UserService(context_name=context, config_path=config)
         users = service.list_users()
+        details = (
+            inventory(service.entry, service.config, users)
+            if users.schema_version == 3 and users.users
+            else {}
+        )
         if json_output:
-            print_json(users.model_dump_json(indent=2))
+            data = users.model_dump(
+                mode="json", exclude={"users": {"__all__": {"password_hash", "ftp_password_hash"}}}
+            )
+            for record in data["users"]:
+                record.update(details.get(record["username"], {}))
+            print_json(data)
             return
         table = Table(
             title=f"Users in {service.context.name}",
@@ -58,7 +74,17 @@ def users_list(
         table.add_column("GID", justify="right")
         table.add_column("Comment")
         table.add_column("Disabled", justify="center")
+        if details:
+            table.add_column("Folder")
+            table.add_column("FTP (live)")
         for user in users.users:
+            extra = []
+            if details:
+                status = details[user.username]
+                extra = [
+                    status["folder_id"] or status["folder_mode"],
+                    {True: "yes", False: "no", None: "unknown"}[status["ftp_effective"]],
+                ]
             table.add_row(
                 user.username,
                 str(len(user.key_objects())),
@@ -66,6 +92,7 @@ def users_list(
                 str(user.gid or ""),
                 user.comment or "",
                 str(user.disabled),
+                *extra,
             )
         console.print(table)
     except SFTPWardenError as exc:
@@ -90,8 +117,18 @@ def user_show(
         Optional direct config path.
     """
     try:
-        user = UserService(context_name=context, config_path=config).show_user(username)
-        print_json(user.model_dump_json(indent=2))
+        service = UserService(context_name=context, config_path=config)
+        from sftpwarden.users.service import find_user
+
+        users = service.list_users()
+        user = find_user(users, username)
+        data = user.model_dump(mode="json", exclude={"password_hash", "ftp_password_hash"})
+        if service.config.provider.user_schema == 3:
+            data.update(inventory(service.entry, service.config, users)[username])
+            data["access_preview"] = asdict(
+                resolve_access(service.config, user, now=datetime.now(UTC))
+            )
+        print_json(json.dumps(data, indent=2))
     except SFTPWardenError as exc:
         handle_error(exc)
 
@@ -100,13 +137,16 @@ def user_show(
 @user_app.command("add", hidden=True)
 def user_add(
     username: str,
+    password_file: Input = None,
+    master_file: Master = None,
     public_key: Annotated[list[str] | None, typer.Option("--public-key")] = None,
     password: Annotated[
         str | None,
         typer.Option("--password", help="Plaintext password to hash before saving."),
     ] = None,
     password_hash: Annotated[str | None, typer.Option("--password-hash")] = None,
-    upload_dir: Annotated[str, typer.Option("--upload-dir")] = "upload",
+    upload_dir: Annotated[str | None, typer.Option("--upload-dir")] = None,
+    shared_folder: Annotated[str | None, typer.Option("--shared-folder")] = None,
     comment: Annotated[str | None, typer.Option("--comment")] = None,
     uid: Annotated[int | None, typer.Option("--uid")] = None,
     gid: Annotated[int | None, typer.Option("--gid")] = None,
@@ -140,16 +180,22 @@ def user_add(
     """
     try:
         service = UserService(context_name=context)
-        resolved_password_hash = prompt_password_hash(
-            password=password,
-            password_hash=password_hash,
-            prompt_if_missing=service.config.auth.allow_password and not public_key,
+        service.provider.require_writable()
+        resolved_password_hash = account_input(
+            service,
+            username,
+            password,
+            password_hash,
+            password_file,
+            master_file,
+            prompt=service.config.auth.allow_password and not public_key,
         )
         service.add_user(
             username=username,
             public_keys=[load_public_key(value) for value in public_key or []],
             password_hash=resolved_password_hash,
             upload_dir=upload_dir,
+            shared_folder=shared_folder,
             comment=comment,
             uid=uid,
             gid=gid,
@@ -164,6 +210,13 @@ def user_add(
 @user_app.command("update")
 def user_update(
     username: str,
+    password_file: Input = None,
+    master_file: Master = None,
+    allow_sftp_password: Annotated[bool, typer.Option("--allow-sftp-password")] = False,
+    private_folder: Annotated[bool, typer.Option("--private-folder")] = False,
+    dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
+    revision: Annotated[str | None, typer.Option("--revision")] = None,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
     public_key: Annotated[list[str] | None, typer.Option("--public-key")] = None,
     password: Annotated[
         str | None,
@@ -206,10 +259,71 @@ def user_update(
         Whether to skip automatic refresh after runtime-affecting mutation.
     """
     try:
+        if allow_sftp_password:
+            if (
+                private_folder
+                or dry_run
+                or json_output
+                or revision
+                or any(
+                    v is not None
+                    for v in (
+                        comment,
+                        uid,
+                        gid,
+                        public_key,
+                        password,
+                        password_file,
+                        password_hash,
+                        disabled,
+                        upload_dir,
+                    )
+                )
+            ):
+                raise typer.BadParameter("Review password promotion separately.")
+            promote(username, context, master_file, no_refresh)
+            return
+        if private_folder:
+            from sftpwarden.cli_commands.folders import review
+            from sftpwarden.utils.errors import RuntimeError
+
+            if no_refresh or any(
+                v is not None
+                for v in (
+                    comment,
+                    uid,
+                    gid,
+                    public_key,
+                    password,
+                    password_file,
+                    password_hash,
+                    disabled,
+                )
+            ):
+                raise RuntimeError("Apply private assignment separately from other user changes.")
+            review(
+                context,
+                "private",
+                "",
+                username,
+                dry_run=dry_run,
+                json_output=json_output,
+                revision=revision,
+                upload=upload_dir or "upload",
+            )
+            return
+        if dry_run or revision or json_output:
+            raise typer.BadParameter("Review options require --private-folder.")
         service = UserService(context_name=context)
-        resolved_password_hash = prompt_password_hash(
-            password=password,
-            password_hash=password_hash,
+        service.provider.require_writable()
+        resolved_password_hash = account_input(
+            service,
+            username,
+            password,
+            password_hash,
+            password_file,
+            master_file,
+            disabled=disabled,
         )
         result = service.update_user(
             username,
@@ -254,6 +368,7 @@ def user_enable(
     """Enable a provider user."""
     try:
         service = UserService(context_name=context)
+        account_input(service, username, None, None, None, None, disabled=False)
         result = service.set_user_disabled(username, disabled=False)
         print_success(f"Enabled user [bold]{username}[/bold].")
         if not no_refresh and result.runtime_changed:
@@ -303,13 +418,23 @@ def user_remove(
             default=False,
         ):
             raise typer.Exit(1)
+        from sftpwarden.contexts import resolve_context
+        from sftpwarden.services.folders import FolderService
+
+        entry = resolve_context(context_name=context, read_only=True)
+        if not entry.config and entry.remote:
+            print_success(FolderService(entry).remove_account(username, delete_files=delete_files))
+            return
         service = UserService(context_name=context)
-        service.remove_user(username)
+        applied = service.remove_user(username, delete_files=delete_files)
+        if applied:
+            print_success(applied)
+            return
         print_success(f"Removed user [bold]{username}[/bold].")
         if not no_refresh:
             print_refresh_after_user_change(service.context)
         if delete_files:
-            console.print(service.delete_user_files(username))
+            console.print(service.removal_message)
     except SFTPWardenError as exc:
         handle_error(exc)
 

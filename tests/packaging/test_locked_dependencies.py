@@ -82,21 +82,43 @@ def test_lock_entries_pin_every_artifact():
         assert f"{package}==" not in watcher
 
 
+def test_release_tools_use_fixed_docutils_without_raising_the_cli_minimum():
+    from packaging.requirements import Requirement
+    from packaging.specifiers import SpecifierSet
+    from packaging.version import Version
+
+    project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
+    assert "3.11" in SpecifierSet(project["requires-python"])
+    assert not {"sphinx", "docutils", "twine"} & {
+        Requirement(dep).name for dep in project["dependencies"]
+    }
+    for profile in ("docs", "build"):
+        text = Path(f"requirements/{profile}.txt").read_text()
+        pins = re.findall(r"^docutils==([\d.]+)", text, re.M)
+        assert pins and all(Version(pin) >= Version("0.23.1") for pin in pins)
+
+
 def test_lock_check_reports_all_conflicts_without_rewriting(tmp_path, monkeypatch):
     from tools import lock_requirements as locks
 
     monkeypatch.setattr(locks, "LOCKS", tmp_path)
-    monkeypatch.setattr(locks, "profiles", lambda: {"docs": ["sphinx"], "build": ["twine"]})
+    profiles = {"runtime": ["typer"], "docs": ["sphinx"], "build": ["twine"]}
+    monkeypatch.setattr(locks, "profiles", lambda: profiles)
     monkeypatch.setattr(sys, "argv", ["lock_requirements.py", "--check"])
     docs = tmp_path / "docs.txt"
     docs.write_text("stale\n")
+    (tmp_path / "runtime.txt").write_text("consistent\n")
     build = tmp_path / "build.txt"
 
     def resolve(command, **kwargs):
         assert kwargs["check"] and "--universal" in command
         output = Path(command[command.index("--output-file") + 1])
-        if output.name == "build.txt":
-            assert Path(command[command.index("--constraint") + 1]).name == "docs.txt"
+        minimum = command[command.index("--python-version") + 1]
+        assert minimum == ("3.11" if output.stem == "runtime" else "3.13")
+        constraints = [
+            Path(command[i + 1]).stem for i, arg in enumerate(command) if arg == "--constraint"
+        ]
+        assert constraints == list(profiles)[: list(profiles).index(output.stem)]
         output.write_text("consistent\n")
 
     monkeypatch.setattr(locks.subprocess, "run", resolve)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import socket
 import time
 from pathlib import Path
@@ -48,8 +49,30 @@ def probe_runtime(
             return False, f"Required runtime process is unavailable: {process}."
     if not sshd_accepting():
         return False, "OpenSSH is not accepting connections."
+    if lifecycle.get("joint"):
+        from sftpwarden.runtime import ftp, gate
+
+        marker = read_json(gate.RUN / "ready")
+        try:
+            digest = hashlib.sha256((gate.RUN / "access").read_bytes()).hexdigest()
+        except OSError:
+            return False, "Runtime admission is unavailable."
+        if (
+            marker.get("generation") != lifecycle.get("generation")
+            or marker.get("digest") != digest
+            or (gate.RUN / "contain").exists()
+            or (marker.get("deadline") and marker["deadline"] <= time.time())
+        ):
+            return False, "Runtime admission is stale."
+        if "ftp" in lifecycle and (
+            not process_matches(lifecycle["ftp"])
+            or not ftp.accepting(lifecycle["port"], lifecycle["ipv6"], lifecycle["tls"])
+        ):
+            return False, "FTP is unavailable."
     if probe == "liveness":
         return True, "Required runtime processes are responsive."
+    if (directory / "folder-operation.json").exists():
+        return (probe == "startup"), "Folder maintenance requires explicit resume."
     if (
         status.get("version") != 1
         or not lifecycle.get("generation")
@@ -72,5 +95,10 @@ def probe_runtime(
             status.get("success_monotonic"), now=reference, budget=freshness_seconds(interval)
         ):
             return False, "Runtime synchronization progress is stale."
-        return True, "OpenSSH and synchronization are ready."
+        if "ftp" not in lifecycle:
+            return True, "OpenSSH and synchronization are ready."
+    if "ftp" in lifecycle:
+        return True, "OpenSSH and explicit FTPS are ready." if lifecycle["tls"] else (
+            "OpenSSH and plain FTP are ready. Passwords and data travel without encryption."
+        )
     return True, "OpenSSH is ready; periodic synchronization is disabled."

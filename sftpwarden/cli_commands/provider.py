@@ -165,6 +165,11 @@ def provider_schema_show(
         schema_result = plan_provider_schema_reconciliation(_entry, project_config)
         data = {
             "configured_user_schema": project_config.provider.user_schema,
+            **{
+                k: v
+                for k, v in schema_result.as_dict().items()
+                if k in ("required_reader", "migration_impact")
+            },
             "provider_user_schema": schema_result.from_schema,
             "user_count": schema_result.users,
             "provider_type": project_config.provider.type.value,
@@ -185,6 +190,33 @@ def provider_schema_show(
             )
     except SFTPWardenError as exc:
         handle_error(exc)
+
+
+@provider_schema_app.command("prepare-identity")
+def prepare_identity(
+    context: Annotated[str | None, typer.Option("--context", "-c")] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
+) -> None:
+    """Prepare optional account IDs on legacy SQL storage without changing schemas."""
+    from sftpwarden.services.users import UserService
+
+    service = UserService(context_name=context)
+    service.provider.require_writable()
+    users = service.list_users()
+    if service.provider.identity_supported:
+        typer.echo("Account identity storage is already available.")
+        return
+    typer.echo(
+        f"{service.entry.name}: add nullable account_id to {service.config.provider.table} "
+        f"while retaining schema v{users.schema_version}. Back up the database first."
+    )
+    if dry_run:
+        return
+    if not yes and not typer.confirm("Prepare the SQL column?", default=False):
+        raise typer.Abort()
+    service.prepare_identity()
+    typer.echo("Account identity storage is ready.")
 
 
 @provider_schema_app.command("migrate")
@@ -211,6 +243,8 @@ def provider_schema_migrate(
             print_json(result)
             return
         if result["changed"]:
+            if dry_run and result.get("migration_impact"):
+                typer.echo(result["migration_impact"])
             action = "Would migrate" if dry_run else "Migrated"
             print_success(
                 f"{action} provider schema v{result['from_schema']} -> v{result['to_schema']}."
@@ -279,6 +313,8 @@ def migrate_provider_schema(
 ) -> dict[str, object]:
     """Migrate the selected provider to a schema version."""
     target_schema = user_schema(to_schema)
+    from sftpwarden.services.reader_compatibility import IMPACT, requirements
+
     entry, project_config, provider = resolve_provider_context(
         context_name=context,
         config_path=config,
@@ -296,6 +332,7 @@ def migrate_provider_schema(
     if dry_run:
         return {
             "changed": planned.changed,
+            **requirements(to_schema),
             "from_schema": planned.from_schema,
             "to_schema": target_schema.version,
             "backup_path": None,
@@ -303,6 +340,8 @@ def migrate_provider_schema(
             "users": planned.users,
         }
     config_changed = entry.config and project_config.provider.user_schema != target_schema.version
+    if planned.changed and not yes and to_schema == 3:
+        typer.echo(IMPACT, err=True)
     if (
         planned.changed
         and not yes
@@ -316,6 +355,7 @@ def migrate_provider_schema(
     )
     return {
         "changed": result.changed or bool(config_changed),
+        **requirements(to_schema),
         "from_schema": result.from_schema,
         "to_schema": target_schema.version,
         "backup_path": result.backup_path,

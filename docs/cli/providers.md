@@ -28,10 +28,27 @@ Subcommands:
 - `import`
 - `copy`
 - `schema show`
+- `schema prepare-identity`
 - `schema migrate`
 - `keys migrate`
 
+## `sftpwarden provider schema prepare-identity`
+
+Prepare the optional SQL identity column when automatic preparation could
+not add it. Back up the database, check write permissions and preview with
+`--dry-run`. Use `--context NAME` to select the destination. Confirm the
+column change interactively or supply `--yes` after review. The schema
+version stays unchanged. Check [identity preparation](../providers.md#account-identity-in-all-user-schemas)
+separately for legacy YAML and read-only sources.
+
+Import and copy validate new grants against the destination's running
+transport and folder definitions. If a mixed change is blocked, apply any
+urgent revocations separately. Deploy the reviewed configuration and repeat
+the transfer preview before retrying.
+
 ## `sftpwarden provider export`
+
+Use a private `--output` file for restricted credentials. The command refuses to print FTP-only verifiers to the terminal.
 
 Exports users from a provider to YAML, JSON or CSV.
 
@@ -154,9 +171,17 @@ next deploy/apply/upgrade will run it.
 
 ## `sftpwarden provider schema migrate`
 
+Keep the current schema while upgrading and deploying the runtime, watcher
+and Helm chart. Review `--to 3 --dry-run --json` for `required_reader` and
+`migration_impact`. A migration or retry checks the installed readers before
+publishing v3. Keep a complete backup from before migration. An export must
+round-trip all account fields and use a separate output file.
+
 Explicitly migrates provider users forward to a target user schema.
 
 ```bash
+sftpwarden provider schema migrate --to 3 --dry-run
+sftpwarden provider schema migrate --to 3 --backup --yes
 sftpwarden provider schema migrate --to 2 --dry-run
 sftpwarden provider schema migrate --to 2 --backup --yes
 sftpwarden provider schema migrate --to 2 --no-backup --yes

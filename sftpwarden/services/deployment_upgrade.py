@@ -53,9 +53,14 @@ def request(command: list[str], *, cwd: str | None = None) -> str:
     return result.stdout.strip()
 
 
-def deployed_version(entry: ContextEntry, *, config: SFTPWardenConfig | None = None) -> str | None:
+def deployed_version(
+    entry: ContextEntry, *, config: SFTPWardenConfig | None = None, capability: bool = False
+) -> str | None:
     """Inspect the actual selected runtime, never infer its release from desired config."""
     config = config or (load_config(entry.config) if entry.config else None)
+    probe_args = (
+        ["python", "-m", "sftpwarden.runtime.capabilities"] if capability else VERSION_PROBE
+    )
     if config and config.deploy.target == DeployTarget.KUBERNETES:
         from sftpwarden.services.deploy import kubectl_command
 
@@ -73,7 +78,7 @@ def deployed_version(entry: ContextEntry, *, config: SFTPWardenConfig | None = N
         value = request(
             kubectl_command(
                 config,
-                ["exec", name + "-0", "-c", "sftpwarden", "--", *VERSION_PROBE],
+                ["exec", name + "-0", "-c", "sftpwarden", "--", *probe_args],
                 namespace=namespace,
             )
         )
@@ -99,13 +104,13 @@ def deployed_version(entry: ContextEntry, *, config: SFTPWardenConfig | None = N
             container = request([*ssh_base_command(remote), probe])
             command = [
                 *ssh_base_command(remote),
-                prefix + shlex.join([*compose, "exec", "-T", "sftpwarden", *VERSION_PROBE]),
+                prefix + shlex.join([*compose, "exec", "-T", "sftpwarden", *probe_args]),
             ]
         else:
             if not (Path(entry.root) / filename).exists():
                 return None
             container = request([*compose, "ps", "--all", "--quiet", "sftpwarden"], cwd=entry.root)
-            command = [*compose, "exec", "-T", "sftpwarden", *VERSION_PROBE]
+            command = [*compose, "exec", "-T", "sftpwarden", *probe_args]
         if not container:
             return None
         if len(container.splitlines()) != 1:
@@ -128,7 +133,13 @@ def deployed_version(entry: ContextEntry, *, config: SFTPWardenConfig | None = N
                 raise RuntimeError(
                     "The stopped runtime image identity could not be verified."
                 ) from None
-            value = probe_version(on_engine, image_id)
+            value = (
+                probe_version(on_engine, image_id, command=probe_args)
+                if capability
+                else probe_version(on_engine, image_id)
+            )
+    if capability:
+        return value
     try:
         return str(stable_version(value))
     except Exception:
@@ -262,7 +273,22 @@ def begin_upgrade(entry: ContextEntry, plan: UpgradePlan) -> None:
         preflight_runtime(entry, plan)
     path = receipt_path(entry, kube_context=plan.kube_context, kubernetes_mode=plan.kubernetes_mode)
     reject_symlink(path)
-    atomic_bytes(path, json.dumps({"status": "pending", **plan.as_dict()}).encode())
+    previous_receipt = {}
+    if path.exists():
+        from sftpwarden.runtime.lifecycle import read_json
+
+        previous_receipt = read_json(path)
+    atomic_bytes(
+        path,
+        json.dumps(
+            {
+                "status": "pending",
+                **plan.as_dict(),
+                "ftp_transport": previous_receipt.get("ftp_transport", "off"),
+                "ftp_global": previous_receipt.get("ftp_global", False),
+            }
+        ).encode(),
+    )
     if entry.config:
         with state_transaction(Path(entry.config)):
             config = load_config(entry.config)
@@ -303,6 +329,8 @@ def complete_upgrade(
         **plan.as_dict(),
         "applied": applied,
         "watcher": watcher,
+        "ftp_transport": config.ftp.transport,
+        "ftp_global": config.ftp.enable_for_all_users,
     }
     if not plan.managed_image and applied != plan.target:
         result["status"] = "custom_image_preserved"

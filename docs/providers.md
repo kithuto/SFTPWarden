@@ -178,13 +178,15 @@ also applies its separate refresh-attempt deadline.
 
 ## User Schemas
 
-Schema v1 and schema v2 are both supported formats:
+SFTPWarden supports three user schemas.
 
 - `user_schema: 1` stores simple anonymous public keys in `public_keys`.
 - `user_schema: 2` stores named keys with fingerprints, comments, disabled
   state, timestamps, expiry, source and metadata.
 
-New `sftpwarden init` projects default to schema v2. Use `--user-schema 1` when
+- `user_schema: 3` adds folder bindings, FTP preferences and password scope.
+
+New `sftpwarden init` projects default to schema v3. Use `--user-schema 1` when
 you intentionally want the simpler v1 format:
 
 ```bash
@@ -225,7 +227,7 @@ omitted CSV value retains the default `false`. Other values fail validation.
 Schema-v2 CSV key JSON rejects duplicate fields and non-finite numbers, including
 inside metadata. Failed serialization leaves an existing provider file intact.
 
-In schema v2, an explicit `keys` list is authoritative. `keys: []` revokes key
+In schemas v2 and v3, an explicit `keys` list is authoritative. `keys: []` revokes key
 access even if a legacy `public_keys` copy remains in the document. If `keys` is
 omitted, legacy `public_keys` are still converted to named keys. A null, boolean,
 number, string or mapping in place of a key list is invalid; it is not interpreted
@@ -437,3 +439,134 @@ For a remote-only context, deploy runs the preparation inside the remote project
 using the preparation image that matches the CLI version. The remote host needs
 Docker Compose and access to that image. Review `deploy --dry-run` before applying
 the transition; local provider commands still require a local project.
+
+## Account identity in all user schemas
+
+SFTPWarden 1.5 supports the [administrator password manager](cli/users.md#administrator-password-manager)
+in v1, v2 and v3. Each managed account has a permanent random `account_id`
+of 32 lowercase hexadecimal characters. New v3 accounts always receive IDs.
+Existing accounts keep working. Enrolling or rotating a managed password
+assigns an ID where absent. Preserve IDs on edits, migration and restore.
+Use a new ID after deletion even when reusing the username. A read-only
+projection must provide the ID upstream. Older tools that drop IDs cannot
+maintain access to those entries. Update writers before enabling capture.
+
+On an existing v1 or v2 YAML project, deploy a compatible runtime before
+importing new IDs. Removing an account or replacing its verifier through
+import retires the saved password. Importing the old row again does not
+re-enroll it. Verify the known value or rotate the password. If the manager
+is unavailable during withdrawal, check it before restoring older data.
+
+New SQL tables include a nullable unique `account_id`. The [1.5 upgrade](cli/upgrade.md)
+prepares existing v1 and v2 tables automatically. To prepare the column
+separately, back up the database, review the target and use a
+connection with ALTER privileges. MySQL and MariaDB commit DDL independently.
+The operation preserves the schema version, credentials and keys.
+
+```bash
+sftpwarden provider schema prepare-identity --context partner --dry-run
+sftpwarden provider schema prepare-identity --context partner
+```
+
+For an early development v3 SQL table missing the column, add a nullable
+unique `account_id varchar(32)` before using this build. YAML, CSV and
+MongoDB gain the optional field through normal managed edits.
+
+## Schema v3 access policy
+
+Schema v3 supports [shared SFTP roots](shared-folders.md) and detached
+accounts. Existing
+private trees require a [reviewed conversion](cli-reference.md#shared-folder-maintenance).
+Only enable [legacy FTP](security.md#legacy-ftp-in-the-15-runtime) for compatibility.
+SFTP remains recommended.
+Plain FTP exposes passwords and data in transit.
+
+The provider owns these account fields. Use the CLI to preserve identity
+and scope across updates. Deliver the provider and apply the change before
+testing access. Invalid snapshots keep the last applied policy in place.
+
+| Field | Type and default | Rule |
+| --- | --- | --- |
+| `account_id` | String, absent on older records | Unique 32-character lowercase hexadecimal ID across the provider. Supported in v1, v2 and v3. Never reuse it for a replacement account. |
+| `shared_folder` | String, unset | A deployed folder ID or its managed `@` generation reference. Omit the private upload path. |
+| `detached` | Boolean, false | Requires a disabled account with neither shared assignment nor private upload path. Reassign before enabling. |
+| `ftp_enabled` | Boolean, false | Individual preference. Global selection takes precedence. Neither starts a listener. |
+| `password_scope` | String, unset | `account` for a general verifier or `ftp_only` for an isolated one. A key alone needs neither. |
+| `ftp_password_hash` | String, unset | FTP-only verifier with `ftp_only` scope and no `password_hash`. Protected separately in SQL. |
+
+Except for `account_id`, these fields require v3. See
+[legacy compatibility](legacy-ftp.md) for admission and password handling.
+
+A private project needs no additional settings. This project fragment
+defines one shared root and leaves the FTP listener off.
+
+```yaml
+shared_folders:
+  acme:
+    upload_dir: incoming/2026
+ftp:
+  transport: "off"
+  enable_for_all_users: false
+```
+
+Folder IDs start with a lowercase ASCII letter and contain up to 63
+lowercase letters, digits, underscores or hyphens. Relative paths belong
+to separate roots. A shared member inherits its folder's path. An explicit
+matching path is removed on write. A conflicting path or unknown ID fails.
+After destruction, creating the same ID again assigns a random 32-character
+hexadecimal `generation` to the new definition. Use the readable ID in CLI
+commands. In provider documents and databases the corresponding `shared_folder`
+value is `@` followed by that generation. Keep the existing field and schema.
+Unversioned definitions use their original ID. Never edit a deployed generation.
+
+A detached account must be disabled and have neither path nor membership.
+Dropping a previous membership disables access even for a read-only source
+that omits the detached flag. Assign the next folder while disabled, refresh,
+then explicitly enable and refresh. Retained ownership alone grants no access.
+Read the [shared storage requirements](security.md#shared-sftp-storage)
+before testing this configuration.
+
+```yaml
+schema_version: 3
+users:
+  - username: alice
+    shared_folder: acme
+    ftp_enabled: false
+  - username: bob
+    detached: true
+    disabled: true
+```
+
+This example deliberately has no login credentials. Selection is the union
+of the individual preference and the global flag. Neither selects a transport.
+Both `plain` and `explicit_tls` require `host`, `port`, `advertised_address`,
+`passive_min_port` and `passive_max_port`. Only `explicit_tls` accepts and
+requires `tls.certificate_ref` and `tls.private_key_ref`.
+
+Use `provider schema migrate --to 3 --dry-run` before migrating an existing
+project. Upgrade every consumer first. Earlier CSV readers reject the
+`username_v3` header. Earlier SQL projections see disabled shared or detached
+accounts. V3 reads `account_disabled` and verifies the legacy projection.
+Custom SQL queries are read-only and must return the full v3 projection even
+for an empty result. Keep the existing named key table available.
+
+An ordinary password uses `password_scope: account` and `password_hash`.
+An FTP-only password uses `password_scope: ftp_only` and `ftp_password_hash`
+with no account hash. Preserve the scope when locking or removing the
+verifier. Provider exports and archives are sensitive. Protect their files
+and use [the recovery guide](recovery.md) before changing database credentials.
+
+For local SQLite deployments, the CLI creates the `state` directory before
+Compose starts. When global FTP activation needs a new password, the CLI
+checks access to `state/ftp-sql.key` or verifies that it can create the key
+before replacing the service. Existing ownership and permissions stay intact.
+If access fails, deploy as the authorized administrator. Keep the original key
+with its database when restoring the project.
+
+For a remote local-sync SQLite project, deploy explicitly after creating the
+first FTP-only verifier. The CLI provisions the matching key over SSH only
+when no existing restricted records require the original key. A mismatch
+stops deployment. The watcher verifies the destination key before replacing
+the database. It never transfers the key. Restore the original state when
+a key is lost. For remote-only or externally shared databases, provision
+credentials on the authoritative provider before global activation.

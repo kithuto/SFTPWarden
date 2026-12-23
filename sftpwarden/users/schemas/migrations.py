@@ -120,3 +120,25 @@ class UserSchemaMigrationV1ToV2(UserSchemaMigration):
             data.update({"public_keys": [], "keys": user.key_objects()})
             migrated_users.append(SFTPUser.model_validate(data))
         return ProviderUsers(schema_version=self.to_version, users=migrated_users)
+
+
+@register_user_schema_migration
+class UserSchemaMigrationV2ToV3(UserSchemaMigration):
+    """Only a verified legacy snapshot can supply the implicit account scope."""
+
+    from_version = 2
+    to_version = 3
+
+    def migrate(self, users: ProviderUsers) -> ProviderUsers:
+        """Preserve legacy keys and record the original password scope."""
+        if users.schema_version != self.from_version:
+            raise ProviderError("Expected a schema v2 snapshot.")
+        migrated = []
+        for user in users.users:
+            user.validate_schema(self.from_version)
+            migrated.append(
+                user.model_copy(
+                    update={"password_scope": "account" if user.password_hash else None}
+                )
+            )
+        return ProviderUsers(schema_version=3, users=migrated)

@@ -25,7 +25,7 @@ Run this in a new directory:
 python -m pip install "sftpwarden[mariadb]"
 mkdir -p ~/sftpwarden-mariadb
 cd ~/sftpwarden-mariadb
-sftpwarden init mariadb-example \
+sftpwarden init --no-password-manager mariadb-example \
   --provider mariadb \
   --dsn '${SFTPWARDEN_MARIADB_DSN}' \
   --table sftp_users \

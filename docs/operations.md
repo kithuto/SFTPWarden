@@ -18,6 +18,12 @@ where supported.
 | Only a user's comment | No runtime refresh is needed. |
 
 See [Configuration Effects](configuration-effects.md) for exceptions and checks.
+For an older installation, follow the [1.5 upgrade checkpoints](upgrading-to-1.5.md).
+Before replacing a credential, check for [incomplete password changes](password-manager.md#finish-an-interrupted-change).
+Preview imports and copies against the destination. A pending transport,
+an unverified provider revision or a shared folder missing on the server
+can block the whole change. Submit independent revocations separately,
+verify delivery and retry the reviewed grants.
 
 ## Automatic User Synchronization
 
@@ -52,9 +58,9 @@ automatic synchronization, external edits require an explicit refresh.
 
 Check `sftpwarden health` and test a new SFTP connection after an access change.
 Malformed or unreadable provider data reports a failure and preserves the last
-applied policy. Disabling an account affects new logins; it does not terminate
-existing sessions. Removing an account does not delete its uploaded files by
-default.
+applied policy. In the 1.5 runtime, disabling an account blocks new logins
+and closes its sessions on application. Removing an account preserves its
+uploaded files by default.
 
 ## Updating SFTPWarden
 
@@ -125,14 +131,23 @@ sftpwarden user create bob
 The command writes the provider and refreshes access. Verify a new connection as
 Bob. For SSH keys, follow [Named Keys](named-keys.md).
 
-To revoke a user's new connections while keeping their data:
+To close a user's active sessions and block reconnection while keeping their data, run
 
 ```bash
 sftpwarden user disable bob
 ```
 
-A new login should fail. Existing sessions continue; see
-[revocation and expiry](named-keys.md#revocation-and-expiry) if they must end now.
+On 1.5, check both that a new login fails and that an open handle stops
+working. Delivery time includes watcher or rollout time, the runtime polling
+interval and reconciliation. The interval alone is not a deadline. Use
+refresh to request immediate application of already delivered changes.
+Expiry of an installed key does not require another provider edit.
+
+An interrupted upload can leave a partial file. Coordinate with other
+writers, check size and content, then retry from a verified offset or upload
+under a fresh name and rename after verification. Do not delete the shared
+tree to retry. Check the deployed runtime version for
+[session termination and expiry](named-keys.md#revocation-and-expiry).
 Use `sftpwarden user enable bob` to restore the account's configured access.
 
 ### Apply an external provider edit
@@ -172,10 +187,18 @@ For Kubernetes manifest projects, `sftpwarden kube apply` is the direct apply
 command. For Helm projects, use `sftpwarden helm upgrade --install` when you are
 not routing through `sftpwarden deploy`.
 
-Deploy regenerates and applies the artifacts controlled by the config: Compose
-files, Kubernetes manifests, Helm values, runtime container settings, PVC/probe
-settings, provider bootstrap content for Kubernetes YAML/CSV projects and
+Deploy regenerates Compose files, Kubernetes manifests or Helm values. It
+applies runtime container settings, PVC and probe settings, private provider
+Secret references for Kubernetes YAML/CSV projects and
 forward provider schema migrations requested by `provider.user_schema`.
+
+For [optional FTP](configuration.md#optional-ftp-transport), review the
+transport with `deploy --dry-run --json`. When publishing or removing FTP,
+`kube apply` and `helm upgrade` require the Kubernetes target and matching
+project mode. A global batch with new credentials
+can require two service replacements over SSH or on Kubernetes. Schedule
+the interruption and check the final admission count. If verification fails,
+inspect the service and retry with the reviewed inputs.
 
 `sftpwarden refresh` reloads users already visible to the running runtime. It
 does not apply config changes. `sftpwarden watch` syncs editable user provider

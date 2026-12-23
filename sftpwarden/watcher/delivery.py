@@ -24,8 +24,9 @@ from sftpwarden.providers.documents import parse_provider_document
 from sftpwarden.providers.schema import require_configured_schema
 from sftpwarden.remote.locking import locked_project_script
 from sftpwarden.remote.ssh import remote_path_expression, ssh_base_command
+from sftpwarden.runtime.folder_delivery import revision
 from sftpwarden.system.commands import command_text
-from sftpwarden.users.service import users_fingerprint
+from sftpwarden.users.policy import canonical_users, runtime_fingerprint
 from sftpwarden.utils.archives import MAX_METADATA_BYTES, check_managed_path
 from sftpwarden.utils.constants import CONTAINER_CONFIG_PATH, CONTAINER_PROVIDER_DATA_DIR
 from sftpwarden.utils.errors import ContextError
@@ -39,6 +40,8 @@ class ProviderSnapshot:
     content: bytes
     digest: str
     policy: str
+    generation: str = ""
+    sqlite_key_digest: str = ""
 
 
 def read_snapshot(context: ContextEntry, config: SFTPWardenConfig) -> ProviderSnapshot:
@@ -63,12 +66,20 @@ def read_snapshot(context: ContextEntry, config: SFTPWardenConfig) -> ProviderSn
         with tempfile.TemporaryDirectory(prefix="sftpwarden-watch-snapshot-") as temporary:
             copied = Path(temporary) / "provider.sqlite"
             snapshot_sqlite(path, copied)
-            users = require_configured_schema(provider_for_config(config.provider, copied))
+            provider = provider_for_config(config.provider, copied)
+            provider.project = config
+            provider.state_dir = root / "state"
+            users = require_configured_schema(provider)
+            key = provider.sql_reader.key if provider.sql_reader else None
+            if any(u.ftp_password_hash for u in users.users) and not key:
+                raise ContextError("Deploy the matching SQLite key before remote delivery.")
             content = copied.read_bytes()
         return ProviderSnapshot(
             content,
             hashlib.sha256(content).hexdigest(),
-            users_fingerprint(users),
+            runtime_fingerprint(config, canonical_users(users, config)),
+            revision(users),
+            hashlib.sha256(key).hexdigest() if key else "",
         )
     with path.open("rb") as stream:
         before = os.fstat(stream.fileno())
@@ -98,7 +109,12 @@ def read_snapshot(context: ContextEntry, config: SFTPWardenConfig) -> ProviderSn
     )
     if users.schema_version != config.provider.user_schema:
         raise ContextError("Provider schema changed; deploy its matching configuration first.")
-    return ProviderSnapshot(content, hashlib.sha256(content).hexdigest(), users_fingerprint(users))
+    return ProviderSnapshot(
+        content,
+        hashlib.sha256(content).hexdigest(),
+        runtime_fingerprint(config, canonical_users(users, config)),
+        revision(users),
+    )
 
 
 def delivery_script(
@@ -120,12 +136,29 @@ def delivery_script(
     if PurePosixPath(relative).parent != PurePosixPath("provider"):
         raise ContextError("Watcher delivery must stay inside the dedicated provider directory.")
     provider_digest, config_digest = runtime_config_fingerprints(config)
+    from sftpwarden.runtime.capabilities import READER
+
     verify = (
         "from sftpwarden.runtime.configuration import check_desired_provider; "
         f"check_desired_provider({CONTAINER_CONFIG_PATH!r}, "
         f"desired_provider_fingerprint={provider_digest!r}, "
-        f"desired_config_fingerprint={config_digest!r})"
+        f"desired_config_fingerprint={config_digest!r}); "
+        "from pathlib import Path; "
+        "from importlib import import_module; from importlib.util import find_spec; "
+        "guard='sftpwarden.runtime.folder_delivery'; "
+        f"required={config.provider.user_schema == 3!r}; "
+        "required and import_module('sftpwarden.runtime.capabilities')"
+        f".require_reader({READER!r}); "
+        "(required or find_spec(guard)) and "
+        "import_module(guard).check_delivery("
+        f"Path({config.server.state_dir!r}), {snapshot.generation!r})"
     )
+    if snapshot.sqlite_key_digest:
+        verify += (
+            "; from sftpwarden.security.sql_credentials import verify_sqlite_key; "
+            f"verify_sqlite_key(Path({config.server.state_dir!r}), "
+            f"{snapshot.sqlite_key_digest!r})"
+        )
     check = shlex.join(
         [
             "docker",

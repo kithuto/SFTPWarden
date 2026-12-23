@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import secrets
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +12,7 @@ import yaml
 from sftpwarden.cli_commands.context import CONTEXT_FIELD_COMMANDS
 from sftpwarden.utils.constants import PROJECT_CONFIG_PATHS
 
-from .conftest import ReleaseCli, assert_ok
+from .conftest import CleanupStack, ReleaseCli, assert_failed, assert_ok
 
 CONFIG_MUTATION_VALUES: dict[str, tuple[str, Any]] = {
     "version": ("1", 1),
@@ -31,6 +33,15 @@ CONFIG_MUTATION_VALUES: dict[str, tuple[str, Any]] = {
     "auth.allow_password": ("false", False),
     "auth.recommended": ("public_key", "public_key"),
     "auth.password_hash_scheme": ("sha512crypt", "sha512crypt"),
+    "ftp.enable_for_all_users": ("true", True),
+    "ftp.host": ("127.0.0.2", "127.0.0.2"),
+    "ftp.port": ("30220", 30220),
+    "ftp.advertised_address": ("files.example.org", "files.example.org"),
+    "ftp.passive_min_port": ("30241", 30241),
+    "ftp.passive_max_port": ("30251", 30251),
+    "ftp.transport": ("plain", "plain"),
+    "ftp.tls.certificate_ref": ("new-chain", "new-chain"),
+    "ftp.tls.private_key_ref": ("new-key", "new-key"),
     "isolation.mode": ("chroot", "chroot"),
     "isolation.upload_dir": ("incoming", "incoming"),
     "isolation.root_owner": ("root", "root"),
@@ -115,19 +126,62 @@ def test_config_mutation_matrix_tracks_every_registered_project_path() -> None:
     assert set(CONFIG_MUTATION_VALUES) == set(PROJECT_CONFIG_PATHS)
 
 
+@pytest.fixture(scope="module")
+def project_profile(tmp_path_factory):
+    """Initialize each immutable input profile once. Copy all state into each test home."""
+    from functools import cache
+
+    @cache
+    def prepare(remote, legacy):
+        base = tmp_path_factory.mktemp("field-profile")
+        home = base / "home"
+        home.mkdir()
+        template = ReleaseCli(home=home, cwd=base)
+        args = ["--remote", "deploy@example.com:/srv/base", "--skip-checks"] if remote else []
+        if legacy:
+            args.extend(["--user-schema", "1"])
+        assert_ok(
+            template.run(
+                "init",
+                "--no-password-manager",
+                "matrix",
+                "--root",
+                base / "project",
+                "--provider",
+                "yaml",
+                "--yes",
+                *args,
+            )
+        )
+        return base
+
+    def copy(cli, root, *, remote=False, legacy=False):
+        base = prepare(remote, legacy)
+        from sftpwarden.services.manager_storage import DIRECTORY, LocalStore
+        from sftpwarden.services.password_manager import Manager
+
+        shutil.copytree(base / "project", root, ignore=shutil.ignore_patterns(DIRECTORY))
+        if not remote:
+            Manager(LocalStore(root), str(root.resolve())).disable()
+        shutil.copytree(base / "home", cli.home, dirs_exist_ok=True)
+        registry = cli.home / "contexts.toml"
+        raw = registry.read_text(encoding="utf-8")
+        registry.write_text(raw.replace(str(base / "project"), str(root)), encoding="utf-8")
+
+    return copy
+
+
 @pytest.mark.release_validation
 @pytest.mark.parametrize("path", PROJECT_CONFIG_PATHS)
 def test_config_dynamic_commands_persist_real_file_changes(
+    project_profile,
     cli: ReleaseCli,
     tmp_path: Path,
     path: str,
 ) -> None:
     """Each dynamic config command should persist the promised value in YAML."""
     root = tmp_path / path.replace(".", "_")
-    init_args: list[str | Path] = ["init", f"cfg-{path.replace('.', '-')}", "--root", root, "--yes"]
-    if path == "provider.user_schema":
-        init_args.extend(["--user-schema", "1"])
-    assert_ok(cli.run(*init_args))
+    project_profile(cli, root, legacy=path == "provider.user_schema")
     config_path = root / "sftpwarden.yaml"
     raw_value, expected = CONFIG_MUTATION_VALUES[path]
     _prepare_config_for_path(config_path, path)
@@ -135,6 +189,8 @@ def test_config_dynamic_commands_persist_real_file_changes(
     update_args: list[str | Path] = ["config", path, raw_value, "--config", config_path]
     if path == "provider.user_schema":
         update_args.append("--yes")
+    if path == "ftp.transport":
+        update_args.append("--accept-plain-ftp")
     update = cli.run(*update_args)
     read_back = cli.run("config", path, "--config", config_path)
 
@@ -155,9 +211,9 @@ def test_context_registry_mutations_persist_and_remove_real_entries(
     beta_root = tmp_path / "beta"
     gamma_root = tmp_path / "gamma"
 
-    assert_ok(cli.run("init", "alpha", "--root", alpha_root, "--yes"))
-    assert_ok(cli.run("init", "beta", "--root", beta_root, "--yes"))
-    assert_ok(cli.run("init", "gamma-seed", "--root", gamma_root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "alpha", "--root", alpha_root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "beta", "--root", beta_root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "gamma-seed", "--root", gamma_root, "--yes"))
     assert_ok(cli.run("context", "remove", "gamma-seed", "--yes"))
     assert not gamma_root.exists()
     assert_ok(cli.run("context", "default", "alpha"))
@@ -186,7 +242,9 @@ def test_context_registry_mutations_persist_and_remove_real_entries(
     )
     (gamma_root / "users.yaml").write_text("schema_version: 2\nusers: []\n", encoding="utf-8")
     assert gamma_root.exists()
-    assert_ok(cli.run("context", "add", "gamma", "--root", gamma_root, "--yes"))
+    assert_ok(
+        cli.run("context", "add", "--no-password-manager", "gamma", "--root", gamma_root, "--yes")
+    )
     registry = json.loads(cli.run("context", "ls", "--json").stdout)
     assert registry["contexts"]["gamma"]["root"] == str(gamma_root)
 
@@ -203,32 +261,17 @@ def test_context_registry_mutations_persist_and_remove_real_entries(
 @pytest.mark.release_validation
 @pytest.mark.parametrize("command_name", sorted(CONTEXT_FIELD_COMMANDS))
 def test_context_dynamic_field_commands_persist_registry_changes(
+    project_profile,
     cli: ReleaseCli,
     tmp_path: Path,
     command_name: str,
 ) -> None:
     """Each dynamic context field command should persist the expected registry field."""
     field = CONTEXT_FIELD_COMMANDS[command_name]
-    context_name = f"ctx-{command_name.replace('.', '-').replace('_', '-').replace('--', '-')}"
+    context_name = "matrix"
     root = tmp_path / "project"
 
-    if field.startswith("remote.") or field == "storage":
-        assert_ok(
-            cli.run(
-                "init",
-                context_name,
-                "--remote",
-                "deploy@example.com:/srv/base",
-                "--root",
-                root,
-                "--provider",
-                "yaml",
-                "--skip-checks",
-                "--yes",
-            )
-        )
-    else:
-        assert_ok(cli.run("init", context_name, "--root", root, "--yes"))
+    project_profile(cli, root, remote=field.startswith("remote.") or field == "storage")
 
     value, expected_context, expected_path, expected_value, extra_args = _context_field_mutation(
         context_name, field, tmp_path
@@ -252,6 +295,18 @@ def test_context_dynamic_field_commands_persist_registry_changes(
 def _prepare_config_for_path(config_path: Path, path: str) -> None:
     """Make one config file valid before mutating a path with cross-field constraints."""
     data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    if path.startswith("ftp.") and path != "ftp.enable_for_all_users":
+        data["ftp"] = dict(
+            host="127.0.0.1",
+            advertised_address="127.0.0.1",
+            port=30210,
+            passive_min_port=30240,
+            passive_max_port=30250,
+        )
+        if path.startswith("ftp.tls."):
+            data["ftp"].update(
+                transport="explicit_tls", tls=dict(certificate_ref="chain", private_key_ref="key")
+            )
     if path in {"provider.dsn", "provider.query", "provider.table"}:
         data["provider"]["type"] = "mysql"
         data["provider"]["dsn"] = "mysql://sftpwarden:sftpwarden@127.0.0.1:3306/sftpwarden"
@@ -362,3 +417,110 @@ def _format_expected_value(value: Any) -> str:
 
 def _normalized_output(output: str) -> str:
     return " ".join(output.split())
+
+
+@pytest.mark.release_validation
+def test_shared_and_legacy_preferences(cli: ReleaseCli, tmp_path: Path) -> None:
+    from .terminal import dialogue
+
+    root = tmp_path / "team"
+    assert_ok(cli.run("init", "--no-password-manager", "team", "--root", root, "--yes"))
+    config = root / "sftpwarden.yaml"
+    create = ["folder", "create", "acme", "--shared", "--upload-dir", "upload"]
+    before = config.read_bytes()
+    assert_ok(cli.run(*create, "--dry-run"))
+    assert config.read_bytes() == before
+    assert_ok(cli.run(*create))
+    assert yaml.safe_load(config.read_bytes())["shared_folders"]["acme"]["upload_dir"] == "upload"
+    before = config.read_bytes()
+    assert_failed(cli.run(*create))
+    activate = [
+        "config",
+        "ftp",
+        "--transport",
+        "plain",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "30210",
+        "--passive-min-port",
+        "30211",
+        "--passive-max-port",
+        "30226",
+        "--advertised-address",
+        "127.0.0.1",
+        "--yes",
+    ]
+    assert_failed(cli.run(*activate))
+    assert config.read_bytes() == before
+    dialogue(
+        cli,
+        activate[:-1],
+        [("Transport for all FTP accounts", "plain"), ("Accept unencrypted FTP", "n")],
+        success=False,
+    )
+    assert config.read_bytes() == before
+    assert_ok(cli.run(*activate, "--accept-plain-ftp"))
+    ftp = yaml.safe_load(config.read_bytes())["ftp"]
+    assert ftp["transport"] == "plain" and ftp["port"] == 30210
+    assert_ok(cli.run("config", "ftp", "--transport", "off", "--yes"))
+    assert yaml.safe_load(config.read_bytes()).get("ftp", {}).get("transport", "off") == "off"
+
+
+@pytest.mark.release_validation
+def test_managed_password_lifecycle(
+    cli: ReleaseCli, tmp_path: Path, cleanup_stack: CleanupStack
+) -> None:
+    """Prove opt-in, sealing, safe noninteractive refusal and stable account identity."""
+    root = tmp_path / "managed"
+    master, password, code = (tmp_path / name for name in ("master", "issued", "recovery"))
+    for path in (master, password):
+        path.touch(mode=0o600)
+        path.write_text(secrets.token_urlsafe(24))
+
+    def run(*args, fail=False):
+        result = cli.run(*args)
+        if any(
+            path.exists() and path.read_text().strip() in result.output
+            for path in (master, password, code)
+        ):
+            pytest.fail("A protected input or recovery code appeared in CLI output.")
+        (assert_failed if fail else assert_ok)(result)
+        return result.output
+
+    unlock = ("--master-file", master)
+    manager = ("context", "password-manager")
+    status = ("user", "password", "status", "alice", "--json")
+    run("init", "managed", "--root", root, "--yes", *unlock, "--recovery-out", code)
+    assert code.stat().st_size > 0
+    run("user", "create", "alice", "--password-file", password, *unlock, "--no-refresh")
+    source = root / "users.yaml"
+    before = source.read_bytes()
+    identity = yaml.safe_load(before)["users"][0]["account_id"]
+    assert identity and json.loads(run(*status))["availability"] == "current"
+    run(*manager, "resolve-batch", "--dry-run", "--json", fail=True)
+    for verb in ("enable", "disable"):
+        changed = json.loads(run("user", "ftp", verb, "alice", "--no-refresh", "--json"))
+        assert changed["individual"] is (verb == "enable")
+        assert changed["phase"] == "pending" and not changed["delivered"]
+        saved = json.loads(run("user", "ftp", "show", "alice", "--json"))
+        assert saved["individual"] == changed["individual"]
+        assert saved["transport"] == "off"
+    assert yaml.safe_load(source.read_bytes()) == yaml.safe_load(before)
+    before = source.read_bytes()
+    run("user", "password", "show", "alice", fail=True)
+    run(*manager, "unlock", "--master-file", password, fail=True)
+    run(*manager, "disable", *unlock)
+    run(*manager, "enable", *unlock)
+    if source.read_bytes() != before:
+        pytest.fail("Manager sealing modified the active provider.")
+    assert json.loads(run(*status))["availability"] == "current"
+    password.write_text(secrets.token_urlsafe(24))
+    run("user", "update", "alice", "--password-file", password, *unlock, "--no-refresh")
+    if source.read_bytes() == before:
+        pytest.fail("Password replacement did not update the provider.")
+    assert yaml.safe_load(source.read_bytes())["users"][0]["account_id"] == identity
+    assert json.loads(run(*status))["availability"] == "current"
+    from .terminal import recover_and_verify
+
+    recover_and_verify(cli, tmp_path, code, password.read_text())

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-import shlex
+import os
+import secrets
 import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sftpwarden.config import load_config
+from sftpwarden.config import DeployTarget, load_config
 from sftpwarden.contexts import ContextEntry, ContextType, resolve_context
 from sftpwarden.providers import (
     SFTPUser,
@@ -14,13 +15,12 @@ from sftpwarden.providers import (
     provider_from_config,
 )
 from sftpwarden.providers.schema import require_configured_schema
-from sftpwarden.remote.deploy import remote_shell_command
+from sftpwarden.services.credentials import Issuance
 from sftpwarden.services.provider_schema import write_provider_schema_backup
 from sftpwarden.services.schema_transition import (
     publish_schema_transition,
     require_no_pending_transition,
 )
-from sftpwarden.system.commands import run_checked
 from sftpwarden.users.models import (
     USERNAME_RE,
     ProviderUsers,
@@ -37,7 +37,8 @@ from sftpwarden.users.schemas import (
 )
 from sftpwarden.users.schemas.base import SFTPUserAuthFields
 from sftpwarden.users.service import upsert_user
-from sftpwarden.utils.errors import ProviderError, RuntimeError
+from sftpwarden.utils.archives import check_managed_path, check_source_tree
+from sftpwarden.utils.errors import ProviderError, RuntimeError, SFTPWardenError
 from sftpwarden.utils.state_transactions import state_transaction
 
 
@@ -82,6 +83,8 @@ class UserService:
         self.entry = resolve_context(config_path=config_path, context_name=context_name)
         self.config = load_config(self.entry.config)
         self.provider = provider_from_config(self.entry.root, self.config)
+        self.issuance: Issuance | None = None
+        self.ftp_secret: str | None = None
 
     @property
     def context(self) -> ContextEntry:
@@ -93,6 +96,22 @@ class UserService:
             Context used by this service.
         """
         return self.entry
+
+    def prepare_identity(self) -> None:
+        """Prepare storage only for the reviewed, writable provider."""
+        self.provider.require_writable()
+        with state_transaction(Path(self.entry.config)):
+            require_no_pending_transition(self.entry)
+            if load_config(self.entry.config) != self.config:
+                raise ProviderError("Provider configuration changed during review.")
+            before = self.list_users()
+            if not self.provider.identity_supported:
+                from sftpwarden.services.identity_upgrade import backup_users
+
+                backup_users(Path(self.entry.root), before)
+                self.provider.prepare_identity()
+                if self.list_users() != before or not self.provider.identity_supported:
+                    raise ProviderError("Verify the changed SQL storage before issuing passwords.")
 
     def list_users(self) -> ProviderUsers:
         """List provider users.
@@ -126,7 +145,8 @@ class UserService:
         username: str,
         public_keys: list[str] | None = None,
         password_hash: str | None = None,
-        upload_dir: str = "upload",
+        upload_dir: str | None = None,
+        shared_folder: str | None = None,
         comment: str | None = None,
         uid: int | None = None,
         gid: int | None = None,
@@ -155,9 +175,25 @@ class UserService:
         SFTPUser
             Created user.
         """
-        if not public_keys and not password_hash:
+        if not public_keys and not password_hash and not self.ftp_secret:
             raise RuntimeError("User requires at least one public key or a password_hash.")
         users = self.list_users()
+        if users.schema_version == 3 and any(u.username == username for u in users.users):
+            raise RuntimeError("An account already exists. Use user update.")
+        if shared_folder:
+            definition = self.config.shared_folders.get(shared_folder)
+            if (
+                users.schema_version != 3
+                or not definition
+                or upload_dir not in (None, definition.upload_dir)
+            ):
+                raise RuntimeError(
+                    "Use a configured schema v3 shared folder with its inherited path."
+                )
+            if any(u.username == username for u in users.users):
+                raise RuntimeError("Use reviewed membership or conversion for an existing account.")
+            shared_folder = definition.reference(shared_folder)
+            upload_dir = None
         schema = user_schema_for(users.schema_version)
         auth_fields = schema.auth_fields_from_public_keys(
             public_keys or [],
@@ -165,13 +201,17 @@ class UserService:
         )
         user = SFTPUser(
             username=username,
+            account_id=secrets.token_hex(16) if users.schema_version == 3 else None,
             password_hash=password_hash,
+            password_scope="account" if users.schema_version == 3 and password_hash else None,
             upload_dir=upload_dir,
+            shared_folder=shared_folder,
             comment=comment,
             uid=uid,
             gid=gid,
             **auth_fields,
         )
+        user = self._with_credential(user)
         self._save_user_mutation(users, username, user)
         return user
 
@@ -228,25 +268,46 @@ class UserService:
                 public_keys,
                 source="user.update",
             )
+        credentials: dict[str, str] = {}
+        if password_hash is not None:
+            if existing.password_scope == "ftp_only":
+                credentials["ftp_password_hash"] = password_hash
+            else:
+                credentials["password_hash"] = password_hash
+                if users.schema_version == 3:
+                    credentials["password_scope"] = "account"
         updated = copy_user(
             existing,
             public_keys=auth_fields["public_keys"],
             keys=auth_fields["keys"],
-            password_hash=password_hash if password_hash is not None else existing.password_hash,
+            **credentials,
             upload_dir=upload_dir if upload_dir is not None else existing.upload_dir,
             comment=comment if comment is not None else existing.comment,
             uid=uid if uid is not None else existing.uid,
             gid=gid if gid is not None else existing.gid,
             disabled=disabled if disabled is not None else existing.disabled,
         )
+        updated = self._with_credential(updated)
         self._save_user_mutation(users, username, updated)
-        return UserUpdateResult(user=updated, runtime_changed=runtime_changed)
+        return UserUpdateResult(
+            user=updated, runtime_changed=runtime_changed or bool(self.ftp_secret)
+        )
+
+    def _with_credential(self, user: SFTPUser) -> SFTPUser:
+        if self.ftp_secret:
+            from sftpwarden.security.passwords import hash_password
+            from sftpwarden.services.credentials import credential
+
+            return credential(user, hash_password(self.ftp_secret), ftp=True)
+        if self.issuance and self.issuance.key and not user.account_id:
+            return copy_user(user, account_id=secrets.token_hex(16))
+        return user
 
     def set_user_disabled(self, username: str, *, disabled: bool) -> UserUpdateResult:
         """Enable or disable one user."""
         return self.update_user(username, disabled=disabled)
 
-    def remove_user(self, username: str) -> None:
+    def remove_user(self, username: str, *, delete_files: bool = False) -> str | None:
         """Remove a provider user.
 
         Parameters
@@ -255,8 +316,68 @@ class UserService:
             Username to remove.
         """
         users = self.list_users()
-        find_user(users, username)
-        self._save_user_mutation(users, username, None)
+        selected = find_user(users, username)
+        if delete_files and (selected.shared_folder or selected.detached):
+            raise RuntimeError("Only a verified private account can delete its files.")
+        if self._deployed():
+            from sftpwarden.services.folders import FolderService
+
+            result = FolderService(self.entry).remove_account(username, delete_files=delete_files)
+            self._retire_record(selected)
+            return result
+        with state_transaction(Path(self.entry.config)):
+            before = self._private_path(username) if delete_files else None
+            self._save_user_mutation(users, username, None)
+            self._retire_record(selected)
+            if delete_files:
+                self.removal_message = self.delete_user_files(username, expected=before)
+        return None
+
+    def _retire_record(self, old: SFTPUser) -> None:
+        """Mark withdrawn credentials after revocation, never gating the denial."""
+        if not old.account_id:
+            return
+        from sftpwarden.services.manager_storage import manager_for
+
+        try:
+            manager_for(self.entry).withdraw(old)
+        except (SFTPWardenError, OSError):
+            self.removal_message = (
+                "Access removed. Could not record withdrawal. Check the manager before restore."
+            )
+
+    def _deployed(self) -> bool:
+        root = Path(self.entry.root)
+        if self.entry.remote or self.config.deploy.target == DeployTarget.KUBERNETES:
+            return True
+        if self.config.shared_folders or self.config.provider.path.startswith(
+            "/etc/sftpwarden/provider-data/"
+        ):
+            return True
+        for directory in ("host_keys", "state"):
+            path = root / directory
+            if path.is_symlink() or (path.exists() and any(path.iterdir())):
+                return True
+        return os.path.lexists(root / "data/.shared")
+
+    def _private_path(self, username: str) -> tuple[int, int] | None:
+        if not USERNAME_RE.fullmatch(username):
+            raise RuntimeError("Invalid username for data deletion.")
+        if self._deployed():
+            raise RuntimeError("Use checked account removal against the deployed runtime.")
+        path = check_managed_path(Path(self.entry.root), f"data/{username}")
+        if not path.exists():
+            return None
+        check_source_tree(path)
+        # Path.is_mount() raises on Windows with Python 3.11.
+        if (
+            not path.is_dir()
+            or os.path.ismount(path)
+            or any(os.path.ismount(p) for p in path.rglob("*"))
+        ):
+            raise RuntimeError("Unverified private directory.")
+        info = path.lstat()
+        return info.st_dev, info.st_ino
 
     def list_user_keys(self, username: str) -> list[SFTPUserKey]:
         """Return keys for one user, deriving virtual keys for schema v1."""
@@ -507,48 +628,86 @@ class UserService:
         """Keep the checked provider write inside the schema/config transaction."""
         with state_transaction(Path(self.entry.config)):
             require_no_pending_transition(self.entry)
-            if load_config(self.entry.config).provider != self.config.provider:
+            live = load_config(self.entry.config)
+            config = self.config
+            if (
+                live.provider != config.provider
+                or live.shared_folders != config.shared_folders
+                or live.ftp != config.ftp
+            ):
                 raise ProviderError(
                     "Provider configuration changed before the user edit.",
                     suggestion="Reload the project configuration and retry the edit.",
                 )
-            self.provider.mutate_user(users, username, replacement)
+            self.publish_credential(users, replacement, username)
 
-    def delete_user_files(self, username: str) -> str:
-        """Delete all runtime data files for a user.
+    def publish_credential(
+        self,
+        users: ProviderUsers,
+        replacement: SFTPUser | None,
+        username: str,
+        *,
+        promote: bool = False,
+    ) -> None:
+        """Publish the guarded provider edit after durable preparation."""
+        with state_transaction(Path(self.entry.config)):
+            require_no_pending_transition(self.entry)
+            if load_config(self.entry.config) != self.config:
+                raise ProviderError("Configuration changed during credential review.")
+            if replacement and users.schema_version == 3:
+                from sftpwarden.runtime.folder_delivery import revision
+                from sftpwarden.services.access_status import guard_grant
 
-        Parameters
-        ----------
-        username
-            Username whose data directory should be deleted.
+                guard_grant(
+                    self.entry,
+                    self.config,
+                    next((u for u in users.users if u.username == username), None),
+                    replacement,
+                    snapshot=revision(users),
+                )
+            if self.issuance and replacement:
+                if self.list_users() != users:
+                    raise ProviderError("Provider changed during credential review.")
+                if replacement.account_id and not self.provider.identity_supported:
+                    raise ProviderError(
+                        "Run 'provider schema prepare-identity' to add account_id first."
+                    )
+                self.issuance.prepare(users, replacement)
+            if promote and replacement:
+                self.provider.promote_password(users, replacement)
+            else:
+                self.provider.mutate_user(users, username, replacement)
+            if self.issuance:
+                self.issuance.complete(self.list_users())
+            if replacement and not (self.issuance and self.issuance.key):
+                old = next((u for u in users.users if u.username == username), None)
+                if old and (old.password_hash, old.ftp_password_hash) != (
+                    replacement.password_hash,
+                    replacement.ftp_password_hash,
+                ):
+                    self._retire_record(old)
 
-        Returns
-        -------
-        str
-            Human-readable deletion result.
-        """
-        if not USERNAME_RE.fullmatch(username):
-            raise RuntimeError("Invalid username for data deletion.")
-        if self.entry.type == ContextType.LOCAL:
-            data_path = Path(self.entry.root) / "data" / username
-            if not data_path.exists():
+    def delete_user_files(
+        self, username: str, *, expected: tuple[int, int] | None | bool = False
+    ) -> str:
+        """Only undeployed private projects use host-side removal."""
+        if self.entry.type == ContextType.REMOTE:
+            if not self.entry.remote:
+                raise RuntimeError(f"Context {self.entry.name} is missing remote settings.")
+            raise RuntimeError("Remote deletion requires verified private account removal.")
+        with state_transaction(Path(self.entry.config)):
+            before = self._private_path(username)
+            if expected is not False and before != expected:
+                raise RuntimeError("Private directory changed before deletion.")
+            if any(u.username == username for u in self.list_users().users):
+                raise RuntimeError("Remove the verified private account first.")
+            if before is None:
                 return f"No data directory found for {username}."
+            data_path = Path(self.entry.root) / "data" / username
+            if self._private_path(username) != before:
+                raise RuntimeError("Private directory changed before deletion.")
             shutil.rmtree(data_path)
             return f"Deleted data directory for {username}: {data_path}"
-        if not self.entry.remote:
-            raise RuntimeError(f"Context {self.entry.name} is missing remote settings.")
-        remote_data = f"{self.entry.remote.remote_root.rstrip('/')}/data/{username}"
-        command = remote_shell_command(
-            self.entry.remote,
-            f"rm -rf -- {shlex.quote(remote_data)}",
-        )
-        run_checked(
-            command,
-            error_type=RuntimeError,
-            message=f"Failed to delete remote data directory for {username}.",
-            fallback_suggestion="Verify SSH access and remote filesystem permissions.",
-        )
-        return f"Deleted remote data directory for {username}: {remote_data}"
 
 
 def copy_user(user: SFTPUser, **updates: object) -> SFTPUser:

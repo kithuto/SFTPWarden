@@ -159,7 +159,9 @@ def request(repository: str, path: str) -> dict:
         return json.load(response)
 
 
-def reusable_run(repository: str, tree: str, current_run: int) -> dict | None:
+def reusable_run(
+    repository: str, tree: str, current_run: int, *, dev_push: bool = False, extended: bool = False
+) -> dict | None:
     """Trust complete dev push/manual validations, never fork/PR artifacts."""
     for page in range(1, 6):
         runs = request(
@@ -173,9 +175,12 @@ def reusable_run(repository: str, tree: str, current_run: int) -> dict | None:
                 or run.get("head_branch") != "dev"
                 or run.get("path") != ".github/workflows/release.yml"
                 or run.get("head_repository", {}).get("full_name", "").lower() != repository.lower()
-                or run.get("head_commit", {}).get("tree_id") != tree
+                or (run.get("head_commit") or {}).get("tree_id") != tree
             ):
                 continue
+            if dev_push and (run["status"] != "completed" or run["conclusion"] != "success"):
+                # A new dev run can replace incomplete evidence. Promotion cannot.
+                return None
             if run["status"] != "completed":
                 return run
             if run["conclusion"] != "success":
@@ -188,7 +193,15 @@ def reusable_run(repository: str, tree: str, current_run: int) -> dict | None:
             available = {a["name"] for a in artifacts if not a["expired"]}
             # A docs-only or old workflow run is not proof of full validation.
             if available >= ARTIFACTS:
+                if extended and not platform_reports() <= available:
+                    return None
                 return run
+            # Reuse uploads copies without issuing a new full-validation receipt.
+            # Only the original successful run can supply that proof.
+            copies = ARTIFACTS - {"candidate-validation"}
+            names = {a["name"] for a in artifacts if a["name"].startswith("candidate-")}
+            if names == copies and available >= copies:
+                continue
             return None
         if len(runs) < 100:
             break
@@ -202,12 +215,13 @@ def select_candidate(
     *,
     discovery_seconds: int = 0,
     wait_seconds: int = 2100,
+    extended: bool = False,
 ) -> dict | None:
     """Wait for an identical in-flight dev candidate instead of testing it twice."""
     start = time.monotonic()
     waiting_for = None
     while True:
-        run = reusable_run(repository, tree, current_run)
+        run = reusable_run(repository, tree, current_run, extended=extended)
         if run is None:
             if time.monotonic() - start >= discovery_seconds:
                 return None
@@ -223,6 +237,33 @@ def select_candidate(
         time.sleep(15)
 
 
+def ordinary_matrix(mode: str, *, extended: bool) -> list[dict[str, str]]:
+    """Run coverage once and retain every platform pair for full validation."""
+    jobs = []
+    for host in ("ubuntu-latest", "macos-latest", "windows-latest"):
+        for version in ("3.11", "3.12", "3.13", "3.14"):
+            if not extended and host != "ubuntu-latest" and version in {"3.12", "3.13"}:
+                continue
+            coverage = host == "ubuntu-latest" and version == "3.14"
+            if mode != "quick" or coverage:
+                jobs.append(
+                    {
+                        "os": host,
+                        "python-version": version,
+                        "tox-env": "coverage" if coverage else "py" + version.replace(".", ""),
+                    }
+                )
+    return jobs
+
+
+def platform_reports() -> set[str]:
+    """Require the original twelve unit reports before reusing a release candidate."""
+    return {
+        f"unit-{job['os']}-py{job['python-version']}"
+        for job in ordinary_matrix("full", extended=True)
+    }
+
+
 def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repository: str) -> dict:
     """Choose focused checks, full validation, or promotion of byte-identical artifacts."""
     pr = event.get("pull_request", {})
@@ -231,17 +272,25 @@ def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repos
     branch = pr["base"]["ref"] if pr else ref.removeprefix("refs/heads/")
     version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
     previous = None
-    if event_name == "push" and paths is not None:
+    dev_pr = event_name == "pull_request" and pr.get("base", {}).get("ref") == "dev"
+    if paths is not None and (event_name == "push" or (pr and "pyproject.toml" in paths)):
         result = subprocess.run(
             ["git", "show", f"{base}:pyproject.toml"], capture_output=True, text=True, check=False
         )
         if result.returncode == 0:
             previous = tomllib.loads(result.stdout)["project"]["version"]
     changed = previous is not None and previous != version
+    extended = (
+        event_name == "workflow_dispatch"
+        or paths is None
+        or changed
+        or ("pyproject.toml" in paths and previous is None)
+    )
     publish = publication_requested(event, event_name, ref, changed)
     check_locks = any(path.startswith("requirements/") for path in paths or ())
     result = {
         "mode": "full",
+        "extended": extended,
         "check_locks": str(check_locks).lower(),
         "codeql": json.dumps(codeql_languages(paths)),
         "fuzz": str(needs_fuzzing(branch, paths)).lower(),
@@ -263,6 +312,11 @@ def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repos
         if RELEASE_CI_FILES.issuperset(other):
             result["mode"] = "release-ci"
             return result
+        if dev_pr:
+            # Unknown base versions require a full candidate, just like unknown diffs.
+            if "pyproject.toml" not in paths or previous == version:
+                result["mode"] = "quick"
+            return result
         if set(paths) <= {
             "requirements/ci.txt",
             "requirements/quality.txt",
@@ -276,14 +330,26 @@ def plan(event: dict, event_name: str, ref: str, commit: str, run_id: int, repos
         and pr.get("head", {}).get("ref") == "dev"
         and pr.get("head", {}).get("repo", {}).get("full_name", "").lower() == repository.lower()
     )
-    if promotion_pr or (event_name == "push" and ref == "refs/heads/main") or publish:
-        source = select_candidate(
-            repository, result["tree"], run_id, discovery_seconds=90 if promotion_pr else 0
-        )
-        if source:
-            result.update(
-                mode="reuse", candidate_commit=source["head_sha"], source_run_id=str(source["id"])
+    source = None
+    if event_name == "push" and ref == "refs/heads/dev" and paths is not None:
+        try:
+            source = reusable_run(
+                repository, result["tree"], run_id, dev_push=True, extended=extended
             )
+        except (OSError, KeyError, json.JSONDecodeError):
+            print("Candidate history unavailable. Running full validation.", flush=True)
+    elif promotion_pr or (event_name == "push" and ref == "refs/heads/main") or publish:
+        source = select_candidate(
+            repository,
+            result["tree"],
+            run_id,
+            discovery_seconds=90 if promotion_pr else 0,
+            extended=extended,
+        )
+    if source:
+        result.update(
+            mode="reuse", candidate_commit=source["head_sha"], source_run_id=str(source["id"])
+        )
     return result
 
 
@@ -296,6 +362,7 @@ def require_results(mode: str, results: dict) -> None:
         "workflows": {"release-checks", "version"},
         "release-ci": {"release-checks", "version"},
         "tooling": {"ordinary", "version"},
+        "quick": {"ordinary", "version"},
     }.get(mode)
     if required is None:
         raise ValueError("Unknown CI route.")
@@ -377,6 +444,9 @@ def main() -> None:
         int(os.environ["GITHUB_RUN_ID"]),
         os.environ["GITHUB_REPOSITORY"],
     )
+    extended = result.pop("extended")
+    if result["mode"] in {"quick", "full", "tooling"}:
+        result["ordinary_matrix"] = json.dumps(ordinary_matrix(result["mode"], extended=extended))
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         for key, value in result.items():
             output.write(f"{key}={value}\n")

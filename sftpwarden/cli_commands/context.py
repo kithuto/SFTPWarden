@@ -10,6 +10,14 @@ from rich.table import Table
 
 from sftpwarden.cli_commands.app import context_app
 from sftpwarden.cli_commands.errors import cli_error_from_exception, handle_error
+from sftpwarden.cli_commands.manager_input import (
+    Accept,
+    Enrollment,
+    Master,
+    OptOut,
+    Recovery,
+    enroll_existing,
+)
 from sftpwarden.cli_commands.output import (
     print_json,
     print_watcher_without_local_sync_targets,
@@ -259,10 +267,32 @@ def migrate_context_root(
         f"Copy context files from {old_root} to {new_root}?", default=False
     ):
         raise typer.Exit(1)
+    from sftpwarden.services.manager_storage import DIRECTORY, LocalStore
+    from sftpwarden.services.password_manager import Manager
+
+    if (
+        old_root.resolve() in new_root.resolve().parents
+        or new_root.resolve() in old_root.resolve().parents
+    ):
+        raise SFTPWardenError("Choose a separate project root.")
+    source = Manager(LocalStore(old_root), str(old_root.resolve()))
+    destination = Manager(LocalStore(new_root), str(new_root.resolve()))
+    if destination.raw:
+        raise SFTPWardenError("The destination already has a password manager.")
     if old_root.exists():
-        shutil.copytree(old_root, new_root, dirs_exist_ok=True)
+        shutil.copytree(
+            old_root, new_root, dirs_exist_ok=True, ignore=shutil.ignore_patterns(DIRECTORY)
+        )
     else:
         new_root.mkdir(parents=True, exist_ok=True)
+    if source.raw:
+        if source.target.read() != source.raw:
+            raise SFTPWardenError("Password manager changed during root migration.")
+        destination.state = source.state.model_copy(
+            deep=True, update={"destination": str(new_root.resolve())}
+        )
+        destination.state.devices.clear()
+        destination.commit("move")
     if (
         delete_old_root
         and old_root.exists()
@@ -658,6 +688,10 @@ def context_rename(old_name: str, new_name: str) -> None:
 @context_app.command("add")
 def context_add(
     name: str,
+    no_password_manager: OptOut = False,
+    master_file: Master = None,
+    recovery_out: Recovery = None,
+    accept_weak_master: Accept = False,
     remote_url: Annotated[
         str | None, typer.Argument(help="Optional user@host:/path for remote contexts.")
     ] = None,
@@ -736,6 +770,16 @@ def context_add(
             selected_root = expand_path(root or ".")
             loaded = load_config(selected_root / "sftpwarden.yaml")
             entry = local_context(name, selected_root, loaded.provider.type, critical)
+        options = Enrollment(no_password_manager, master_file, recovery_out, accept_weak_master)
+        if (
+            skip_checks
+            and no_password_manager
+            and (entry.remote or loaded.deploy.target.value == "kubernetes")
+        ):
+            options.choose(name)
+            entry.manager_opt_out_pending = True
+        else:
+            enroll_existing(entry, options)
         register_context(entry)
         install_context_watcher(entry, requested_mode=watcher_mode, yes=yes)
         print_success(f"Registered context [bold]{name}[/bold].")

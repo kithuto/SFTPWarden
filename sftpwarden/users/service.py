@@ -88,7 +88,7 @@ def runtime_user_data(user: SFTPUser) -> dict[str, Any]:
     data = user.model_dump(
         mode="json",
         exclude_none=True,
-        exclude={"comment", "keys", "public_keys"},
+        exclude={"comment", "keys", "public_keys", "account_id"},
     )
     data["keys"] = [
         {

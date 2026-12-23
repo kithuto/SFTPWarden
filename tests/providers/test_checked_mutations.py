@@ -21,6 +21,19 @@ from .test_sql_providers import (
 
 
 @pytest.mark.parametrize("postgres", [False, True])
+def test_prepare_optional_identity_once(monkeypatch, postgres):
+    cursor = SequentialFetchCursor([])
+    connection = FakeConnection(cursor)
+    (install_fake_psycopg if postgres else install_fake_pymysql)(monkeypatch, connection)
+    provider = postgres_provider() if postgres else mysql_provider()
+    provider.prepare_identity()
+    cursor.description = [("username",), ("account_id",)]
+    provider.prepare_identity()
+    ddl = [sql for sql, _ in cursor.executed if sql.startswith("alter table")]
+    assert ddl == ["alter table sftp_users add column account_id varchar(32) unique"]
+
+
+@pytest.mark.parametrize("postgres", [False, True])
 @pytest.mark.parametrize("operation", ["create", "update", "delete", "bulk", "migrate"])
 def test_sql_checked_operations_use_current_rows_and_transactions(
     monkeypatch: pytest.MonkeyPatch, postgres: bool, operation: str
@@ -42,7 +55,10 @@ def test_sql_checked_operations_use_current_rows_and_transactions(
         provider.mutate_user(current, "alice", None if operation == "delete" else replacement)
     statements = [statement for statement, _ in cursor.executed]
     assert "set transaction isolation level serializable" in statements
-    locked_reads = [statement for statement in statements if statement.startswith("select")]
+    reads = [statement for statement in statements if statement.startswith("select")]
+    # The optional identity column is discovered without selecting any rows.
+    assert reads[0] == "select * from sftp_users where 1=0"
+    locked_reads = reads[1:]
     assert locked_reads and all(statement.endswith("for update") for statement in locked_reads)
     if creating:
         inserts = [statement for statement in statements if statement.startswith("insert")]

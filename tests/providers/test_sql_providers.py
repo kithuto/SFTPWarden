@@ -34,6 +34,8 @@ TEST_HASH = "$6$rounds=500000$saltstring$hashvalue"
 
 
 class FakeCursor:
+    description: list[tuple[str]] = []
+
     def __init__(
         self,
         rows: list[dict[str, Any]] | None = None,
@@ -227,6 +229,7 @@ def test_mysql_provider_reads_users_with_default_query(monkeypatch: pytest.Monke
     assert cursor.executed == [
         ("set transaction isolation level repeatable read", None),
         ("start transaction with consistent snapshot, read only", None),
+        ("select * from sftp_users where 1=0", None),
         (
             "select username, public_keys, password_hash, uid, gid, upload_dir, "
             "comment, disabled from sftp_users order by username",
@@ -251,7 +254,7 @@ def test_mysql_provider_reads_schema_v2_key_rows(monkeypatch: pytest.MonkeyPatch
 
     assert users.schema_version == 2
     assert users.users[0].keys[0].name == "prod"
-    assert cursor.executed[3][0].startswith("select username, name, public_key")
+    assert cursor.executed[4][0].startswith("select username, name, public_key")
 
 
 def test_sql_provider_empty_text_is_empty() -> None:
@@ -564,7 +567,8 @@ def test_mariadb_provider_reuses_pymysql_database_logic(
     provider.write(ProviderUsers(users=[sample_user("bob")]))
 
     assert connection.kwargs["database"] == "sftp"  # type: ignore[attr-defined]
-    assert cursor.executed[2][0].startswith("select username")
+    assert cursor.executed[2][0] == "select * from sftp_users where 1=0"
+    assert cursor.executed[3][0].startswith("select username")
     assert any("on duplicate key update" in statement for statement, _ in cursor.executed_many)
 
 
@@ -625,7 +629,7 @@ def test_postgres_provider_reads_users_with_default_query(monkeypatch: pytest.Mo
         "set transaction isolation level repeatable read, read only",
         None,
     )
-    assert cursor.executed[1][0].startswith("select username, public_keys")
+    assert cursor.executed[2][0].startswith("select username, public_keys")
     assert connection.dsn == "postgresql://user:pass@db.example.com:5432/sftp"  # type: ignore[attr-defined]
     assert "row_factory" in connection.kwargs  # type: ignore[attr-defined]
 
@@ -644,7 +648,7 @@ def test_postgres_provider_reads_schema_v2_key_rows(monkeypatch: pytest.MonkeyPa
 
     assert users.schema_version == 2
     assert users.users[0].keys[0].name == "prod"
-    assert cursor.executed[2][0].startswith("select username, name, public_key")
+    assert cursor.executed[3][0].startswith("select username, name, public_key")
 
 
 def test_postgres_provider_validates_and_executes_custom_read_query(
@@ -843,3 +847,115 @@ def test_sql_providers_require_dsn(provider_cls, provider_type: ProviderType, me
 
     with pytest.raises(ProviderError, match=message):
         provider.read()
+
+
+class PolicyCursor(FakeCursor):
+    """Expose physical projection and publication state separately."""
+
+    def __init__(self, names, *replies):
+        super().__init__()
+        self.description = [(name,) for name in names]
+        self.replies = iter(replies)
+
+    def fetchone(self):
+        return next(self.replies)
+
+
+def test_mysql_interrupted_ddl_is_not_publication(monkeypatch):
+    from sftpwarden.providers.sql import SQL_USER_COLUMNS, SQL_V3_COLUMNS
+
+    provider = mysql_provider(user_schema=3)
+    cursor = PolicyCursor(SQL_USER_COLUMNS)
+    install_fake_pymysql(monkeypatch, FakeConnection(cursor))
+    assert provider.access_schema() is None
+    provider.ensure_schema_storage(3, source_schema=1)
+    statements = [stmt for stmt, _ in cursor.executed]
+    assert sum(stmt.startswith("alter table") for stmt in statements) == 1
+    assert "values (0)" in statements[-2]
+    assert "sftp_user_keys" in statements[-1]
+    for replies, expected in [([(1,)], 3), ([None, None, None], 2), ([None, None, (0,)], 1)]:
+        cursor = PolicyCursor(SQL_V3_COLUMNS, *replies)
+        install_fake_pymysql(monkeypatch, FakeConnection(cursor))
+        assert provider.access_schema() == expected
+    cursor = PolicyCursor(SQL_V3_COLUMNS, None, (1,))
+    install_fake_pymysql(monkeypatch, FakeConnection(cursor))
+    with pytest.raises(ProviderError, match="marker"):
+        provider.access_schema()
+    cursor = PolicyCursor(SQL_V3_COLUMNS[:-1])
+    install_fake_pymysql(monkeypatch, FakeConnection(cursor))
+    with pytest.raises(ProviderError, match="Incomplete"):
+        provider.access_schema()
+
+
+@pytest.mark.parametrize(
+    "factory,install",
+    [(mysql_provider, install_fake_pymysql), (postgres_provider, install_fake_psycopg)],
+)
+def test_v3_sql_empty_projections_and_mutations(factory, install, monkeypatch):
+    from sftpwarden.providers.schema import require_configured_schema
+    from sftpwarden.providers.sql import SQL_USER_COLUMNS, SQL_V3_COLUMNS
+
+    provider = factory(user_schema=3)
+    cursor = PolicyCursor(SQL_USER_COLUMNS)
+    install(monkeypatch, FakeConnection(cursor))
+    provider.create_table()
+    assert any("account_disabled" in sql and "password_scope" in sql for sql, _ in cursor.executed)
+    assert any("ftp_keys (id) values (1)" in sql for sql, _ in cursor.executed)
+    provider.config.query = "select * from sftp_users"
+    cursor.executed.clear()
+    with pytest.raises(ProviderError, match="projection"):
+        require_configured_schema(provider)
+    with pytest.raises(ProviderError, match="read-only"):
+        provider.write(ProviderUsers(schema_version=3))
+    assert not any(
+        sql.startswith(("insert", "update", "create", "delete")) for sql, _ in cursor.executed
+    )
+    cursor = PolicyCursor(SQL_V3_COLUMNS)
+    install(monkeypatch, FakeConnection(cursor))
+    assert require_configured_schema(provider).users == []
+    provider.config.user_schema = 2
+    with pytest.raises(ProviderError, match="legacy"):
+        provider.read()
+    provider.config.query = None
+    provider.config.user_schema = 3
+    with pytest.raises(ProviderError, match="downgrade"):
+        provider.write(ProviderUsers(schema_version=2))
+    provider.upsert_user(SFTPUser(username="alice", ftp_enabled=True))
+    assert any(
+        sql.startswith("insert into sftp_users") and "ftp_enabled" in sql
+        for sql, _ in cursor.executed
+    )
+    assert any("for update" in sql and "account_disabled" in sql for sql, _ in cursor.executed)
+    provider.write(ProviderUsers(schema_version=3))
+    assert any(sql == "delete from sftp_users" for sql, _ in cursor.executed)
+    cursor = PolicyCursor(SQL_USER_COLUMNS)
+    install(monkeypatch, FakeConnection(cursor))
+    provider.replace_if_unchanged(ProviderUsers(schema_version=1), ProviderUsers(schema_version=3))
+    assert any(sql.startswith("alter table") and "upload_dir" in sql for sql, _ in cursor.executed)
+    assert any("ftp_keys (id) values (1)" in sql for sql, _ in cursor.executed)
+
+
+def test_independent_sql_key_readers_reject_wrong_credentials(test_password_hash):
+    from sftpwarden.security.sql_credentials import SQLCredentials
+
+    config = mysql_provider(user_schema=3).config
+    cursor = PolicyCursor([], {"envelope": None}, None)
+    cursor.rowcount = 1
+    writer = SQLCredentials(config, cursor, None)
+    encrypted = writer.encrypt("alice", test_password_hash)
+    sql, params = cursor.executed[-1]
+    assert "envelope is null" in sql and test_password_hash not in str(params)
+    envelope = params[0]
+    reader = SQLCredentials(config, PolicyCursor([], (envelope,)), None)
+    assert reader.decrypt("alice", encrypted) == test_password_hash
+    assert reader.key == writer.key
+    for dsn in ("mysql://user:other@db/sftp", "mysql://user@db/sftp"):
+        wrong = config.model_copy(update={"dsn": dsn})
+        with pytest.raises(ProviderError):
+            SQLCredentials(wrong, PolicyCursor([], (envelope,)), None).decrypt("alice", encrypted)
+    with pytest.raises(ProviderError, match="Missing SQL key"):
+        SQLCredentials(config, PolicyCursor([], None), None).decrypt("alice", encrypted)
+    cursor = PolicyCursor([], (None,), None)
+    cursor.rowcount = 0
+    with pytest.raises(ProviderError, match="Concurrent"):
+        SQLCredentials(config, cursor, None).encrypt("alice", test_password_hash)

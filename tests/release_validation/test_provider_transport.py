@@ -124,10 +124,7 @@ def test_t20_mysql_tls_and_compose_environment_reach_real_sftp(
     network = f"{name}-network"
     cleanup_stack.add(lambda: run_external(["docker", "network", "rm", network], timeout=60))
     run_external(["docker", "network", "create", network])
-    existed = run_external(["docker", "image", "inspect", case.image], check=False).returncode == 0
-    if not existed:
-        cleanup_stack.add(lambda: run_external(["docker", "image", "rm", case.image], timeout=120))
-        run_external(["docker", "pull", case.image], timeout=300)
+    cleanup_stack.ensure_database_image(case.image)
     metadata = json.loads(run_external(["docker", "image", "inspect", case.image]).stdout)[0]
     entrypoint = metadata["Config"]["Entrypoint"]
     assert len(entrypoint) == 1
@@ -394,10 +391,7 @@ def test_postgres_and_mongo_verified_tls_reach_runtime(
     network = name + "-net"
     cleanup_stack.add(lambda: run_external(["docker", "network", "rm", network], timeout=60))
     run_external(["docker", "network", "create", network])
-    existed = run_external(["docker", "image", "inspect", case.image], check=False).returncode == 0
-    if not existed:
-        cleanup_stack.add(lambda: run_external(["docker", "image", "rm", case.image], timeout=120))
-        run_external(["docker", "pull", case.image], timeout=300)
+    cleanup_stack.ensure_database_image(case.image)
     metadata = json.loads(run_external(["docker", "image", "inspect", case.image]).stdout)[0]
     entrypoint = metadata["Config"]["Entrypoint"]
     assert len(entrypoint) == 1

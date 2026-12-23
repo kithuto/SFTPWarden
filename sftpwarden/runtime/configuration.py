@@ -35,6 +35,9 @@ def load_runtime_config(config_path: str | Path) -> SFTPWardenConfig:
 
 def validate_sshd_candidate(candidate: Path) -> None:
     """Validate a staged daemon config without changing the running daemon."""
+    from sftpwarden.runtime.admission import verify_session_binary
+
+    verify_session_binary()
     subprocess.run(
         ["/usr/sbin/sshd", "-t", "-f", str(candidate)],
         check=True,

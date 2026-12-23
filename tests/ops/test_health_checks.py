@@ -88,6 +88,29 @@ def test_project_health_report_and_compose_healthcheck(
     assert rendered["services"]["sftpwarden"]["healthcheck"]["retries"] == 5
     assert rendered["services"]["sftpwarden"]["healthcheck"]["start_period"] == "30s"
 
+    from sftpwarden.config.access import FTPConfig
+    from sftpwarden.services import access_status
+
+    config.ftp = FTPConfig(
+        transport="plain",
+        host="127.0.0.1",
+        port=2121,
+        passive_min_port=35000,
+        passive_max_port=35005,
+        advertised_address="127.0.0.1",
+    )
+    write_config(root / "sftpwarden.yaml", config)
+    live = {}
+    monkeypatch.setattr(access_status, "inspect_access", lambda _: live)
+    for evidence, status in [
+        ({}, "warn"),
+        (dict(ftp=config.ftp.model_dump(), ftp_held=True), "warn"),
+        (dict(ftp=config.ftp.model_dump(), ftp_held=False), "pass"),
+    ]:
+        live.update(evidence)
+        check = next(c for c in project_health("dev").checks if c.name == "ftp-deployment")
+        assert check.status == status and bool(check.suggestion) == (status == "warn")
+
 
 def test_project_health_warns_about_pending_provider_schema_migration(
     tmp_path: Path,
@@ -297,6 +320,15 @@ def test_project_health_edges_and_runtime_context_commands(
         critical=True,
     )
     assert health_services.runtime_health_from_context(remote_local_sync)[0].status == "pass"
+    monkeypatch.setattr(
+        health_services,
+        "run",
+        lambda command, **kw: CommandResult(
+            command, 0, '{"checks":[{"name":"ftp","message":"plain 0"}]}', ""
+        ),
+    )
+    live = health_services.runtime_health_from_context(remote_local_sync)
+    assert live[-1].message == "Live plain, 0 admitted accounts." and live[-1].suggestion
     missing_remote = remote_local_sync.model_copy(update={"remote": None})
     assert health_services.runtime_health_from_context(missing_remote)[0].status == "fail"
 
@@ -349,6 +381,29 @@ def test_runtime_health_success_and_failures(
     monkeypatch.setattr(health_services, "probe_runtime", lambda *args, **kwargs: (True, "ready"))
     report = runtime_health(root / "sftpwarden.yaml")
     assert report.healthy
+
+    from sftpwarden.config.access import FTPConfig
+    from sftpwarden.runtime import configuration, gate
+
+    config.ftp = FTPConfig(
+        transport="plain",
+        host="127.0.0.1",
+        port=2121,
+        passive_min_port=35000,
+        passive_max_port=35005,
+        advertised_address="127.0.0.1",
+    )
+    write_config(root / "sftpwarden.yaml", config)
+    # A replacement has a fresh container layer, unlike an ordinary restart.
+    configuration.APPLIED_CONFIG_PATH.unlink()
+    applied_runtime_config(root / "sftpwarden.yaml")
+    monkeypatch.setattr(gate, "RUN", root)
+    missing = runtime_health(root / "sftpwarden.yaml")
+    assert any(c.name == "ftp" and c.status == "fail" for c in missing.checks)
+    (root / "access").write_bytes(b"")
+    empty = runtime_health(root / "sftpwarden.yaml")
+    assert empty.healthy
+    assert any(c.name == "ftp" and c.message == "plain 0" and c.suggestion for c in empty.checks)
 
     Path(config.server.state_dir).rmdir()
     missing_dir = runtime_health(root / "sftpwarden.yaml")

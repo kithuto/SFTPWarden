@@ -66,8 +66,15 @@ def config_value(
             )
         loaded = load_config(entry.config)
         data = loaded.model_dump(mode="json")
+        data.setdefault("ftp", loaded.ftp.model_dump())
         if value is None:
-            console.print(format_value(get_dotted(data, path)))
+            console.print(
+                format_value(
+                    None
+                    if path.startswith("ftp.tls.") and not loaded.ftp.tls
+                    else get_dotted(data, path)
+                )
+            )
             raise typer.Exit()
         update_project_config_data(
             entry=entry,
@@ -115,6 +122,7 @@ def update_project_config_value(
     context: str | None,
     config: str | None,
     yes: bool = False,
+    accept_plain_ftp: bool = False,
 ) -> None:
     """Read or update one project config value.
 
@@ -137,8 +145,15 @@ def update_project_config_value(
         )
     loaded = load_config(entry.config)
     data = loaded.model_dump(mode="json")
+    data.setdefault("ftp", loaded.ftp.model_dump())
     if value is None:
-        console.print(format_value(get_dotted(data, path)))
+        console.print(
+            format_value(
+                None
+                if path.startswith("ftp.tls.") and not loaded.ftp.tls
+                else get_dotted(data, path)
+            )
+        )
         return
     update_project_config_data(
         entry=entry,
@@ -147,6 +162,7 @@ def update_project_config_value(
         value=value,
         context_config_path=config,
         yes=yes,
+        accept_plain_ftp=accept_plain_ftp,
     )
 
 
@@ -158,12 +174,27 @@ def update_project_config_data(
     value: str,
     context_config_path: str | None,
     yes: bool,
+    accept_plain_ftp: bool = False,
 ) -> None:
     """Validate and persist one project config mutation."""
     loaded = SFTPWardenConfig.model_validate(data)
     old_name = loaded.project.name
+    if path == "ftp.transport" and loaded.ftp.transport == "off" and value != "off" and not yes:
+        from sftpwarden.cli_commands.manager_input import terminal
+
+        if terminal():
+            value = choose_transport(value)
+    if path.startswith("ftp.tls.") and not loaded.ftp.tls:
+        raise SFTPWardenError("Select both TLS references together with 'config ftp'.")
+    if path == "ftp.transport" and value != "explicit_tls":
+        data["ftp"]["tls"] = None
     set_dotted(data, path, parse_project_config_cli_value(data, path, value))
     updated = SFTPWardenConfig.model_validate(data)
+    if path == "ftp" or path.startswith("ftp."):
+        from sftpwarden.cli_commands.ftp_activation import configure
+
+        configure(entry, loaded, updated, yes=yes, accept_plain=accept_plain_ftp)
+        return
     confirm_provider_schema_config_change(entry, updated, yes=yes, path=path)
     rename = path == "project.name" and updated.project.name != old_name and not context_config_path
     with state_transaction(contexts_path()) if rename else nullcontext():
@@ -222,9 +253,17 @@ def register_project_config_path(path: str) -> None:
         context: Annotated[str | None, typer.Option("--context", "-c")] = None,
         config: Annotated[str | None, typer.Option("--config")] = None,
         yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
+        accept_plain_ftp: Annotated[bool, typer.Option("--accept-plain-ftp", hidden=True)] = False,
     ) -> None:
         try:
-            update_project_config_value(path, value, context=context, config=config, yes=yes)
+            update_project_config_value(
+                path,
+                value,
+                context=context,
+                config=config,
+                yes=yes,
+                accept_plain_ftp=accept_plain_ftp,
+            )
         except SFTPWardenError as exc:
             handle_error(exc)
         except ValueError as exc:
@@ -236,7 +275,48 @@ def register_project_config_path(path: str) -> None:
 
 
 for _path in PROJECT_CONFIG_PATHS:
-    register_project_config_path(_path)
+    if _path != "ftp.enable_for_all_users":
+        register_project_config_path(_path)
+
+
+@config_app.command("ftp.enable_for_all_users")
+def global_ftp(
+    accept_plain_ftp: Annotated[bool, typer.Option("--accept-plain-ftp")] = False,
+    value: Annotated[str | None, typer.Argument()] = None,
+    context: Annotated[str | None, typer.Option("--context", "-c")] = None,
+    config: Annotated[str | None, typer.Option("--config")] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
+) -> None:
+    """Review eligible accounts or stage a global FTP selection for explicit deployment."""
+    from sftpwarden.cli_commands.ftp_activation import configure
+
+    entry = resolve_context(context_name=context, config_path=config, read_only=True)
+    if not entry.config:
+        raise SFTPWardenError("Global activation requires the authoritative project configuration.")
+    original = load_config(entry.config)
+    if value is None and not dry_run:
+        typer.echo(str(original.ftp.enable_for_all_users).lower())
+        return
+    desired = original.model_copy(deep=True)
+    if value is not None:
+        if value.lower() not in ("true", "false"):
+            raise SFTPWardenError("Use true or false.")
+        desired.ftp.enable_for_all_users = value.lower() == "true"
+    result = configure(
+        entry,
+        original,
+        desired,
+        yes=yes or json_output,
+        dry=dry_run,
+        quiet=json_output,
+        accept_plain=accept_plain_ftp,
+    )
+    if json_output:
+        print_json(result)
+    elif dry_run:
+        typer.echo(result)
 
 
 @config_app.command("show")
@@ -279,3 +359,100 @@ def config_default_provider(provider: Annotated[str | None, typer.Argument()] = 
         print_success(f"Default provider set to [bold]{config.default_provider.value}[/bold].")
     except (SFTPWardenError, ValueError) as exc:
         handle_error(cli_error_from_exception(exc))
+
+
+def choose_transport(default: str) -> str:
+    """Allow an explicit transport decision before enabling the shared listener."""
+    while True:
+        value = str(
+            typer.prompt(
+                "Transport for all FTP accounts (plain FTP, explicit_tls for FTPS, off)",
+                default=default,
+            )
+        ).lower()
+        if value in ("plain", "explicit_tls", "off"):
+            return value
+        typer.echo("Select plain, explicit_tls or off.")
+
+
+@config_app.command("ftp")
+def configure_ftp(
+    transport: Annotated[str | None, typer.Option(help="off, plain or explicit_tls")] = None,
+    host: Annotated[str | None, typer.Option()] = None,
+    port: Annotated[int | None, typer.Option()] = None,
+    passive_min_port: Annotated[int | None, typer.Option()] = None,
+    passive_max_port: Annotated[int | None, typer.Option()] = None,
+    advertised_address: Annotated[str | None, typer.Option()] = None,
+    certificate_ref: Annotated[str | None, typer.Option()] = None,
+    private_key_ref: Annotated[str | None, typer.Option()] = None,
+    accept_recovery_certificate: Annotated[
+        str | None, typer.Option("--accept-recovery-certificate", metavar="SHA256")
+    ] = None,
+    context: Annotated[str | None, typer.Option("--context", "-c")] = None,
+    config: Annotated[str | None, typer.Option("--config")] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+    accept_plain_ftp: Annotated[bool, typer.Option("--accept-plain-ftp")] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
+) -> None:
+    """Configure optional legacy access together. SFTP remains recommended."""
+    from sftpwarden.cli_commands.ftp_activation import configure
+    from sftpwarden.cli_commands.manager_input import terminal
+
+    entry = resolve_context(context_name=context, config_path=config, read_only=True)
+    if not entry.config:
+        raise SFTPWardenError("Configure FTP at the authoritative project.")
+    original = load_config(entry.config)
+    data = original.ftp.model_dump()
+    interactive = not (yes or json_output) and terminal()
+    if interactive and (not transport or (data["transport"] == "off" and transport != "off")):
+        transport = choose_transport(transport or data["transport"])
+    if transport is None:
+        raise SFTPWardenError("Select --transport off, plain or explicit_tls.")
+    data["transport"] = transport
+    fields = dict(
+        host=host,
+        port=port,
+        passive_min_port=passive_min_port,
+        passive_max_port=passive_max_port,
+        advertised_address=advertised_address,
+    )
+    if transport == "explicit_tls":
+        data["tls"] = data["tls"] or {}
+        if accept_recovery_certificate is not None:
+            data["tls"]["recovery_certificate_sha256"] = accept_recovery_certificate.lower()
+        elif certificate_ref or private_key_ref:
+            data["tls"].pop("recovery_certificate_sha256", None)
+        fields.update(certificate_ref=certificate_ref, private_key_ref=private_key_ref)
+    elif certificate_ref or private_key_ref or accept_recovery_certificate is not None:
+        raise SFTPWardenError("TLS references require explicit_tls.")
+    else:
+        data["tls"] = None
+    for name, value in fields.items():
+        dest = data["tls"] if name.endswith("_ref") else data
+        if value is None and interactive and transport != "off":
+            value = typer.prompt(
+                name.replace("_", " "),
+                type=int if name.endswith("port") else str,
+                default=dest.get(name),
+            )
+        if value is not None:
+            dest[name] = value
+    try:
+        desired = SFTPWardenConfig.model_validate({**original.model_dump(), "ftp": data})
+    except ValueError as exc:
+        handle_error(cli_error_from_exception(exc))
+        return
+    result = configure(
+        entry,
+        original,
+        desired,
+        yes=yes or json_output,
+        dry=dry_run,
+        quiet=json_output,
+        accept_plain=accept_plain_ftp,
+    )
+    if json_output:
+        print_json(result)
+    elif dry_run:
+        typer.echo(result)

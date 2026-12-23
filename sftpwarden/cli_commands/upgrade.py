@@ -23,6 +23,8 @@ from sftpwarden.utils.errors import SFTPWardenError
 
 def print_result(result: dict[str, Any]) -> None:
     """Explain component outcomes without claiming a deferred server update."""
+    for name, outcome in result.get("account_id_upgrade", {}).items():
+        typer.echo(f"Account IDs for {name}: {outcome}.")
     if result.get("status") == "running":
         console.print(
             result.get("message", "Update is running. Check again with `upgrade --status`.")
@@ -140,6 +142,17 @@ def upgrade(
             raise typer.Exit(1)
         plan["deploy_all_authorized"] = bool(coordinated)
         result = apply_management_update(plan, json_output=json_output)
+        if result.get("status") != "running":
+            from sftpwarden.cli_commands.manager import upgrade_contexts
+
+            pending = upgrade_contexts(not json_output and not yes)
+            if pending:
+                result["password_manager_pending"] = pending
+                if not json_output:
+                    typer.echo(
+                        "Password manager setup pending. Run context password-manager enable "
+                        "for each context and rotate legacy passwords when ready."
+                    )
         if json_output:
             print_json(result)
         else:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -114,9 +116,27 @@ class ReleaseCli:
 class CleanupStack:
     """LIFO cleanup registry for resources created by release tests."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, images: ExitStack | None = None) -> None:
         self.root = root.resolve()
+        self.images = images
         self._callbacks: list[Callable[[], None]] = []
+
+    def ensure_database_image(self, image: str) -> None:
+        """Share only immutable image layers. Containers still belong to one test."""
+        if not re.fullmatch(r"[\w./:-]+@sha256:[0-9a-f]{64}", image):
+            raise ValueError("Database tests require a pinned image digest.")
+        if _database_image_present(image):
+            return
+
+        def remove_owned_image() -> None:
+            if _database_image_present(image):
+                run_external(["docker", "image", "rm", image], timeout=120)
+
+        if self.images is None:
+            self.add(remove_owned_image)
+        else:
+            self.images.callback(remove_owned_image)
+        run_external(["docker", "pull", image], timeout=300)
 
     def remove_tree(self, path: Path) -> None:
         """Remove only owned test trees, including private container-owned files."""
@@ -158,10 +178,26 @@ class CleanupStack:
             ]
 
 
+def _database_image_present(image: str) -> bool:
+    result = run_external(["docker", "image", "inspect", image], check=False, timeout=30)
+    if result.returncode == 0:
+        return True
+    if "No such image" in result.stderr or "No such object" in result.stderr:
+        return False
+    pytest.fail("Cannot determine ownership of the database image.")
+
+
+@pytest.fixture(scope="session")
+def database_images() -> Iterator[ExitStack]:
+    """Release only test-owned layers after all per-case cleanup has run."""
+    with ExitStack() as images:
+        yield images
+
+
 @pytest.fixture
-def cleanup_stack(tmp_path: Path) -> Iterator[CleanupStack]:
+def cleanup_stack(tmp_path: Path, database_images: ExitStack) -> Iterator[CleanupStack]:
     """Return a cleanup stack that always runs at test end."""
-    stack = CleanupStack(tmp_path)
+    stack = CleanupStack(tmp_path, database_images)
     # Registered first, so private test files disappear after owned processes and
     # infrastructure have been stopped, including when fixture setup fails.
     stack.add(lambda: stack.remove_tree(tmp_path))

@@ -1,5 +1,38 @@
 # Recovery and upgrades
 
+Use the [version and rollback checklist](support-matrix.md) before
+changing readers. Stop writes while recovering a shared tree. Check every
+member's access, one unrelated account's isolation and the contents of
+interrupted transfers before allowing clients to resume.
+
+## Password manager recovery
+
+In the 1.5 CLI, use `sftpwarden backup` to include the encrypted
+management state alongside the provider snapshot. Keep the master and the
+one-time recovery code outside ordinary backups. Device unlock grants are
+excluded. A copied archive can still be attacked offline. Protect it like
+the original installation and retain the secrets for its generation.
+
+An unfinished password change or a global batch containing credentials
+blocks capture, including the backup required for conversion. Check
+`context password-manager status --json`, then follow the
+[interrupted publication procedure](password-manager.md) before retrying.
+Verify that the backup completes and check the archive before retiring the source.
+
+Restore into a clean destination, register it with `context add`, then use
+`context password-manager unlock` or `context password-manager recover`.
+Verify a known account's status, delivery and actual login. An existing
+different vault blocks replacement. For an independent project initialize
+a separate manager and enroll or rotate its accounts. Older archives have
+no recoverable originals.
+
+If both unlock methods are lost, preview `context password-manager reset`.
+Check the context and revision before confirming. Issue a new master and
+store the new code, then rotate only the accounts you want to manage.
+Existing client passwords continue working until changed. An old archive
+retains its own unlock methods. After suspected exposure change the master
+and rotate affected client passwords. See the [command guide](cli/users.md#administrator-password-manager).
+
 Use this guide to preserve an existing installation, restore it to a verified
 destination or upgrade from 1.3.0. A recovery includes account access, server
 identity and file ownership as well as file contents.
@@ -18,6 +51,46 @@ context and use a separate destination name. Confirm both before maintenance.
 Runtime capture uses a helper image matching the installed CLI release. The
 Docker host or cluster must be able to obtain that image before maintenance.
 
+The 1.5 runtime reserves a folder GID, its relative
+root, writable path and historical owner IDs in version 3 of `state.json`.
+Keep state and data together. A lost mapping cannot be reconstructed from
+directory names. The recovery helper checks each shared owner and mode against
+this mapping and restores directory inheritance from validated state. Keep
+the full state directory, including delivery history, during recovery.
+
+## Interrupted folder maintenance
+
+Pause external editors, watchers and database writers. Inspect
+`sftpwarden folder status --json` on the original deployment. The runtime
+keeps one private operation journal outside the chroots. The project lock
+precedes SSH or cluster exclusion, the runtime lock and finally the admission
+barrier. A restart restores a pending hold before serving affected users.
+The nested capture cannot reopen login. Readiness remains blocked until
+reconciliation completes.
+
+- Resume with `sftpwarden folder resume acme --operation-id TOKEN --backup PATH`.
+  Use the original context and archive path. Omit the backup for other
+  operations. For account removal or private reassignment omit the folder ID.
+- Before a move or publication, `--cancel` releases only a verified original
+  generation. If capture was interrupted before the archive reached the
+  administrator, cancel and repeat the review with an unused path.
+- Once movement or deletion starts, resume the recorded work. A conflicting
+  provider, replaced inode or changed archive requires investigation. Preserve
+  the journal, remaining data and verified backup. Recover a complete generation
+  into a separate destination if reconciliation is impossible. Never overwrite
+  new uploads or delete a journal to force access.
+- The latest receipt makes a lost completion reply safe to retry. Check
+  authenticated access, ownership, path and file digest before resuming writers.
+  Deploy definition removal after retirement. For Kubernetes, deploy the
+  updated local YAML or CSV to align future projected input with the PVC.
+
+The [conversion preview](cli-reference.md#shared-folder-maintenance) checks the
+entire recovery scope, including generated metadata, temporary storage, free
+space and available file entries. The current limits are 100,000 archive
+members, 100 GiB expanded and 64 MiB per metadata document. Free space or
+select a compatible workspace if checks fail. Store the private archive
+securely. It includes credentials, host keys and other accounts' data.
+
 ## Before maintenance
 
 Pause external provider editors, database writers, the watcher and uploads before
@@ -28,6 +101,28 @@ the replacement passes health and authenticated SFTP checks with the original
 trusted host keys.
 
 ## Capture the running installation
+
+The 1.5 writer uses manifest v3 for project, runtime and conversion archives.
+The reader still accepts valid v1 and v2 archives. A configuration snapshot
+cannot attest the running server's identity. A runtime archive binds the
+provider snapshot and the policy evaluated at capture time to retained IDs,
+host keys and inventory. Keep archives in trusted private storage. Internal
+checksums detect damage and mixed revisions but cannot authenticate the source.
+
+Select `--include-data` on capture and restore to preserve every private
+and shared document, including files left by former members. An empty
+restore without shared files warns and requires a fresh destination. A
+conversion requires its own verified full recovery point. If a folder
+operation is pending, resume or cancel it before ordinary maintenance.
+
+Before upgrading an older project, preserve a matching set of configuration,
+provider, state, host keys, data, external secrets, manager and exact deployment
+artifacts. Upgrade readers on the current schema, including other clients of
+the same database. Verify the deployment and watcher before migrating to v3.
+An incompatible or unverified reader blocks migration. For rollback stop all
+writers and watchers, preserve the current generation separately and restore
+the matching pre-migration set with its original images, chart and CLI.
+A historical reader cannot reliably enforce access rules from a newer schema.
 
 Check `sftpwarden context show prod` and arrange downtime. This example includes
 uploaded files; without `--include-data`, they are excluded:
@@ -127,7 +222,11 @@ group alone does not grant filesystem access. Without those permissions, restore
 stops during inspection before replacing anything. Use a separate empty `--root`
 for recovery without elevated host filesystem access. When an administrator restores
 an operator-owned project, its configuration, provider and journal retain the
-project owner's access.
+project owner's access. The automatic pre-restore archive must pass the
+current runtime checks and includes the encrypted manager when present.
+The manager directory and file must be private and owned by the account
+running recovery. If protected runtime files and the manager require
+different accounts, use a fresh destination.
 
 ### Interrupted local recovery
 
@@ -273,3 +372,71 @@ Pod. Do not blindly `helm rollback` to an old chart revision that used ephemeral
 identity or lacked recorded retention. A rollback to 1.3.0 requires the pre-upgrade
 recovery material and a separately verified recovery destination. Never rotate
 keys or delete retained storage as a shortcut around failed activation.
+
+### Kubernetes provider recovery
+
+Restore the PVC and verify the authoritative YAML or CSV before preparing
+a new Secret. When an older PVC differs from local input and has no verified
+predecessor, reconcile the local file with the recovered provider first.
+A missing or stale revision stops import. Back up the data before resolving
+differences. Helm history cannot recover provider contents from references.
+
+## Optional FTP runtime recovery in 1.5
+
+A runtime backup inventories the advertised endpoint and the ordered SHA-256
+fingerprints of the public certificate chain. A project backup only has the
+configured references. Keep the private key and chain outside all backed-up
+directories. Provision them through a separate protected channel.
+
+1. Restore into an empty destination and leave the service stopped. Restore
+   the original DNS or IP address, passive routing and required provider
+   credentials. For Compose, place the chain and matching private key on the
+   service host, owned by root, with the key mode set to 0600. For Kubernetes
+   or Helm create the referenced Secret in the destination namespace with
+   `tls.crt` and `tls.key` before deployment.
+2. Use the original chain or independently verify the replacement leaf
+   fingerprint with the issuer or administrator, including for a private CA.
+   The following example assumes the same advertised endpoint and ports.
+
+   ```bash
+   openssl x509 -in /srv/tls/tls.crt -outform DER | openssl dgst -sha256
+   sftpwarden config ftp --transport explicit_tls \
+     --certificate-ref /srv/tls/tls.crt --private-key-ref /srv/tls/tls.key \
+     --accept-recovery-certificate "$REVIEWED_SHA256"
+   ```
+
+3. Deploy explicitly and verify readiness. The first start checks endpoint,
+   validity, chain signatures, matching key and the original chain or approved
+   leaf. A missing or mismatched identity keeps admission closed. The runtime
+   consumes its pending check after successful startup. A new backup captures
+   the current identity. Verify the original SSH host fingerprints and test
+   a protected upload and download using a trusted FTPS client with TLS session
+   reuse. Compare file contents, owner IDs and group inheritance.
+
+Preserve the FTPS chain and matching private key separately from the
+project archive. Reattach the protected pair before starting a replacement.
+Validate the endpoint and test a protected transfer with a trusted client.
+Never change the transport to plaintext to work around a failed TLS restart.
+Startup rebuilds access from the provider. Session receipts, open handles and
+the volatile admission files under `/run/sftpwarden` must not be restored.
+
+## SQL credential recovery in schema v3
+
+SFTPWarden generates a random key when it first stores an FTP-only verifier.
+SQLite keeps this key in `state/ftp-sql.key`. Preserve the database and
+private state together. File-only watcher delivery of a SQLite database
+with restricted verifiers is blocked.
+
+For MySQL, MariaDB and PostgreSQL, the corresponding `_ftp_keys` table
+contains a key encrypted using the SQL connection password. Independent
+installations using the same tables and password can read it. Use a strong,
+unique database password. Anyone with that password and the database can
+recover the verifiers. A missing or incorrect credential blocks access.
+
+Back up and verify the project before changing that password. Archives
+containing these external SQL verifiers include a private recovery key in
+`provider/ftp.key`. Restore into a separately initialized empty database
+using the protected provider recovery procedure. A fresh destination wraps
+the recovered key with its own connection password. In-place connection
+password rotation is currently unsupported. Never copy a verifier into the
+account password field.

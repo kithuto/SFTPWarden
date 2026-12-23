@@ -15,14 +15,22 @@ from sftpwarden.providers.sql import (
     delete_missing_sql_users,
     delete_sql_user,
     execute_validated_sql,
+    has_identity,
+    prepare_identity_column,
+    prepare_key_table,
+    prepare_sql_v3,
+    publish_sql_v3,
+    published_sql_v3,
     schema_uses_key_table,
     sql_check_table_query,
     sql_select_user_keys_query,
     sql_select_users_query,
     sql_user_keys_table,
+    sql_v3_layout,
     upsert_sql_user,
     upsert_sql_users,
     users_from_sql_rows,
+    validate_projection,
     validate_sql_read_query,
     validate_sql_table,
 )
@@ -65,19 +73,31 @@ class PyMySQLProvider(BaseProvider):
             with connection.cursor() as cursor:
                 cursor.execute("set transaction isolation level repeatable read")
                 cursor.execute("start transaction with consistent snapshot, read only")
-                query = self.config.query or sql_select_users_query(self.config.table)
+                if self.config.user_schema < 3 and not self.config.query:
+                    self.identity_supported = has_identity(cursor, self.config.table)
+                query = self.config.query or sql_select_users_query(
+                    self.config.table, self.config.user_schema, identity=self.identity_supported
+                )
                 if self.config.query:
                     validate_sql_read_query(query)
                 execute_validated_sql(cursor, query)
+                if self.config.query and (
+                    self.config.user_schema == 3 or getattr(cursor, "description", None)
+                ):
+                    validate_projection(cursor, self.config.user_schema)
+                self.sql_reader = self.sql_credentials(cursor)
                 rows = list(cursor.fetchall())
                 key_rows = None
                 if schema_uses_key_table(self.config.user_schema):
                     execute_validated_sql(cursor, sql_select_user_keys_query(self.config.table))
                     key_rows = list(cursor.fetchall())
-                return users_from_sql_rows(
-                    rows,
-                    key_rows=key_rows,
-                    schema_version=self.config.user_schema,
+                return self.snapshot(
+                    users_from_sql_rows(
+                        rows,
+                        key_rows=key_rows,
+                        schema_version=self.config.user_schema,
+                        credentials=self.sql_reader,
+                    )
                 )
         finally:
             connection.close()
@@ -91,6 +111,15 @@ class PyMySQLProvider(BaseProvider):
         users
             Desired provider users.
         """
+        self.require_writable()
+        if self.config.user_schema == 3 and users.schema_version < 3:
+            raise ProviderError("Cannot downgrade schema v3.")
+        if users.schema_version == 3:
+            if self.config.user_schema != 3:
+                raise ProviderError("Use a checked migration before publishing v3.")
+            self.replace_if_unchanged(self.read(), users)
+            return
+        users = self.snapshot(users)
         self.ensure_schema_storage(users.schema_version)
         validate_sql_table(self.config.table)
         connection = self._connect()
@@ -102,6 +131,7 @@ class PyMySQLProvider(BaseProvider):
                     users,
                     dialect="mysql",
                     schema_version=users.schema_version,
+                    credentials=self.sql_credentials(cursor),
                 )
                 delete_missing_sql_users(cursor, self.config.table, users)
             connection.commit()
@@ -120,6 +150,11 @@ class PyMySQLProvider(BaseProvider):
         user
             User to persist.
         """
+        self.require_writable()
+        if self.config.user_schema == 3:
+            self.mutate_user(self.read(), user.username, user)
+            return
+        user = self.checked_user(user)
         self.ensure_schema_storage(self.config.user_schema)
         validate_sql_table(self.config.table)
         connection = self._connect()
@@ -131,6 +166,7 @@ class PyMySQLProvider(BaseProvider):
                     user,
                     dialect="mysql",
                     schema_version=self.config.user_schema,
+                    credentials=self.sql_credentials(cursor),
                 )
             connection.commit()
         except Exception:
@@ -148,6 +184,7 @@ class PyMySQLProvider(BaseProvider):
         username
             Username to remove.
         """
+        self.require_writable()
         self.ensure_schema_storage(self.config.user_schema)
         validate_sql_table(self.config.table)
         connection = self._connect()
@@ -196,6 +233,12 @@ class PyMySQLProvider(BaseProvider):
             connection.close()
 
     @private_database_errors
+    def prepare_identity(self) -> None:
+        """Add nullable IDs without upgrading the configured provider schema."""
+        self.require_writable()
+        self._checked_mutation(lambda cursor: prepare_identity_column(cursor, self.config.table))
+
+    @private_database_errors
     def mutate_user(
         self,
         expected: ProviderUsers,
@@ -205,6 +248,9 @@ class PyMySQLProvider(BaseProvider):
         migrate_schema: bool = False,
     ) -> None:
         """Compare and edit one user while holding transactional row locks."""
+        self.require_writable()
+        if replacement is not None:
+            replacement = self.checked_replacement(replacement, expected)
         if migrate_schema:
             self.ensure_schema_storage(expected.schema_version)
         self._checked_mutation(
@@ -217,17 +263,22 @@ class PyMySQLProvider(BaseProvider):
                 dialect="mysql",
                 source_schema=self.config.user_schema,
                 migrate_schema=migrate_schema,
+                provider=self,
             )
         )
 
     @private_database_errors
     def replace_if_unchanged(self, expected: ProviderUsers, replacement: ProviderUsers) -> None:
         """Check the complete source snapshot before a transactional bulk replacement."""
-        if replacement.schema_version != expected.schema_version:
+        self.require_writable()
+        replacement = self.snapshot(replacement, expected)
+        if replacement.schema_version == 3 and expected.schema_version < 3:
+            self.ensure_schema_storage(3, source_schema=expected.schema_version)
+        elif replacement.schema_version != expected.schema_version:
             self.ensure_schema_storage(replacement.schema_version)
         self._checked_mutation(
             lambda cursor: replace_sql_snapshot(
-                cursor, self.config.table, expected, replacement, dialect="mysql"
+                cursor, self.config.table, expected, replacement, dialect="mysql", provider=self
             )
         )
 
@@ -245,6 +296,8 @@ class PyMySQLProvider(BaseProvider):
         try:
             with connection.cursor() as cursor:
                 execute_validated_sql(cursor, sql_check_table_query(self.config.table))
+                if self.config.user_schema == 3 and not published_sql_v3(cursor, self.config.table):
+                    return False
                 if schema_uses_key_table(self.config.user_schema):
                     execute_validated_sql(
                         cursor,
@@ -261,11 +314,18 @@ class PyMySQLProvider(BaseProvider):
     @private_database_errors
     def create_table(self) -> None:
         """Create the configured users table."""
+        self.require_writable()
         validate_sql_table(self.config.table)
         connection = self._connect()
         try:
             with connection.cursor() as cursor:
-                execute_validated_sql(cursor, create_sql_users_table_statement(self.config.table))
+                execute_validated_sql(
+                    cursor,
+                    create_sql_users_table_statement(self.config.table, self.config.user_schema),
+                )
+                if self.config.user_schema == 3:
+                    prepare_key_table(cursor, self.config.table)
+                    publish_sql_v3(cursor, self.config.table)
                 if schema_uses_key_table(self.config.user_schema):
                     execute_validated_sql(
                         cursor,
@@ -279,14 +339,41 @@ class PyMySQLProvider(BaseProvider):
             connection.close()
 
     @private_database_errors
-    def ensure_schema_storage(self, schema_version: int) -> None:
+    def access_schema(self) -> int | None:
+        """Discover the authoritative layout across implicit DDL commits."""
+        table = self.config.table
+        connection = self._connect()
+        try:
+            with connection.cursor() as cursor:
+                if not sql_v3_layout(cursor, table):
+                    return None
+                if published_sql_v3(cursor, table, layout_checked=True):
+                    return 3
+                cursor.execute(f"select id from {table}_ftp_keys where id=0")  # noqa: S608
+                return 1 if cursor.fetchone() else 2
+        finally:
+            connection.close()
+
+    @private_database_errors
+    def ensure_schema_storage(
+        self, schema_version: int, *, source_schema: int | None = None
+    ) -> None:
         """Ensure tables required by a user schema exist."""
+        self.require_writable()
         validate_sql_table(self.config.table)
         if not schema_uses_key_table(schema_version):
             return
         connection = self._connect()
         try:
             with connection.cursor() as cursor:
+                if schema_version == 3:
+                    prepare_sql_v3(cursor, self.config.table, dialect="mysql")
+                    if source_schema == 1:
+                        # Record the anonymous-key source before CREATE implicitly commits.
+                        cursor.execute(
+                            f"insert into {self.config.table}_ftp_keys (id) values (0) "  # noqa: S608
+                            "on duplicate key update id=0"
+                        )
                 execute_validated_sql(
                     cursor,
                     create_sql_user_keys_table_if_missing_statement(self.config.table),

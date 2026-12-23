@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from sftpwarden.runtime.capabilities import READER
 from sftpwarden.utils._version import get_version
 from sftpwarden.utils.paths import app_home
 from sftpwarden.utils.persistence import atomic_bytes
@@ -31,6 +32,7 @@ def publish_process(instance: str, started: float) -> None:
                 "instance": instance,
                 "pid": os.getpid(),
                 "version": get_version(),
+                "reader": READER,
                 "python": sys.executable,
                 "started": started,
                 "heartbeat": time.time(),

@@ -201,7 +201,12 @@ def test_completed_watcher_receipt_needs_current_process_evidence(monkeypatch):
     receipt = watcher.read_receipt()
     receipt["process"] = {"instance": "live"}
     watcher.installation_receipt().write_text(json.dumps(receipt))
-    process = {"instance": "live", "version": get_version(), "heartbeat": 100}
+    process = {
+        "instance": "live",
+        "version": get_version(),
+        "heartbeat": 100,
+        "reader": watcher.READER,
+    }
     watcher.process_path().parent.mkdir(parents=True, exist_ok=True)
     watcher.process_path().write_text(json.dumps(process))
     monkeypatch.setattr(watcher.time, "time", lambda: 101)

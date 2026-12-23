@@ -27,6 +27,11 @@ def test_prepare_owns_mutation_window_and_reports_unverified_preview(
         kubernetes_identity, "prepare_provider_secret", lambda config: events.append("credentials")
     )
 
+    monkeypatch.setattr(
+        "sftpwarden.services.kubernetes_delivery.prepare_inputs",
+        lambda config, root: events.append("inputs"),
+    )
+
     @contextmanager
     def lock(config, purpose):
         assert purpose == "preparation"
@@ -47,7 +52,9 @@ def test_prepare_owns_mutation_window_and_reports_unverified_preview(
         ],
     )
     assert result.exit_code == 0, result.output
-    assert events == ([] if dry_run else ["locked", "identity", "credentials", "unlocked"])
+    assert events == (
+        [] if dry_run else ["locked", "identity", "inputs", "credentials", "unlocked"]
+    )
     if json_output:
         assert json.loads(result.output)["status"] == (
             "live_prerequisites_unverified" if dry_run else "prepared"

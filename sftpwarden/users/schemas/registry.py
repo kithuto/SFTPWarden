@@ -20,6 +20,7 @@ def _load_builtin_schemas() -> None:
     _BUILTINS_LOADED = True
     import sftpwarden.users.schemas.v1  # noqa: F401
     import sftpwarden.users.schemas.v2  # noqa: F401
+    import sftpwarden.users.schemas.v3  # noqa: F401
 
 
 def register_user_schema(schema_class: type[_SchemaT]) -> type[_SchemaT]:
@@ -37,6 +38,8 @@ def supported_user_schemas() -> tuple[UserSchemaVersion, ...]:
 def validate_user_schema_version(value: Any) -> UserSchemaVersion:
     """Validate a provider user schema version."""
     try:
+        if type(value) not in (int, str):
+            raise ValueError
         version = int(value)
     except (TypeError, ValueError) as exc:
         choices = ", ".join(str(item) for item in supported_user_schemas())

@@ -74,7 +74,9 @@ def test_watcher_install_is_idempotent_and_can_replace(
 ) -> None:
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     runner = CliRunner()
-    init = runner.invoke(app, ["init", "dev", "--root", str(tmp_path / "project"), "--yes"])
+    init = runner.invoke(
+        app, ["init", "--no-password-manager", "dev", "--root", str(tmp_path / "project"), "--yes"]
+    )
     assert init.exit_code == 0, init.output
 
     first = runner.invoke(
@@ -362,7 +364,7 @@ def test_poll_watch_syncs_changed_targets_once(
     from sftpwarden.utils.constants import CONTAINER_PROVIDER_DATA_DIR
     from sftpwarden.watcher import polling
 
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     config.provider.path = f"{CONTAINER_PROVIDER_DATA_DIR}/users.yaml"
     write_config(project / "sftpwarden.yaml", config)
     users_file = project / "provider" / "users.yaml"
@@ -423,7 +425,7 @@ def test_docker_watcher_mounts_only_explicit_ssh_key(
     monkeypatch.setenv("HOME", str(user_home))
     project = tmp_path / "prod-project"
     project.mkdir()
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     write_config(project / "sftpwarden.yaml", config)
     (project / "users.yaml").write_text(empty_provider_text(config.provider.type), encoding="utf-8")
     entry = remote_context(
@@ -461,7 +463,7 @@ def test_docker_watcher_rejects_default_ssh_identity(
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     project = tmp_path / "prod-project"
     project.mkdir()
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     write_config(project / "sftpwarden.yaml", config)
     (project / "users.yaml").write_text(empty_provider_text(config.provider.type), encoding="utf-8")
     entry = remote_context(
@@ -486,7 +488,7 @@ def test_docker_watcher_rejects_missing_explicit_ssh_key(
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     project = tmp_path / "prod-project"
     project.mkdir()
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     write_config(project / "sftpwarden.yaml", config)
     (project / "users.yaml").write_text(empty_provider_text(config.provider.type), encoding="utf-8")
     entry = remote_context(
@@ -510,7 +512,9 @@ def test_watcher_status_json_reports_state_and_targets(
 ) -> None:
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     runner = CliRunner()
-    init = runner.invoke(app, ["init", "dev", "--root", str(tmp_path / "project"), "--yes"])
+    init = runner.invoke(
+        app, ["init", "--no-password-manager", "dev", "--root", str(tmp_path / "project"), "--yes"]
+    )
     assert init.exit_code == 0, init.output
     runner.invoke(app, ["watcher", "install", "--watcher", "systemd", "--yes", "--no-activate"])
 
@@ -528,7 +532,9 @@ def test_watcher_uninstall_clears_global_metadata(
 ) -> None:
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     runner = CliRunner()
-    init = runner.invoke(app, ["init", "dev", "--root", str(tmp_path / "project"), "--yes"])
+    init = runner.invoke(
+        app, ["init", "--no-password-manager", "dev", "--root", str(tmp_path / "project"), "--yes"]
+    )
     assert init.exit_code == 0, init.output
     runner.invoke(app, ["watcher", "install", "--watcher", "systemd", "--yes", "--no-activate"])
 
@@ -543,7 +549,9 @@ def test_systemd_watcher_install_plan_uses_sudo(
 ) -> None:
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     runner = CliRunner()
-    init = runner.invoke(app, ["init", "dev", "--root", str(tmp_path / "project"), "--yes"])
+    init = runner.invoke(
+        app, ["init", "--no-password-manager", "dev", "--root", str(tmp_path / "project"), "--yes"]
+    )
     assert init.exit_code == 0, init.output
 
     result = runner.invoke(
@@ -567,7 +575,7 @@ def test_context_add_remote_local_sync_auto_installs_watcher(
     )
     root = tmp_path / "prod-project"
     root.mkdir()
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     write_config(root / "sftpwarden.yaml", config)
     (root / "users.yaml").write_text(empty_provider_text(config.provider.type), encoding="utf-8")
     runner = CliRunner()
@@ -577,6 +585,7 @@ def test_context_add_remote_local_sync_auto_installs_watcher(
         [
             "context",
             "add",
+            "--no-password-manager",
             "prod",
             "deploy@example.com:/opt/sftpwarden",
             "--root",
@@ -598,7 +607,7 @@ def test_context_remove_uninstalls_watcher_when_no_local_sync_targets_remain(
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "prod-project"
     root.mkdir()
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     write_config(root / "sftpwarden.yaml", config)
     (root / "users.yaml").write_text(empty_provider_text(config.provider.type), encoding="utf-8")
     entry = remote_context(
@@ -630,7 +639,7 @@ def test_sync_target_escapes_ssh_key_transport(
     monkeypatch.setattr(watcher_module, "system_is", lambda name: name == "Linux")
     key_path = tmp_path / "id deploy;rm"
     key_path.write_text("private-key", encoding="utf-8")
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     config.provider.path = f"{CONTAINER_PROVIDER_DATA_DIR}/users.yaml"
     write_config(tmp_path / "sftpwarden.yaml", config)
     local_file = tmp_path / "provider" / "users.yaml"
@@ -667,7 +676,7 @@ def test_sync_target_streams_only_validated_provider_bytes(
     from sftpwarden.utils.constants import CONTAINER_PROVIDER_DATA_DIR
     from sftpwarden.watcher import delivery
 
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     config.provider.path = f"{CONTAINER_PROVIDER_DATA_DIR}/users.yaml"
     write_config(tmp_path / "sftpwarden.yaml", config)
     local_file = tmp_path / "provider" / "users.yaml"
@@ -708,7 +717,7 @@ def test_sync_target_uses_native_ssh_on_windows(
 ) -> None:
     from sftpwarden.utils.constants import CONTAINER_PROVIDER_DATA_DIR
 
-    config = default_project_config("prod")
+    config = default_project_config("prod", user_schema=2)
     config.provider.path = f"{CONTAINER_PROVIDER_DATA_DIR}/users.yaml"
     write_config(tmp_path / "sftpwarden.yaml", config)
     local_file = tmp_path / "provider" / "users.yaml"
@@ -731,6 +740,17 @@ def test_sync_target_uses_native_ssh_on_windows(
     assert rendered.startswith("ssh ")
     assert " -p 22 " in rendered
     assert "rsync" not in rendered
+
+
+def test_docker_watcher_protects_retained_local_store(tmp_path, monkeypatch):
+    from sftpwarden.services.manager_storage import DIRECTORY
+
+    entry = local_context("retained", tmp_path, ProviderType.YAML, critical=False)
+    monkeypatch.setattr(docker_backend, "docker_watcher_remote_contexts", lambda: [entry])
+    assert docker_backend.docker_watcher_project_volumes()
+    (tmp_path / DIRECTORY).mkdir(mode=0o700)
+    with pytest.raises(ContextError, match="password manager"):
+        docker_backend.docker_watcher_project_volumes()
 
 
 def test_docker_watcher_ignores_context_without_remote(
