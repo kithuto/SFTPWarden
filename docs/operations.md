@@ -3,16 +3,46 @@
 Use this guide after [Getting Started](getting-started.md). Commands run on your
 administrator computer unless a section says otherwise.
 
-Before changing an installation, confirm the active context with
-`sftpwarden context show`. Changing your shell directory does not switch the
-active context. Use `sftpwarden context use NAME` or pass `--context NAME`
-where supported.
+## Choose a context
+
+A context is a saved name for an installation. A **local** context keeps the
+project on your computer, even when you deploy to a Kubernetes cluster.
+A **remote** context connects to a Docker host over SSH. Choose the remote
+mode according to where you edit the project.
+
+| Setup | Where you work | How changes reach the server |
+| --- | --- | --- |
+| [Local Compose](#local-runtime) | Edit the project and manage users on the Docker host. | Deploy locally. The container reads the mounted provider or database. |
+| [Remote local-sync](#create-a-local-sync-project) | Edit a project on your workstation. | Deploy over SSH. The watcher can deliver YAML, CSV and SQLite user files between deployments. |
+| [Remote-only](#register-a-remote-only-project) | Keep the existing project on the server. Edit its files there or manage its external database. | Use the local CLI over SSH to deploy, refresh, check health and back up. No local project copy or watcher is required. |
+| [Kubernetes manifests](#kubernetes-manifests) | Edit a local project and select the target cluster and namespace. | Use `deploy` or `kube apply`. Redeploy changed YAML or CSV users. |
+| [Helm](#helm) | Edit a local project and manage the cluster release with Helm. | Use `deploy` or `helm upgrade --install`. Redeploy changed YAML or CSV users. |
+
+### Select and check the target
+
+Replace `prod` with a registered name. Check the paths and host before making
+changes, especially if you manage several servers.
+
+```bash
+sftpwarden context ls
+sftpwarden context use prod
+sftpwarden context current
+sftpwarden context show
+```
+
+Changing directories leaves the saved selection in place. Where supported,
+`--context NAME` selects a target for one command. It takes precedence over
+`SFTPWARDEN_CONTEXT`, which overrides the saved default. `context clear`
+clears the default without deleting anything. See
+[Context commands](cli/contexts.md) for registration, renaming and removal.
+
+### Apply a change
 
 | You changed… | Next action |
 | --- | --- |
 | A user through the CLI | The command normally refreshes automatically. |
 | Users in a provider outside the CLI | Automatic synchronization applies them; refresh if you want to request it now. |
-| A local file for a remote local-sync project | Let the watcher deliver it and refresh. |
+| A local YAML, CSV or SQLite user file for remote local-sync | Let the watcher deliver it and refresh. |
 | A local YAML/CSV file for Kubernetes | Deploy to deliver the file to the Pod. |
 | Project or deployment configuration | Preview and deploy explicitly. |
 | Only a user's comment | No runtime refresh is needed. |
@@ -75,9 +105,14 @@ sftpwarden deploy --context prod
 ```
 
 Upgrade updates management tools and reports which servers still need deployment.
-Deploy inspects the running version, prepares required migrations and verifies the
-activated runtime. Official images advance; custom images remain under their
-maintainer's control. Review the backup recommendation before confirming.
+Deploy checks the runtime version, prepares supported migrations and verifies
+the result. Official images advance to the CLI version. Custom images remain
+under their maintainer's control. Verify a backup before confirming.
+
+The 1.5 CLI refuses to downgrade a newer runtime. For older runtimes, the
+[minimum direct upgrade version](support-matrix.md#upgrade-and-rollback-checklist)
+is 1.3.0. A 1.2.x server needs an intermediate upgrade. Keep the current user
+schema until all readers support the new format.
 
 An incompatible watcher requires a coordinated update: the command lists the
 incompatibility and asks to deploy **every registered context** before starting
@@ -206,18 +241,24 @@ files for remote `local-sync` contexts and also does not sync `sftpwarden.yaml`.
 
 ## Remote Deploy
 
-Choose where the editable project should live:
+Run the CLI on your workstation. The server needs SSH, Docker with Compose v2
+and a deployment account that can manage containers and write the project.
+It does not need a separate SFTPWarden CLI installation. Replace
+`deploy@example.com` with that SSH account, distinct from an SFTP user.
 
-| Mode | Source of project files | Best fit |
-| --- | --- | --- |
-| Local-sync | Administrator computer | Manage files locally and deliver them over SSH. |
-| Remote-only | Remote server | Operate a project maintained on that server. |
-
-You need SSH access to a Docker host with Compose v2, permission to manage its
-containers and a writable project destination. Replace `deploy@example.com`
-with your deployment account. This is separate from an SFTP user such as Alice.
+Use the full remote path. In 1.5 remote-only deploy looks for `sftpwarden.yaml` in the
+specified directory. Omitting the path uses the configured default, normally
+`~/sftpwarden`. There is no automatic project search. Setup normally checks
+SSH and `docker compose version`. Registering a context alone does not verify
+the project or upgrade the service. If the password manager choice is pending,
+registration can save that choice on the server.
 
 ### Create a local-sync project
+
+Start in an empty local directory and use a new remote destination.
+**Synchronization goes from your computer to the server.** Neither `init`
+nor `context add` downloads an existing remote project. Pointing a new local
+project at an existing installation risks overwriting its settings or users.
 
 ```bash
 mkdir -p ~/sftpwarden-prod
@@ -231,73 +272,89 @@ sftpwarden deploy
 
 After deployment, run `sftpwarden health` and connect to the remote server's
 published SFTP port. Check firewall rules and the configured bind address.
+The [watcher](#watcher) handles user files. Deploy changes to
+`sftpwarden.yaml` explicitly. If you already have the matching local project,
+register it with [context add](cli/contexts.md#sftpwarden-context-add).
 
 ### Register a remote-only project
 
-Use this alternative when the project already exists on the remote server.
-Remote-only init registers its location; it does not create remote project files:
+Choose this mode when the project exists only on the server. Register it
+without redeploying, then check the runtime if it is already running.
 
 ```bash
-sftpwarden init archive --remote deploy@example.com:/opt/sftpwarden-archive \
-  --remote-only \
-  --critical
-
-sftpwarden deploy --context archive --dry-run
-sftpwarden deploy --context archive
+sftpwarden context add archive deploy@example.com:/opt/sftpwarden-archive --remote-only --critical
+sftpwarden context use archive
+sftpwarden context show
 sftpwarden health --context archive
 ```
 
-Remote-only contexts have no local provider to edit. Manage accounts from the
-project on the server or through its external database. The watcher is not used.
-
-Remote setup checks verify SSH connectivity and `docker compose version`.
-Local deploys also check Docker Compose before applying the generated Compose
-file. Source checkouts build `sftpwarden:local`; Python package installations
-pull `ghcr.io/kithuto/sftpwarden:<installed-version>`.
-
-Use `sftpwarden context add` when the project already exists on the remote host and
-you only need to register it locally:
+Alternatively, register and select the context in one step.
 
 ```bash
-sftpwarden context add existing deploy@example.com:/opt/existing-sftp --remote-only --critical
-sftpwarden context use existing
+sftpwarden init archive --remote deploy@example.com:/opt/sftpwarden-archive \
+  --remote-only --critical
 ```
+
+In 1.5 this cannot create the remote project from scratch.
+Commands that need a local project, such as
+`config` and `user create`, require a different workflow. Edit the
+configuration and file provider on the server or use its external database.
+
+Use `sftpwarden refresh --context archive` to apply users already available
+on the server. Before deploying configuration changes, check the installed
+CLI and preview the runtime version change.
+
+```bash
+sftpwarden version
+sftpwarden deploy --context archive --dry-run
+```
+
+Review the [upgrade limits](support-matrix.md#upgrade-and-rollback-checklist)
+and verify a backup before running `sftpwarden deploy --context archive`.
+Official images advance to the CLI release. Deployment can interrupt transfers.
 
 ## Context Cleanup
 
-Removing a context can delete its project directory and stop its runtime.
-Use `context clear` if you only want to clear the active selection.
+Use `sftpwarden context clear` to deselect a project without deleting it.
+**Removing a context can permanently delete files.** First check
+`sftpwarden context show --name prod` and keep a verified [backup](recovery.md)
+outside the project directories. Review any local edits still awaiting delivery.
 
-There are three cleanup cases:
+| Setup | What local cleanup does |
+| --- | --- |
+| Local Compose | Attempts to stop Compose and removes the eligible project directory, including any uploads and host keys inside it. |
+| Remote local-sync | Removes the eligible workstation copy and updates the watcher. You can keep the remote project running. |
+| Remote-only | Removes the local registration. There is no local project copy to delete. |
+| Kubernetes or Helm | Removes the eligible local project. Cluster resources, persistent volumes and Helm releases require separate cleanup. |
 
-- If a project folder is deleted manually, the next context-aware SFTPWarden
-  command prunes the stale local registry entry. For remote contexts this is
-  local-only cleanup; SFTPWarden does not SSH to the remote host and does not
-  remove remote Docker resources or remote files.
-- Remote-only contexts have no local project folder. If their remote project
-  folder is deleted manually, the next real remote operation such as `deploy`,
-  `refresh`, `health` or `backup` removes only the stale local registry entry.
-  If the remote server itself does not respond, SFTPWarden keeps the context and
-  reports a controlled connectivity error with an SSH troubleshooting hint.
-- If you run `sftpwarden context remove <name>`, SFTPWarden treats that as an
-  explicit cleanup request. It removes the local registry entry, deletes the
-  project-owned local root when it is not shared with another context, stops the
-  local Compose runtime when possible and updates or uninstalls the watcher when
-  needed.
+### Keep the remote service running
 
-Remote context removal keeps remote files by default in non-interactive mode:
+For either remote mode, answer **yes, then no**. Both prompts default to
+No. Pressing Enter at the first prompt cancels the operation. Pressing Enter
+at the second confirms local cleanup only.
 
-```bash
-sftpwarden context remove prod --yes
+```console
+$ sftpwarden context remove prod
+Remove context prod and clean local project resources? [y/n] (n): y
+Remove remote runtime and project files at deploy@example.com:/opt/sftpwarden? [y/n] (n): n
 ```
 
-Interactive removal asks whether to delete remote runtime/project data. For CI or
-scripts, the following alternative also destroys the remote project and runtime
-data. Back up anything you need before using it:
+For the same local-only result without prompts, use
+`sftpwarden context remove prod --yes`. To manage the surviving server from
+another workstation, [register the remote project](#register-a-remote-only-project).
 
-```bash
-sftpwarden context remove prod --yes --delete-remote
-```
+### Remove the remote project too
+
+Answer **yes to both prompts** only if you intend to stop the service and
+delete the remote project directory, including documents and host keys
+stored there. External databases and backups elsewhere are separate.
+
+**In 1.5, `--delete-remote` skips the second question.** Even if the only
+prompt mentions local cleanup, accepting it requests deletion at both ends.
+See [all four flag combinations](cli/contexts.md#sftpwarden-context-remove)
+before using this option. Use a verified absolute remote path. With a path
+starting in `~/`, version 1.5.0 can report success while leaving the remote
+project running. Verify the service and directory on the host after removal.
 
 ## Kubernetes Deploy
 
@@ -381,20 +438,17 @@ namespace or use `--no-create-namespace` to abort instead of creating a missing
 namespace. Use `sftpwarden config kubernetes.namespace <name>` later when a
 cluster policy requires a different namespace.
 
-If you are preparing manifests or values before cluster access is available, run
-`init` with `--skip-checks`, then create or select the namespace before the first
-deploy.
+For offline preparation use `init` with `--skip-checks --no-password-manager`.
+Enabling the manager requires a connection. Create or select the namespace
+before the first deploy.
 
 ### Provider delivery and storage
 
-File-backed providers use a provider PVC. YAML and CSV providers are declarative
-for Kubernetes projects: when SFTPWarden writes and applies manifests or Helm
-values from a local project, it renders the current local `users.yaml` or
-`users.csv` into the deployment and the init container copies that content into
-the provider PVC during the runtime rollout. That means the users in the cluster
-match the provider file that was deployed. Treat the rendered manifest or Helm
-values as operational deployment material because they include the YAML/CSV user
-entries that will be copied to the provider PVC.
+For YAML and CSV, the CLI sends each revision in a private Kubernetes
+Secret. Generated manifests and Helm values contain only its name. During
+rollout, the init container checks the previous revision before writing
+to the provider volume (PVC). If an existing volume differs from the
+expected contents, review the differences before retrying.
 
 `sftpwarden refresh` reloads users that are already visible inside the running
 runtime. It does not copy local YAML/CSV files into Kubernetes by itself and the

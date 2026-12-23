@@ -26,6 +26,7 @@ and [upgrade procedure](upgrading-to-1.5.md) before updating an existing server.
 | Give several accounts access to one directory | [Share an SFTP folder](shared-folders.md) |
 | Connect a partner who requires FTP | [Legacy FTP and explicit FTPS](legacy-ftp.md) |
 | Change the port or understand project settings | [Configuration](configuration.md) |
+| Choose a context and switch between installations | [Compare deployment options](operations.md#choose-a-context) |
 | Manage users or operate a remote server | [Operations](operations.md) |
 | Recover an installation or upgrade an existing one | [Recovery](recovery.md) |
 

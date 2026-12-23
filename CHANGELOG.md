@@ -21,7 +21,7 @@ future work. Stabilization patches and released changes are recorded separately.
 
 | Version | Delivery | Planned outcome |
 | --- | --- | --- |
-| v1.6 | Audit, Sessions and Maintenance | Investigate transfers, disconnect sessions and pause access for a user, folder or deployment. |
+| v1.6 | Remote Administration, Audit, Sessions and Maintenance | Discover, create or adopt remote projects in either SSH mode. Review upgrades, investigate transfers, disconnect sessions and pause access by user, folder or deployment. |
 | v1.7 | Security and Client Trust | Manage trusted keys, security profiles, source networks, connection limits and temporary blocks. |
 | v1.8 | Access Policies and Templates | Give members different permissions, apply reusable account templates and explain effective access. |
 | v1.9 | Diagnostics and Adoption | Compare desired and applied state, preview repairs and bulk imports, and migrate existing installations. |

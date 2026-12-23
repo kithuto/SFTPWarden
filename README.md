@@ -140,13 +140,14 @@ For a complete first transfer and the recommended SSH key setup, follow
 ## Deployment Choices
 
 Choose where the server runs independently of where you store user accounts.
-Docker Compose is the default; Kubernetes is optional.
+Docker Compose is the default. [Compare contexts](docs/operations.md#choose-a-context)
+to see where to edit files and how to apply changes.
 
 | Model | Choose it when | Guide |
 | --- | --- | --- |
 | Local Compose | You administer Docker on the same machine as the CLI. Useful for learning and single-host installations. | [Local runtime](docs/operations.md#local-runtime) |
-| Remote local-sync | You keep project files on your workstation and deploy to a server over SSH. | [Remote deployment](docs/operations.md#remote-deploy) |
-| Remote-only | A project already exists on the server and you want to administer it in place. | [Remote deployment](docs/operations.md#remote-deploy) |
+| Remote local-sync | You keep project files on your workstation and deploy them over SSH. | [Create a local-sync project](docs/operations.md#create-a-local-sync-project) |
+| Remote-only | The project already exists on the server. You edit files there and run operational commands over SSH. | [Register a remote project](docs/operations.md#register-a-remote-only-project) |
 | Kubernetes / Helm | You already operate a cluster and want to deploy through manifests or a chart. | [Kubernetes deployment](docs/operations.md#kubernetes-deploy) |
 
 ## Project Files
@@ -279,11 +280,12 @@ The documentation uses Sphinx. Build instructions are in
 These are planned capabilities. See the [changelog](CHANGELOG.md) for release
 history and the longer future roadmap.
 
-### v1.6 - Audit, Sessions and Maintenance
+### v1.6 - Remote Administration, Audit, Sessions and Maintenance
 
-Investigate transfers, inspect live sessions and disconnect a session.
-Put a user, folder or deployment into maintenance by blocking new logins,
-waiting for transfers to finish or disconnecting immediately.
+Find existing servers or create projects from the local CLI. Manage files
+on the server with remote-only or import them into a local-sync workspace.
+Review upgrades, investigate transfers, disconnect sessions and pause access
+for one user, a folder or the entire deployment.
 
 ### v1.7 - Security and Client Trust
 
