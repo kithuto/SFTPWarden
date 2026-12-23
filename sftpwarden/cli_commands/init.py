@@ -10,6 +10,14 @@ from rich.prompt import Confirm, Prompt
 
 from sftpwarden.cli_commands.app import app
 from sftpwarden.cli_commands.errors import handle_error
+from sftpwarden.cli_commands.manager_input import (
+    Accept,
+    Enrollment,
+    Master,
+    OptOut,
+    Recovery,
+    enroll_existing,
+)
 from sftpwarden.cli_commands.prompts import prompt_mongodb_dsn, prompt_sql_dsn
 from sftpwarden.cli_commands.workflows import install_context_watcher
 from sftpwarden.config import (
@@ -46,6 +54,7 @@ from sftpwarden.providers import (
 from sftpwarden.remote.checks import verify_remote_runtime_requirements
 from sftpwarden.render.compose import write_compose
 from sftpwarden.services.deploy import kubectl_command, translate_command_failure
+from sftpwarden.services.manager_storage import manager_for
 from sftpwarden.system.commands import CommandResult, run
 from sftpwarden.users import ProviderUsers
 from sftpwarden.users.schemas import validate_user_schema_version
@@ -59,6 +68,10 @@ from sftpwarden.utils.state_transactions import state_transaction
 @app.command()
 def init(
     context_name: Annotated[str | None, typer.Argument(help="Context name to create.")] = None,
+    no_password_manager: OptOut = False,
+    master_file: Master = None,
+    recovery_out: Recovery = None,
+    accept_weak_master: Accept = False,
     context: Annotated[
         str | None, typer.Option("--context", "-c", help="Context name for remote init.")
     ] = None,
@@ -84,8 +97,8 @@ def init(
     ] = "sftp_users",
     user_schema: Annotated[
         int,
-        typer.Option("--user-schema", help="User provider schema version: 1 or 2."),
-    ] = 2,
+        typer.Option("--user-schema", help="User provider schema version: 1, 2 or 3 (default)."),
+    ] = 3,
     deploy_method: Annotated[
         str,
         typer.Option(
@@ -184,11 +197,16 @@ def init(
         Whether confirmation prompts should be skipped.
     """
     try:
-        ensure_home()
+        enrollment = Enrollment(no_password_manager, master_file, recovery_out, accept_weak_master)
+        if user_schema == 3:
+            from sftpwarden.services.reader_compatibility import IMPACT
+
+            print_info(IMPACT)
         if remote is not None and remote_url is not None:
             raise SFTPWardenError("Use either --remote or --remote-url, not both.")
         if context_name == "remote" or remote is not None or remote_url is not None:
             init_remote_context(
+                enrollment=enrollment,
                 name=context if context_name == "remote" else context_name or context,
                 provider=provider,
                 root=root,
@@ -224,7 +242,10 @@ def init(
             )
         ):
             raise typer.Exit(1)
+        enrollment.check_paths(expand_path(root) if root else Path.cwd())
+        choice = enrollment.choose(name)
         selected_provider = resolve_provider(provider)
+        ensure_home()
         with state_transaction(global_config_path()):
             global_config = load_global_config()
             if global_config.default_provider is None:
@@ -242,6 +263,7 @@ def init(
             and not Confirm.ask(f"Use local root {selected_root}?", default=True)
         ):
             selected_root = expand_path(Prompt.ask("Local root", default=str(selected_root)))
+            enrollment.check_paths(selected_root)
         selected_root.mkdir(parents=True, exist_ok=True)
         config = init_project_config(
             name,
@@ -269,6 +291,19 @@ def init(
             and not Confirm.ask(f"Overwrite {config_path}?", default=False)
         ):
             raise typer.Exit(1)
+        entry = local_context(name, selected_root, selected_provider, critical)
+        if skip_checks and choice is None and config.deploy.target == DeployTarget.KUBERNETES:
+            entry.manager_opt_out_pending = True
+        else:
+            manager = manager_for(entry, config)
+            if manager.state.mode == "pending":
+                manager.state.yaml_ready = (
+                    config.provider.type == ProviderType.YAML
+                    and not config_path.exists()
+                    and not provider_path.exists()
+                    and config.deploy.target == DeployTarget.COMPOSE
+                )
+                enrollment.initialize(manager, choice)
         ensure_provider_storage_for_init(
             selected_root,
             config,
@@ -290,7 +325,6 @@ def init(
             )
         if config.deploy.target == DeployTarget.COMPOSE:
             write_compose(config, selected_root)
-        entry = local_context(name, selected_root, selected_provider, critical)
         register_context(entry)
         set_default_context(name)
         print_success(f"Initialized context [bold]{name}[/bold] at {selected_root}.")
@@ -300,6 +334,7 @@ def init(
 
 def init_remote_context(
     *,
+    enrollment: Enrollment,
     name: str | None,
     provider: str | None,
     root: str | None,
@@ -308,7 +343,7 @@ def init_remote_context(
     query: str | None,
     table: str,
     collection: str = "sftp_users",
-    user_schema: int = 2,
+    user_schema: int = 3,
     deploy_method: str = "compose",
     namespace: str | None = None,
     create_namespace: bool | None,
@@ -376,6 +411,9 @@ def init_remote_context(
         Whether confirmation prompts should be skipped.
     """
     context_name = name or Prompt.ask("Context name")
+    if root or not remote_only:
+        enrollment.check_paths(expand_path(root) if root else Path.cwd())
+    choice = enrollment.choose(context_name) if not remote_only else None
     selected_provider = resolve_provider(provider)
     defaults = load_global_config().defaults
     selected_port = port or defaults.ssh_port
@@ -412,6 +450,7 @@ def init_remote_context(
             and not Confirm.ask(f"Use local root {selected_root}?", default=True)
         ):
             selected_root = expand_path(Prompt.ask("Local root", default=str(selected_root)))
+            enrollment.check_paths(selected_root)
         selected_root.mkdir(parents=True, exist_ok=True)
         config = init_project_config(
             context_name,
@@ -469,6 +508,14 @@ def init_remote_context(
     if entry.remote and not skip_checks:
         with terminal_status(f"Checking remote host {entry.remote.host}"):
             verify_remote_runtime_requirements(entry.remote)
+    if skip_checks and enrollment.off:
+        entry.manager_opt_out_pending = True
+    elif remote_only:
+        enroll_existing(entry, enrollment)
+    else:
+        manager = manager_for(entry)
+        if manager.state.mode == "pending":
+            enrollment.initialize(manager, choice)
     register_context(entry)
     set_default_context(context_name)
     install_context_watcher(entry, requested_mode=watcher_mode, yes=yes)
@@ -483,7 +530,7 @@ def init_project_config(
     query: str | None,
     table: str,
     collection: str = "sftp_users",
-    user_schema: int = 2,
+    user_schema: int = 3,
     deploy_method: str = "compose",
     namespace: str | None = None,
     yes: bool,

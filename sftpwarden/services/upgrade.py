@@ -158,7 +158,13 @@ def finish_management_update(
             atomic_bytes(
                 deployment_receipt(registry.contexts[item["context"]]), json.dumps(item).encode()
             )
+    identities: dict[str, str] = {}
+    if Version(target) >= Version("1.5"):
+        from sftpwarden.services.identity_upgrade import upgrade_identities
+
+        identities = upgrade_identities(deployed=deploy_contexts is not None)
     return {
+        **({"account_id_upgrade": identities} if identities else {}),
         "cli": {"status": "current", "applied": get_version()},
         "watcher": watcher,
         "deployments": deployments,

@@ -123,13 +123,25 @@ def helm_lint(
 def helm_upgrade(
     context: Annotated[str | None, typer.Option("--context", "-c")] = None,
     install: Annotated[bool, typer.Option("--install")] = False,
+    accept_plain_ftp: Annotated[bool, typer.Option("--accept-plain-ftp")] = False,
     dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
     json_output: Annotated[bool, typer.Option("--json")] = False,
     yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
 ) -> None:
     """Install or upgrade the Helm release."""
+    from sftpwarden.services.ftp_delivery import deliver
+
     try:
         entry, loaded = _load_context_config(context, None, read_only=dry_run)
+        from sftpwarden.cli_commands.ftp_activation import deploy_check
+
+        ftp_plan = deploy_check(
+            entry,
+            dry_run=dry_run,
+            unattended=yes or json_output,
+            accept_plain=accept_plain_ftp,
+            kubernetes_mode=KubernetesMode.HELM,
+        )
         upgrade = prepare_upgrade(
             entry,
             dry_run=dry_run,
@@ -152,6 +164,7 @@ def helm_upgrade(
                 print_json(
                     {
                         "dry_run": True,
+                        **({"ftp": ftp_plan} if ftp_plan else {}),
                         "plan": plan.as_dict(),
                         "upgrade": upgrade.as_dict(),
                         "command": commands[0],
@@ -172,14 +185,19 @@ def helm_upgrade(
             if schema_result.backup_path:
                 console.print(f"Backup: {schema_result.backup_path}")
         with terminal_status("Applying Helm release"):
-            result = apply_kubernetes_deployment(
-                entry, loaded, mode=KubernetesMode.HELM, install=install, runner=run
+            result = deliver(
+                entry,
+                ftp_plan,
+                lambda: apply_kubernetes_deployment(
+                    entry, loaded, mode=KubernetesMode.HELM, install=install, runner=run
+                ),
             )
             upgraded = complete_upgrade(entry, upgrade)
         if json_output:
             print_json(
                 {
                     "dry_run": False,
+                    **({"ftp": ftp_plan} if ftp_plan else {}),
                     "plan": plan.as_dict(),
                     "result": result,
                     "upgrade": upgraded,

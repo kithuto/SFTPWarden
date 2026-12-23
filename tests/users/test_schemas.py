@@ -33,7 +33,7 @@ TEST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFMsDFmvcbuEKKQ2nRx6M4jxyJuS9KoO
 
 
 def test_user_schema_registry_resolves_versions_and_capabilities() -> None:
-    assert supported_user_schemas() == (1, 2)
+    assert supported_user_schemas() == (1, 2, 3)
     assert user_schema_class(1).version == 1
     assert user_schema(2).supports(NAMED_KEYS)
     assert user_schema(2).supports(KEY_LIFECYCLE)

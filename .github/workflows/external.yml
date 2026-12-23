@@ -60,17 +60,46 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r requirements/runtime.txt -r requirements/test.txt
           python -m pip install --no-index --no-deps dist/*.whl
           python -m pip check
+      - name: Install the pinned historical reader for recovery
+        if: matrix.group == 'recovery'
+        run: |
+          legacy="$(mktemp -d "$RUNNER_TEMP/reader.XXXXXXXX")"
+          echo "SFTPWARDEN_LEGACY_DIR=$legacy" >> "$GITHUB_ENV"
+          python -m venv "$legacy/venv"
+          py="$legacy/venv/bin/python"
+          echo "sftpwarden==1.4.3 --hash=sha256:66cccaa4e6b367e39cd3d60644621be2c421892099b2b74567b680ddc5aff19d" > "$legacy/reader.txt"
+          "$py" -m pip download --require-hashes --only-binary=:all: --no-deps -d "$legacy" -r "$legacy/reader.txt"
+          "$py" -m pip install --require-hashes --only-binary=:all: -r requirements/runtime.txt
+          "$py" -m pip install --no-index --no-deps "$legacy/sftpwarden-1.4.3-py3-none-any.whl"
+          "$py" -m pip check
+          "$py" -I -c 'from importlib.metadata import version; assert version("sftpwarden") == "1.4.3"'
+          echo "SFTPWARDEN_LEGACY_PYTHON=$py" >> "$GITHUB_ENV"
       - name: Run the assigned real-environment group
         env:
           ARCH: ${{ matrix.arch }}
           GROUP: ${{ matrix.group }}
+          SFTPWARDEN_GATE_PROFILE: current
         run: |
           selection="release_external"
+          if [ "$GROUP" = recovery ]; then test -x "$SFTPWARDEN_LEGACY_PYTHON"; fi
           if [ "$ARCH" = arm64 ]; then selection="$selection and not release_upgrade"; fi
           python -I tools/run_release_gates.py "$GROUP" -m "$selection" --maxfail=1 --junitxml=external-results.xml -o junit_family=xunit1 -vv --tb=short
+      - name: Remove the isolated historical reader
+        if: always() && matrix.group == 'recovery'
+        run: |
+          if [[ "${SFTPWARDEN_LEGACY_DIR:-}" == "$RUNNER_TEMP"/reader.???????? ]]; then
+            rm -rf -- "$SFTPWARDEN_LEGACY_DIR"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: candidate-external-${{ matrix.arch }}-${{ matrix.group }}
           path: external-results.xml
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-evidence-${{ matrix.group }}-${{ matrix.arch }}
+          path: |
+            receipt-*.json
+            external-results.xml
           if-no-files-found: error

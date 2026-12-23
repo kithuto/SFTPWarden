@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sftpwarden"
-version = "1.4.3"
+version = "1.5.0"
 description = "Container-native SFTP gateway with OpenSSH, chroot isolation and declarative user provisioning."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -25,9 +25,10 @@ classifiers = [
   "Topic :: System :: Systems Administration",
 ]
 dependencies = [
+  "cryptography>=44",
   "packaging>=24.2",
   "passlib",
-  "pydantic",
+  "pydantic>=2.12",
   "pyyaml",
   "rich",
   "tomli-w",
@@ -35,6 +36,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+devices = ["keyring>=25"]
 dev = [
   "build",
   "mypy>=1.15",
@@ -47,8 +49,9 @@ dev = [
   "types-PyYAML",
 ]
 docs = [
+  "docutils>=0.23.1",
   "myst-parser",
-  "sphinx",
+  "sphinx>=9.2",
   "sphinx-rtd-theme",
 ]
 mysql = [

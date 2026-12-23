@@ -55,7 +55,7 @@ def test_provider_transfer_serialization_and_service_mutations(
         fmt="csv",
     )
     assert "username" in text
-    assert output.read_text(encoding="utf-8").startswith("username,")
+    assert output.read_text(encoding="utf-8").startswith("username_v3,")
 
     remote = remote_context(
         name="archive",
@@ -270,8 +270,10 @@ def test_provider_transfer_copy_import_export_and_comment_only_refresh(
     runner = CliRunner()
     source = tmp_path / "source"
     destination = tmp_path / "destination"
-    runner.invoke(app, ["init", "source", "--root", str(source), "--yes"])
-    runner.invoke(app, ["init", "destination", "--root", str(destination), "--yes"])
+    runner.invoke(app, ["init", "--no-password-manager", "source", "--root", str(source), "--yes"])
+    runner.invoke(
+        app, ["init", "--no-password-manager", "destination", "--root", str(destination), "--yes"]
+    )
     runner.invoke(
         app,
         [

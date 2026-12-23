@@ -74,6 +74,10 @@ def test_t11_sql_users_and_keys_share_one_read_snapshot(
         def __exit__(self, *args):
             return self.cursor.__exit__(*args)
 
+        @property
+        def description(self):
+            return self.cursor.description
+
         def execute(self, statement, *args, **kwargs):
             self.statement = str(statement)
             return self.cursor.execute(statement, *args, **kwargs)

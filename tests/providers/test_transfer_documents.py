@@ -51,7 +51,10 @@ def test_incomplete_import_preserves_existing_provider(local_project_factory, fm
     root, entry = local_project_factory()
     config = load_config(entry.config)
     provider = provider_from_config(root, config)
-    before = ProviderUsers(users=[SFTPUser(username="alice", comment="preserve")])
+    before = ProviderUsers(
+        schema_version=config.provider.user_schema,
+        users=[SFTPUser(username="alice", comment="preserve")],
+    )
     provider.write(before)
     source = root / f"incomplete.{fmt}"
     source.write_text("", encoding="utf-8")

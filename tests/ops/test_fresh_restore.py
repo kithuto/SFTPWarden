@@ -144,6 +144,8 @@ def test_fresh_runtime_dry_run_validates_ownership_before_reporting_a_plan(
     path.parent.mkdir(parents=True)
     path.write_text("private")
     archive = root.parent / "unmapped-owner.tar.gz"
+    # Earlier writers could package an inconsistent runtime. Keep verifying old readers.
+    monkeypatch.setattr("sftpwarden.services.backup.BACKUP_SCHEMA_VERSION", 2)
     write_backup_archive(
         output_path=archive,
         root=root,

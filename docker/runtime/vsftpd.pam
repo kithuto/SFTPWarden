@@ -1,0 +1,3 @@
+auth requisite /usr/lib/security/pam_sftpwarden.so
+account required pam_permit.so
+session required pam_permit.so

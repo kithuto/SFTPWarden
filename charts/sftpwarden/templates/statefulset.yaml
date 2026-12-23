@@ -4,6 +4,16 @@
 {{- $livenessProbe := get $probes "liveness" | default dict -}}
 {{- $fileProvider := has .Values.provider.type (list "yaml" "csv" "sqlite") -}}
 {{- $runtimeConfig := fromYaml .Values.sftpwardenConfig -}}
+{{- $ftp := default dict (get $runtimeConfig "ftp") -}}
+{{- $active := ne (default "off" $ftp.transport) "off" -}}
+{{- $tls := eq $ftp.transport "explicit_tls" -}}
+{{- $low := int $ftp.passive_min_port -}}
+{{- $end := int (add 1 (int $ftp.passive_max_port)) -}}
+{{- if and $active (or (lt $low 1) (gt $end 65536) (ge $low $end) (gt (sub $end $low) 64)) -}}
+{{- fail "Invalid FTP passive range" -}}
+{{- end -}}
+{{- $text := has .Values.provider.type (list "yaml" "csv") -}}
+{{- if and $text (not .Values.persistence.provider.enabled) -}}{{ fail "Provider storage is required" }}{{- end -}}
 {{- $server := get $runtimeConfig "server" | default dict -}}
 {{- include "sftpwarden.identityPreflight" . -}}
 # Offline templates do not verify live identity. Prepare before apply; activate explicitly.
@@ -40,9 +50,12 @@ spec:
             - -c
             - |
               set -eu
+              {{- if eq (int (get (default dict $runtimeConfig.provider) "user_schema")) 3 }}
+              test "$(python -m sftpwarden.runtime.capabilities)" = provider-v3-recovery-v3
+              {{- end }}
               python -m sftpwarden.runtime.host_keys --directory /host-keys --state /previous-state{{ if .Values.hostKeys.secretName }} --secret "$SFTPWARDEN_HOST_KEY_SECRET"{{ end }}
               {{- if $fileProvider }}
-              python -m sftpwarden.runtime.bootstrap_provider --config /config/sftpwarden.yaml
+              python -m sftpwarden.runtime.bootstrap_provider --config /config/sftpwarden.yaml --source /bootstrap
               {{- end }}
           {{- if .Values.hostKeys.secretName }}
           env:
@@ -69,6 +82,11 @@ spec:
               mountPath: /config
               readOnly: true
             {{- end }}
+            {{- if $text }}
+            - name: bootstrap
+              mountPath: /bootstrap
+              readOnly: true
+            {{- end }}
       containers:
         - name: sftpwarden
           image: "{{ include "sftpwarden.image" . }}"
@@ -76,9 +94,21 @@ spec:
           ports:
             - name: sftp
               containerPort: 22
+            {{- if $active }}
+            - name: ftp
+              containerPort: {{ int $ftp.port }}
+            {{- range $p := untilStep $low $end 1 }}
+            - name: pasv-{{ $p }}
+              containerPort: {{ $p }}
+            {{- end }}
+            {{- end }}
           env:
             - name: SFTPWARDEN_CONFIG
               value: /etc/sftpwarden/sftpwarden.yaml
+            {{- if and $active $ftp.enable_for_all_users }}
+            - name: SFTPWARDEN_FTP_MANAGED
+              value: "1"
+            {{- end }}
             {{- if .Values.provider.dsnSecretName }}
             - name: {{ .Values.provider.dsnSecretKey }}
               valueFrom:
@@ -100,6 +130,14 @@ spec:
             {{- if .Values.persistence.provider.enabled }}
             - name: provider
               mountPath: /etc/sftpwarden/provider-data
+            {{- end }}
+            {{- if $tls }}
+            {{- range $label, $key := dict "ftp-cert" "tls.crt" "ftp-key" "tls.key" }}
+            - name: {{ $label }}
+              mountPath: /run/sftpwarden-tls/{{ $key }}
+              subPath: {{ $key }}
+              readOnly: true
+            {{- end }}
             {{- end }}
           startupProbe:
             exec:
@@ -128,6 +166,24 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
+        {{- if $text }}
+        - name: bootstrap
+          secret:
+            secretName: {{ required "Prepare provider.bootstrapSecret" .Values.provider.bootstrapSecret | quote }}
+            defaultMode: 384
+        {{- end }}
+        {{- if $tls }}
+        {{- range $label, $key := dict "ftp-cert" "tls.crt" "ftp-key" "tls.key" }}
+        {{- $ref := ternary $ftp.tls.certificate_ref $ftp.tls.private_key_ref (eq $key "tls.crt") }}
+        {{- if not (regexMatch "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" (default "" $ref)) }}{{ fail "Invalid FTPS Secret name" }}{{- end }}
+        - name: {{ $label }}
+          secret:
+            secretName: {{ $ref | quote }}
+            defaultMode: 384
+            items:
+              - {key: {{ $key }}, path: {{ $key }}}
+        {{- end }}
+        {{- end }}
         - name: config
           configMap:
             name: {{ include "sftpwarden.name" . }}-config

@@ -42,50 +42,61 @@ from .test_auth_policy import policy_image as policy_image
 from .test_cluster_recovery import tunnel
 from .test_fresh_recovery import transfer
 from .test_kubernetes_helm import require_kubernetes_cluster
-from .test_upgrade_recovery import LEGACY_COMMIT
+from .test_upgrade_recovery import IMAGE_143, LEGACY_COMMIT, LEGACY_IMAGE
 from .test_upgrade_recovery import legacy_image as legacy_image
 
 pytestmark = [
     pytest.mark.release_validation,
     pytest.mark.release_external,
     pytest.mark.release_kubernetes,
-    pytest.mark.release_upgrade,
 ]
 
 
 @pytest.fixture
-def legacy_chart(tmp_path):
+def legacy_chart(tmp_path, legacy_image):
+    commit = (
+        LEGACY_COMMIT
+        if legacy_image == LEGACY_IMAGE
+        else "a438637237143bfb36d3bd4603e38b722799945f"
+    )
     archive = tmp_path / "legacy-chart.tar"
     with archive.open("xb") as output:
         result = subprocess.run(
-            ["git", "archive", LEGACY_COMMIT, "charts/sftpwarden"],
+            ["git", "archive", commit, "charts/sftpwarden"],
             cwd=REPO_ROOT,
             stdout=output,
             stderr=subprocess.PIPE,
             timeout=30,
             check=False,
         )
-    assert result.returncode == 0, (
-        "Fetch the recorded 1.3.0 release commit before this upgrade gate."
-    )
+    assert result.returncode == 0, "Fetch the recorded release commit before this upgrade gate."
     root = tmp_path / "legacy-source"
     root.mkdir()
     with tarfile.open(archive) as source:
         source.extractall(root, filter="data")
     chart = root / "charts" / "sftpwarden"
-    assert yaml.safe_load((chart / "Chart.yaml").read_text())["version"] == "1.3.0"
+    expected = "1.3.0" if legacy_image == LEGACY_IMAGE else "1.4.3"
+    assert yaml.safe_load((chart / "Chart.yaml").read_text())["version"] == expected
     return chart
 
 
 @pytest.mark.parametrize(
-    "mode,authority",
+    "mode,authority,legacy_image",
     [
-        (KubernetesMode.MANIFESTS, "generated"),
-        (KubernetesMode.MANIFESTS, "external"),
-        (KubernetesMode.HELM, "generated"),
-        (KubernetesMode.HELM, "legacy-secret"),
-        (KubernetesMode.HELM, "external"),
+        pytest.param(
+            mode,
+            authority,
+            image,
+            id=f"{version}-{mode.value}-{authority}",
+            marks=pytest.mark.release_upgrade if image == LEGACY_IMAGE else (),
+        )
+        for image, version in ((LEGACY_IMAGE, "130"), (IMAGE_143, "143"))
+        for mode in (KubernetesMode.MANIFESTS, KubernetesMode.HELM)
+        for authority in ("generated", "external", "legacy-secret")
+        if (authority == "generated" or image == LEGACY_IMAGE)
+        and (authority != "legacy-secret" or mode == KubernetesMode.HELM)
     ],
+    indirect=["legacy_image"],
 )
 def test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall(
     tmp_path,
@@ -104,7 +115,7 @@ def test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall(
     client = tmp_path / "client"
     client.mkdir(mode=0o700)
     server = PolicyRuntime(client, policy_image, sync=True)
-    config = default_project_config("legacy-cluster")
+    config = default_project_config("legacy-cluster", user_schema=2)
     config.deploy.target = DeployTarget.KUBERNETES
     config.kubernetes.mode = mode
     config.kubernetes.release = "runtime"
@@ -152,7 +163,11 @@ def test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall(
         action="create",
     )
     values = helm_values_model(config, root)
-    values["hostKeys"]["secretName"] = "runtime-host-keys"
+    if legacy_image == LEGACY_IMAGE:
+        values["hostKeys"]["secretName"] = "runtime-host-keys"
+    # Only the legacy chart consumed raw bootstrap values.
+    values["provider"].pop("bootstrapSecret")
+    values["provider"]["bootstrapContent"] = (root / "users.yaml").read_text()
     # These are real old chart resources. New-only null model fields are omitted
     # from sftpwardenConfig by the normal config serializer.
     old_values = root / "old-values.yaml"
@@ -177,7 +192,7 @@ def test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall(
             timeout=210,
         )
     else:
-        # Exercise the actual 1.3.0 manifest deployment, not chart resources:
+        # Render the old manifests with the installed historical CLI.
         # Helm uses a different immutable StatefulSet selector. Switching from
         # a chart to CLI manifests is not an in-place version upgrade.
         renderer = "sftpwarden-legacy-render-" + uuid4().hex[:12]
@@ -189,8 +204,7 @@ def test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall(
                 "--rm",
                 "--name",
                 renderer,
-                "--platform",
-                "linux/amd64",
+                *(["--platform", "linux/amd64"] if legacy_image == LEGACY_IMAGE else []),
                 "--mount",
                 f"type=bind,src={root},dst=/project,readonly",
                 "--entrypoint",
@@ -208,7 +222,8 @@ def test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall(
             if document:
                 # The old CLI used kubectl apply, retaining last-applied state.
                 write_resource(config, document)
-        request(config, ["wait", "--for=condition=Ready", "pod/runtime-0", "--timeout=180s"])
+    # Helm can return before the OnDelete Pod finishes its identity initialization.
+    request(config, ["wait", "--for=condition=Ready", "pod/runtime-0", "--timeout=180s"])
     workload = get_resource(config, "statefulset", "runtime")
     old_pod = get_resource(config, "pod", "runtime-0")
     material, fingerprints = _capture(config, workload, old_pod)
@@ -256,9 +271,17 @@ def test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall(
                 str(candidate_values),
             ],
         )
-        refused = run_external(direct, check=False, timeout=60)
-        assert refused.returncode != 0
-        assert "identity has not been prepared" in refused.stdout + refused.stderr
+        if legacy_image == LEGACY_IMAGE:
+            refused = run_external(direct, check=False, timeout=60)
+            assert refused.returncode != 0
+            assert "identity has not been prepared" in refused.stdout + refused.stderr
+        else:
+            # The 1.4.3 chart already persists generated keys on a retained claim.
+            assert any(
+                v["name"] == "host-keys"
+                and v["persistentVolumeClaim"]["claimName"] == "runtime-host-keys"
+                for v in workload["spec"]["template"]["spec"]["volumes"]
+            )
         assert (
             get_resource(config, "pod", "runtime-0")["metadata"]["uid"]
             == old_pod["metadata"]["uid"]
@@ -266,10 +289,13 @@ def test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall(
         assert server.connect("control").returncode == 0
     entry = local_context("upgrading", root, config.provider.type)
     upgrade = plan_upgrade(entry)
-    assert upgrade.source == "1.3.0"
+    assert upgrade.source == ("1.3.0" if legacy_image == LEGACY_IMAGE else "1.4.3")
     begin_upgrade(entry, upgrade)
     with operation_lock(config, "test-identity-preflight"):
+        from sftpwarden.services.kubernetes_delivery import prepare_inputs
+
         prepare_identity(config)
+        prepare_inputs(config, root)
     if mode == KubernetesMode.HELM:
         run_external(direct, timeout=180)
         # OnDelete prevents an unrequested replacement during Helm's resource update.

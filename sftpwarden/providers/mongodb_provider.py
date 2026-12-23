@@ -17,6 +17,18 @@ from sftpwarden.users.models import ProviderUsers, SFTPUser
 from sftpwarden.users.schemas import detect_mapping_schema, user_schema
 from sftpwarden.utils.errors import ProviderError
 
+# Keep metadata outside the namespace of all valid account names, including v1.
+MARKER = ":sftpwarden-schema:"
+V3_MARKER = {"_id": MARKER, "username": MARKER, "schema_version": 3}
+
+
+def _extras(document: dict[str, Any]) -> dict[str, Any]:
+    return {
+        k: v
+        for k, v in document.items()
+        if k not in SFTPUser.model_fields and k not in {"_id", "schema_version"}
+    }
+
 
 @register_provider
 class MongoDBProvider(BaseProvider):
@@ -53,7 +65,9 @@ class MongoDBProvider(BaseProvider):
                 raise ProviderError(
                     "MongoDB provider collection changed during the read; retaining applied policy."
                 )
-            return mongodb_users_from_documents(documents, fallback_schema=self.config.user_schema)
+            return self.snapshot(
+                mongodb_users_from_documents(documents, fallback_schema=self.config.user_schema)
+            )
         finally:
             database.client.close()
 
@@ -85,6 +99,7 @@ class MongoDBProvider(BaseProvider):
     def _transactional_replace(
         self, users: ProviderUsers, *, expected: ProviderUsers | None = None
     ) -> None:
+        users = self.snapshot(users, expected)
         database = self._database()
         client = database.client
         try:
@@ -99,24 +114,37 @@ class MongoDBProvider(BaseProvider):
                 )
             collection = database[self.config.collection]
             with client.start_session() as session, session.start_transaction():
+                documents = list(
+                    collection.find({}, {"_id": False}, session=session).sort("username", 1)
+                )
+                current = mongodb_users_from_documents(
+                    documents, fallback_schema=self.config.user_schema
+                )
                 if expected is not None:
-                    documents = list(
-                        collection.find({}, {"_id": False}, session=session).sort("username", 1)
-                    )
-                    current = mongodb_users_from_documents(
-                        documents, fallback_schema=self.config.user_schema
-                    )
-                    require_unchanged_snapshot(current, expected)
-                for user in users.users:
+                    require_unchanged_snapshot(self.snapshot(current), expected)
+                else:
+                    users = self.snapshot(users, self.snapshot(current))
+                extras = {doc["username"]: _extras(doc) for doc in documents}
+                keep = [user.username for user in users.users]
+                if users.schema_version == 3:
                     collection.replace_one(
-                        {"_id": user.username},
-                        mongodb_document_from_user(user, schema_version=users.schema_version),
+                        {"_id": MARKER},
+                        {**extras.get(MARKER, {}), **V3_MARKER},
                         upsert=True,
                         session=session,
                     )
-                collection.delete_many(
-                    {"_id": {"$nin": [user.username for user in users.users]}}, session=session
-                )
+                    keep.append(MARKER)
+                for user in users.users:
+                    collection.replace_one(
+                        {"_id": user.username},
+                        {
+                            **extras.get(user.username, {}),
+                            **mongodb_document_from_user(user, schema_version=users.schema_version),
+                        },
+                        upsert=True,
+                        session=session,
+                    )
+                collection.delete_many({"_id": {"$nin": keep}}, session=session)
         except ProviderError:
             raise
         except Exception as exc:
@@ -141,18 +169,26 @@ class MongoDBProvider(BaseProvider):
         migrate_schema: bool = False,
     ) -> None:
         """Use whole-document compare-and-swap on standalone and replica-set deployments."""
+        if username == MARKER:
+            raise ProviderError("Reserved MongoDB schema marker.")
         database = self._database()
         client = database.client
         try:
             collection = database[self.config.collection]
             document = collection.find_one({"_id": username})
-            current = user_schema(expected.schema_version).users_from_mapping(
-                {
-                    "users": [mongodb_document_to_user_mapping(document)]
-                    if document is not None
-                    else []
-                }
-            )
+            if document and expected.schema_version < 3 and "schema_version" not in document:
+                # A legacy collection may mix implicit v1 users and marked v2 peers.
+                current = user_schema(expected.schema_version).users_from_mapping(
+                    {"users": [mongodb_document_to_user_mapping(document)]}
+                )
+            else:
+                current = self.snapshot(
+                    mongodb_users_from_documents(
+                        [document] if document else [], fallback_schema=expected.schema_version
+                    )
+                )
+            if replacement is not None:
+                replacement = self.checked_replacement(replacement, expected)
             prepare_user_mutation(
                 current, expected, username, replacement, migrate_schema=migrate_schema
             )
@@ -170,9 +206,12 @@ class MongoDBProvider(BaseProvider):
                 else:
                     result = collection.replace_one(
                         condition,
-                        mongodb_document_from_user(
-                            replacement, schema_version=expected.schema_version
-                        ),
+                        {
+                            **_extras(document),
+                            **mongodb_document_from_user(
+                                replacement, schema_version=expected.schema_version
+                            ),
+                        },
                     )
                     count = result.matched_count
                 if count != 1:
@@ -195,6 +234,9 @@ class MongoDBProvider(BaseProvider):
         user
             User to persist.
         """
+        if self.config.user_schema == 3:
+            self.mutate_user(self.read(), user.username, user)
+            return
         database = self._database()
         try:
             self._ensure_collection(database)
@@ -217,6 +259,8 @@ class MongoDBProvider(BaseProvider):
         """
         database = self._database()
         try:
+            if username == MARKER:
+                raise ProviderError("Reserved MongoDB schema marker.")
             result = database[self.config.collection].delete_one({"_id": username})
             if getattr(result, "deleted_count", 0) == 0:
                 raise ProviderError(
@@ -252,6 +296,8 @@ class MongoDBProvider(BaseProvider):
     def _ensure_collection(self, database: Any) -> None:
         if self.config.collection not in database.list_collection_names():
             database.create_collection(self.config.collection)
+            if self.config.user_schema == 3:
+                database[self.config.collection].insert_one(dict(V3_MARKER))
         database[self.config.collection].create_index("username", unique=True)
 
     def ensure_collection(self) -> None:
@@ -333,10 +379,15 @@ def mongodb_users_from_documents(
     documents: list[dict[str, Any]], *, fallback_schema: int
 ) -> ProviderUsers:
     """Normalize a complete MongoDB read without altering stored documents."""
-    documents = [item for item in documents if item.get("username") != "__sftpwarden_schema__"]
+    marker = [item for item in documents if item.get("username") == MARKER]
+    documents = [item for item in documents if item.get("username") != MARKER]
     versions = [
         int(item["schema_version"]) for item in documents if item.get("schema_version") is not None
     ]
+    if marker or 3 in versions:
+        if len(marker) > 1 or any(doc.get("schema_version") != 3 for doc in [*marker, *documents]):
+            raise ProviderError("Mixed or incomplete MongoDB v3 policy.")
+        versions = [3]
     normalized = [mongodb_document_to_user_mapping(item) for item in documents]
     if versions:
         version = max(versions)
@@ -360,6 +411,8 @@ def mongodb_document_from_user(user: SFTPUser, *, schema_version: int = 1) -> di
     dict[str, Any]
         MongoDB document.
     """
+    if user.username == MARKER:
+        raise ProviderError("Reserved MongoDB schema marker.")
     schema = user_schema(schema_version)
     document = schema.user_to_mapping(user)
     if schema.include_schema_version:
@@ -387,7 +440,4 @@ def user_from_mongodb_document(document: dict[str, Any]) -> SFTPUser:
 
 def mongodb_document_to_user_mapping(document: dict[str, Any]) -> dict[str, Any]:
     """Return a provider user mapping from one MongoDB document."""
-    data = dict(document)
-    data.pop("_id", None)
-    data.pop("schema_version", None)
-    return data
+    return {k: v for k, v in document.items() if k in SFTPUser.model_fields}

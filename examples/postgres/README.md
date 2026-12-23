@@ -25,7 +25,7 @@ Run this in a new directory:
 python -m pip install "sftpwarden[postgres]"
 mkdir -p ~/sftpwarden-postgres
 cd ~/sftpwarden-postgres
-sftpwarden init postgres-example \
+sftpwarden init --no-password-manager postgres-example \
   --provider postgresql \
   --dsn '${SFTPWARDEN_POSTGRES_DSN}' \
   --table sftp_users \

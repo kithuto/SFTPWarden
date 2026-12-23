@@ -44,7 +44,10 @@ class ProviderSchemaReconciliation:
 
     def as_dict(self) -> dict[str, object]:
         """Return a JSON-compatible representation."""
+        from sftpwarden.services.reader_compatibility import requirements
+
         return {
+            **requirements(self.to_schema),
             "changed": self.changed,
             "from_schema": self.from_schema,
             "to_schema": self.to_schema,
@@ -77,7 +80,8 @@ def plan_provider_schema_reconciliation(
             if config.provider.user_schema != pending.target.schema_version:
                 raise ProviderError(
                     "A provider schema migration is incomplete.",
-                    suggestion="Retry `sftpwarden provider schema migrate --to 2`.",
+                    suggestion="Retry `sftpwarden provider schema migrate "
+                    f"--to {pending.target.schema_version}`.",
                 )
             return ProviderSchemaReconciliation(
                 changed=True,
@@ -134,6 +138,10 @@ def _reconcile_provider_schema(
     current_config = load_config(entry.config)
     if not plan.result.changed:
         if current_config.provider.user_schema != config.provider.user_schema:
+            if config.provider.user_schema == 3:
+                from sftpwarden.services.reader_compatibility import check_deployed
+
+                check_deployed(entry, current_config)
             update_project_field(
                 entry.config,
                 "provider.user_schema",
@@ -197,6 +205,8 @@ def _build_provider_schema_plan(
     source_users = _read_provider_users_for_configured_schema(entry, config, provider)
     source_version = validate_user_schema_version(source_users.schema_version)
 
+    if source_version != target_version and config.provider.query:
+        raise ProviderError("Custom queries require upstream schema provisioning.")
     if source_version > target_version:
         raise ProviderError(
             (
@@ -244,6 +254,8 @@ def _read_provider_users_for_configured_schema(
 ) -> ProviderUsers:
     """Read users, falling back to existing prior-schema storage."""
     target_version = validate_user_schema_version(config.provider.user_schema)
+    if target_version == 3:
+        return read_schema_snapshot(provider)
     if _schema_storage_missing(provider):
         previous_version = _previous_supported_schema(target_version)
         if previous_version is not None:

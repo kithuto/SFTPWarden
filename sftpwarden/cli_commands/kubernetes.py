@@ -64,11 +64,14 @@ def kube_render(
 @serialized_state(contexts_path)
 def kube_apply(
     context: Annotated[str | None, typer.Option("--context", "-c")] = None,
+    accept_plain_ftp: Annotated[bool, typer.Option("--accept-plain-ftp")] = False,
     dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
     json_output: Annotated[bool, typer.Option("--json")] = False,
     yes: Annotated[bool, typer.Option("--yes", "-y")] = False,
 ) -> None:
     """Apply rendered Kubernetes manifests with kubectl."""
+    from sftpwarden.services.ftp_delivery import deliver
+
     try:
         entry = resolve_context(
             context_name=context, reconcile_config=not dry_run, read_only=dry_run
@@ -79,6 +82,15 @@ def kube_apply(
                 f"Context {entry.name} has no local sftpwarden.yaml.",
                 suggestion="Use a local or remote local-sync context.",
             )
+        from sftpwarden.cli_commands.ftp_activation import deploy_check
+
+        ftp_plan = deploy_check(
+            entry,
+            dry_run=dry_run,
+            unattended=yes or json_output,
+            accept_plain=accept_plain_ftp,
+            kubernetes_mode=KubernetesMode.MANIFESTS,
+        )
         upgrade = prepare_upgrade(
             entry,
             dry_run=dry_run,
@@ -98,6 +110,7 @@ def kube_apply(
                 print_json(
                     {
                         "dry_run": True,
+                        **({"ftp": ftp_plan} if ftp_plan else {}),
                         "plan": plan.as_dict(),
                         "upgrade": upgrade.as_dict(),
                         "provider_schema": (
@@ -121,14 +134,19 @@ def kube_apply(
             if schema_result.backup_path:
                 console.print(f"Backup: {schema_result.backup_path}")
         with terminal_status("Applying Kubernetes manifests"):
-            result = apply_kubernetes_deployment(
-                entry, loaded, mode=KubernetesMode.MANIFESTS, runner=run
+            result = deliver(
+                entry,
+                ftp_plan,
+                lambda: apply_kubernetes_deployment(
+                    entry, loaded, mode=KubernetesMode.MANIFESTS, runner=run
+                ),
             )
             upgraded = complete_upgrade(entry, upgrade)
         if json_output:
             print_json(
                 {
                     "dry_run": False,
+                    **({"ftp": ftp_plan} if ftp_plan else {}),
                     "plan": plan.as_dict(),
                     "result": result,
                     "upgrade": upgraded,
@@ -164,6 +182,9 @@ def kube_prepare(
             loaded = pin_context(loaded)
             with operation_lock(loaded, "preparation"):
                 prepare_identity(loaded)
+                from sftpwarden.services.kubernetes_delivery import prepare_inputs
+
+                prepare_inputs(loaded, entry.root)
                 prepare_provider_secret(loaded)
         result = {
             "dry_run": dry_run,

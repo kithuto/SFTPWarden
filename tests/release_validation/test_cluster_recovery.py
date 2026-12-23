@@ -93,7 +93,7 @@ def tunnel(config, server, cleanup_stack):
 
 
 @pytest.mark.parametrize("mode", [KubernetesMode.MANIFESTS, KubernetesMode.HELM])
-@pytest.mark.parametrize("authority", ["generated", "secret"])
+@pytest.mark.parametrize("authority", ["generated", "secret", "ftps"])
 def test_cluster_capture_fresh_restore_and_configuration_activation(
     tmp_path,
     monkeypatch,
@@ -112,7 +112,7 @@ def test_cluster_capture_fresh_restore_and_configuration_activation(
     server = PolicyRuntime(client, policy_image, sync=True)
     root = tmp_path / "source"
     root.mkdir(mode=0o700)
-    config = default_project_config("cluster-recovery")
+    config = default_project_config("cluster-recovery", user_schema=2)
     config.deploy.target = DeployTarget.KUBERNETES
     config.kubernetes.mode = mode
     config.kubernetes.namespace = "sftpwarden-capture-" + uuid4().hex[:12]
@@ -123,23 +123,25 @@ def test_cluster_capture_fresh_restore_and_configuration_activation(
     config.auth.allow_password = False
     config.healthcheck.interval_seconds = 1
     config.sync.interval_seconds = 5
-    for namespace in (config.kubernetes.namespace, config.kubernetes.namespace + "-recovered"):
-        cleanup_stack.add(
-            lambda namespace=namespace: run_external(
-                kubectl_command(
-                    config,
-                    [
-                        "delete",
-                        "namespace",
-                        namespace,
-                        "--ignore-not-found",
-                        "--wait=true",
-                        "--timeout=150s",
-                    ],
-                ),
-                timeout=180,
-            )
+    # Start both deletions together and wait for both before completing teardown.
+    source = config.kubernetes.namespace
+    cleanup_stack.add(
+        lambda: run_external(
+            kubectl_command(
+                config,
+                [
+                    "delete",
+                    "namespace",
+                    source,
+                    source + "-recovered",
+                    "--ignore-not-found",
+                    "--wait=true",
+                    "--timeout=150s",
+                ],
+            ),
+            timeout=180,
         )
+    )
     material = {}
     if authority == "secret":
         config.kubernetes.host_keys_secret = "operator-identity"
@@ -169,12 +171,81 @@ def test_cluster_capture_fresh_restore_and_configuration_activation(
                 },
                 action="create",
             )
+    alice = SFTPUser(username="alice", uid=2001, gid=2001, public_keys=[server.alice_public])
+    if authority == "ftps":
+        import secrets
+
+        from sftpwarden.config.access import FTPConfig, FTPReferences
+        from sftpwarden.security.passwords import hash_password
+
+        config.provider.user_schema = 3
+        config.ftp = FTPConfig(
+            host="127.0.0.1",
+            advertised_address="127.0.0.1",
+            port=2121,
+            passive_min_port=35100,
+            passive_max_port=35103,
+            transport="explicit_tls",
+            tls=FTPReferences(certificate_ref="operator-tls", private_key_ref="operator-tls"),
+        )
+        password = secrets.token_urlsafe(24)
+        alice = alice.model_copy(
+            update=dict(
+                ftp_enabled=True,
+                ftp_password_hash=hash_password(password),
+                password_scope="ftp_only",  # noqa: S106
+            )
+        )
+        key, cert = client / "tls.key", client / "tls.crt"
+        run_external(
+            [
+                "openssl",
+                "req",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-x509",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=localhost",
+                "-addext",
+                "subjectAltName=IP:127.0.0.1",
+                "-keyout",
+                str(key),
+                "-out",
+                str(cert),
+            ]
+        )
+        key.chmod(0o600)
+        write_resource(
+            config,
+            dict(
+                apiVersion="v1", kind="Namespace", metadata=dict(name=config.kubernetes.namespace)
+            ),
+            action="create",
+        )
+
+        def provision(selected):
+            write_resource(
+                selected,
+                dict(
+                    apiVersion="v1",
+                    kind="Secret",
+                    type="kubernetes.io/tls",
+                    metadata=dict(name="operator-tls", namespace=selected.kubernetes.namespace),
+                    data={p.name: base64.b64encode(p.read_bytes()).decode() for p in (cert, key)},
+                ),
+                action="create",
+            )
+
+        provision(config)
     write_config(root / "sftpwarden.yaml", config)
     provider_from_config(root, config).write(
         ProviderUsers(
-            schema_version=2,
+            schema_version=config.provider.user_schema,
             users=[
-                SFTPUser(username="alice", uid=2001, gid=2001, public_keys=[server.alice_public]),
+                alice,
                 SFTPUser(
                     username="control", uid=2002, gid=2002, public_keys=[server.control_public]
                 ),
@@ -242,7 +313,35 @@ def test_cluster_capture_fresh_restore_and_configuration_activation(
     result = restore_backup(context_name="recovered", backup_path=str(archive), include_data=True)
     assert result.target_state == "empty" and result.safety_backup is None
     assert get_resource(destination, "statefulset", "runtime") is None
+    if authority == "ftps":
+        assert get_resource(destination, "secret", "operator-tls") is None
+        provision(destination)
     apply_kubernetes_deployment(target_context, destination)
+    if authority == "ftps":
+        probe = """
+import io,ssl,ftplib,sys
+class Client(ftplib.FTP_TLS):
+    def ntransfercmd(self,cmd,rest=None):
+        conn,size=ftplib.FTP.ntransfercmd(self,cmd,rest)
+        wrapped=self.context.wrap_socket(conn,server_hostname=self.host,session=self.sock.session)
+        return wrapped,size
+context=ssl.create_default_context(cafile="/run/sftpwarden-tls/tls.crt")
+with Client(timeout=10,context=context) as ftp:
+    ftp.connect("127.0.0.1",2121)
+    ftp.login("alice",sys.stdin.read())
+    ftp.prot_p()
+    result=io.BytesIO()
+    ftp.retrbinary("RETR /upload/payload.txt",result.write)
+    sys.stdout.buffer.write(result.getvalue())
+"""
+        assert (
+            request(
+                destination,
+                ["exec", "-i", "runtime-0", "-c", "sftpwarden", "--", "python", "-c", probe],
+                password.encode(),
+            )
+            == payload.read_bytes()
+        )
     close = tunnel(destination, server, cleanup_stack)
     assert server.connect("control").returncode == 0
     downloaded = client / "downloaded.txt"
@@ -284,3 +383,135 @@ def test_cluster_capture_fresh_restore_and_configuration_activation(
         )[1]
         == fingerprints
     )
+
+
+@pytest.mark.parametrize("mode", [KubernetesMode.MANIFESTS, KubernetesMode.HELM])
+def test_folder_on_pvc(tmp_path, monkeypatch, policy_image, cleanup_stack, mode):
+    """Convert in place and verify recovery over the actual Pod and provider PVC."""
+    from sftpwarden.config.access import SharedFolder
+    from sftpwarden.services.folders import FolderService
+    from sftpwarden.users import SFTPUserKey
+
+    from .shared_client import Channel
+
+    require_kubernetes_cluster()
+    cleanup_stack.add(lambda: shutil.rmtree(tmp_path, ignore_errors=True))
+    monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
+    client = tmp_path / "client"
+    client.mkdir(mode=0o700)
+    server = PolicyRuntime(client, policy_image, sync=False)
+    root = tmp_path / "source"
+    root.mkdir(mode=0o700)
+    config = default_project_config(
+        "folder", deploy_target=DeployTarget.KUBERNETES, kubernetes_mode=mode
+    )
+    config.kubernetes.namespace = "sftpwarden-folder-" + uuid4().hex[:12]
+    config.kubernetes.kube_context = os.environ.get("SFTPWARDEN_RELEASE_KUBE_CONTEXT")
+    config = pin_context(config)
+    config.docker.image = policy_image
+    config.auth.allow_password = False
+    config.shared_folders["acme"] = SharedFolder(upload_dir="upload")
+    config.sync.interval_seconds = 5
+    cleanup_stack.add(
+        lambda: run_external(
+            kubectl_command(
+                config,
+                [
+                    "delete",
+                    "namespace",
+                    config.kubernetes.namespace,
+                    "--ignore-not-found",
+                    "--wait=true",
+                    "--timeout=150s",
+                ],
+            ),
+            timeout=180,
+        )
+    )
+    write_config(root / "sftpwarden.yaml", config)
+    provider_from_config(root, config).write(
+        ProviderUsers(
+            schema_version=3,
+            users=[
+                SFTPUser(
+                    username="alice",
+                    keys=[SFTPUserKey(name="office", public_key=server.alice_public)],
+                )
+            ],
+        )
+    )
+    entry = local_context("folder", root, config.provider.type)
+    apply_kubernetes_deployment(entry, config)
+    tunnel(config, server, cleanup_stack)
+    operator = FolderService(entry)
+    before = Channel(server.port, "alice", server.alice)
+    cleanup_stack.add(before.close)
+    before.put("/upload/private", b"cluster")
+    command = dict(action="convert", folder_id="acme", username="alice")
+    backup = tmp_path / "safety.tar.gz"
+    from .folder_recovery import reject_oversize, verify_fresh
+
+    reject_oversize(
+        kubectl_command(
+            config,
+            ["exec", config.kubernetes.release + "-0", "--"],
+            namespace=config.kubernetes.namespace,
+        ),
+        operator,
+        command,
+        backup,
+        before,
+        "/upload/private",
+        b"cluster",
+    )
+    plan = operator.preview(command, backup)
+    assert operator.apply(command, plan["revision"], backup=backup)["outcome"] == "complete"
+    verify_fresh(backup, policy_image, server.alice, "/upload/private", b"cluster")
+    run_external(
+        kubectl_command(
+            config,
+            ["delete", "pod", config.kubernetes.release + "-0", "--wait=true"],
+            namespace=config.kubernetes.namespace,
+        )
+    )
+    eventually(
+        lambda: (
+            run_external(
+                kubectl_command(
+                    config,
+                    [
+                        "wait",
+                        "--for=condition=Ready",
+                        "pod/" + config.kubernetes.release + "-0",
+                        "--timeout=5s",
+                    ],
+                    namespace=config.kubernetes.namespace,
+                ),
+                check=False,
+            ).returncode
+            == 0
+        ),
+        timeout_seconds=90,
+        description="recreated Pod",
+    )
+    tunnel(config, server, cleanup_stack)
+    after = Channel(server.port, "alice", server.alice)
+    cleanup_stack.add(after.close)
+    assert after.get("/upload/private") == b"cluster"
+    detach = dict(action="detach", folder_id="acme", username="alice")
+    with operator.target.lock():
+        plan = operator.preview(detach)
+        held = operator.target.request(
+            "begin", **detach, revision=plan["revision"], review_scope=operator.review_scope(None)
+        )
+    assert operator.resume("acme", held["operation_id"])["outcome"] == "complete"
+    assert operator.status("acme")["folders"][0]["count"] == 0
+
+    retire = dict(action="retire", folder_id="acme")
+    assert operator.apply(retire, operator.preview(retire)["revision"])["requires_deploy"]
+    apply_kubernetes_deployment(entry, load_config(entry.config))
+    operator = FolderService(entry)
+    destroy = dict(action="destroy", folder_id="acme")
+    preview = operator.preview(destroy)
+    assert operator.apply(destroy, preview["revision"], confirm_id="acme")["outcome"] == "complete"
+    assert not operator.status("acme")["folders"][0]["present"]

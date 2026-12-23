@@ -46,7 +46,9 @@ def test_each_watcher_backend_writes_state_file_and_uninstalls_cleanly(
     """Every watcher backend should render, persist metadata, and uninstall safely."""
     root = tmp_path / f"{mode}-project"
 
-    assert_ok(cli.run("init", mode.replace("-", ""), "--root", root, "--yes"))
+    assert_ok(
+        cli.run("init", "--no-password-manager", mode.replace("-", ""), "--root", root, "--yes")
+    )
     install = cli.run("watcher", "install", "--watcher", mode, "--no-activate", "--yes")
     status = cli.run("watcher", "status", "--json")
     status_data = json_data(status)
@@ -80,7 +82,7 @@ def test_watcher_auto_mode_resolves_to_a_real_backend_without_activation(
 ) -> None:
     """Auto watcher install should resolve to an explicit backend and persist that decision."""
     root = tmp_path / "auto-project"
-    assert_ok(cli.run("init", "autowatch", "--root", root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "autowatch", "--root", root, "--yes"))
 
     install = cli.run("watcher", "install", "--watcher", "auto", "--no-activate", "--yes")
     status = cli.run("watcher", "status", "--json")
@@ -104,10 +106,11 @@ def test_sync_targets_distinguish_local_remote_local_sync_and_remote_only(
     local_root = tmp_path / "local"
     remote_root = tmp_path / "remote-local"
 
-    assert_ok(cli.run("init", "local", "--root", local_root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "local", "--root", local_root, "--yes"))
     assert_ok(
         cli.run(
             "init",
+            "--no-password-manager",
             "remote-local",
             "--remote",
             "deploy@example.com:/srv/sftpwarden-local",
@@ -125,6 +128,7 @@ def test_sync_targets_distinguish_local_remote_local_sync_and_remote_only(
     assert_ok(
         cli.run(
             "init",
+            "--no-password-manager",
             "remote-only",
             "--remote",
             "deploy@example.com:/srv/sftpwarden-remote-only",
@@ -229,7 +233,7 @@ def test_deploy_dry_run_contracts_for_compose_remote_kube_and_helm(
     kube_root = tmp_path / "kube"
     helm_root = tmp_path / "helm"
 
-    assert_ok(cli.run("init", "compose", "--root", compose_root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "compose", "--root", compose_root, "--yes"))
     compose_plan = preview("compose")
     assert_ok(compose_plan)
     compose_data = json_data(compose_plan)["plan"]
@@ -253,6 +257,7 @@ def test_deploy_dry_run_contracts_for_compose_remote_kube_and_helm(
     assert_ok(
         cli.run(
             "init",
+            "--no-password-manager",
             "remotels",
             "--remote",
             "deploy@example.com:/opt/sftpwarden",
@@ -285,6 +290,7 @@ def test_deploy_dry_run_contracts_for_compose_remote_kube_and_helm(
     assert_ok(
         cli.run(
             "init",
+            "--no-password-manager",
             "remoteonly",
             "--remote",
             "deploy@example.com:/srv/remoteonly",
@@ -312,6 +318,7 @@ def test_deploy_dry_run_contracts_for_compose_remote_kube_and_helm(
     assert_ok(
         cli.run(
             "init",
+            "--no-password-manager",
             "kube",
             "--root",
             kube_root,
@@ -347,6 +354,7 @@ def test_deploy_dry_run_contracts_for_compose_remote_kube_and_helm(
     assert_ok(
         cli.run(
             "init",
+            "--no-password-manager",
             "helm",
             "--root",
             helm_root,

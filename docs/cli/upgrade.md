@@ -1,5 +1,35 @@
 # Upgrade
 
+**Session behavior changes in 1.5.** Applying a credential revocation
+disconnects sessions using that credential, including open file handles.
+Disabling an account or changing its root closes all its sessions. A failed
+identity or termination check can stop the entire runtime. Schedule changes
+with clients and [check partial files](../operations.md) before resuming.
+Review [compatibility and rollback](../support-matrix.md) before migration.
+
+On the transition to 1.5, review the password manager choice for each
+context. Unattended updates can leave setup pending while servers continue
+running. After an external installer, complete pending setup interactively
+or use `context password-manager enable` or `disable`. Existing hashes do
+not reveal original passwords. Coordinate rotation with each client to
+populate the manager, or verify a known value using `user password enroll`.
+Keep v1 or v2 to manage account passwords. FTP and shared folders require v3.
+No rotation is automatic.
+
+The 1.5 update assigns missing IDs to all v1 and v2 accounts, even when
+the manager is off. This includes disabled and key-only accounts. It saves
+and reopens a private logical backup under `.sftpwarden/backups` in the
+project (under the management home for remote-only projects), then verifies
+the updated provider. It preserves schema versions, verifiers and existing IDs.
+Existing YAML installations wait for a successful deploy that verifies support
+for the additional field. Older YAML readers reject unknown account fields.
+Keep older writers away from updated data. Check `upgrade --status` for
+`account_id_upgrade` and review any `pending` or `deploy_required` outcomes.
+Restore connectivity, prepare read-only identities upstream or grant the
+required [SQL permissions](../providers.md#account-identity-in-all-user-schemas).
+An explicit deploy retries incomplete preparation. The watcher and runtime
+never initiate a migration.
+
 `sftpwarden upgrade` updates the CLI and its installed watcher. Normally, servers
 keep running their existing version until you explicitly deploy each context.
 A verified backup is recommended before updating or deploying.

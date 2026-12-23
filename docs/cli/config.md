@@ -112,7 +112,16 @@ compatibility fields and `auth.recommended` have the effects described in
 | `provider.query` | text SQL query or `null` |
 | `provider.table` | SQL table name text accepted by the config validator |
 | `provider.collection` | MongoDB collection name text |
-| `provider.user_schema` | supported user schema version, currently `1` or `2` |
+| `provider.user_schema` | Integer 1, 2 or 3. New CLI projects use 3. Review forward migration explicitly. |
+| `ftp.enable_for_all_users` | Boolean, false by default. Review eligible accounts before deployment. |
+| `ftp.transport` | `off` by default, `plain` or `explicit_tls`. Prefer SFTP. |
+| `ftp.host` | Bind IPv4 or IPv6 address, unset until configured. |
+| `ftp.port` | Control port, 1–65535, unset until configured. |
+| `ftp.passive_min_port` | First passive port, 1–65535, unset until configured. |
+| `ftp.passive_max_port` | Last passive port, 1–65535, unset. Use at most 64 contiguous ports, separate from control and SSH. |
+| `ftp.advertised_address` | Client-facing IP or DNS name in the selected family, unset until configured. |
+| `ftp.tls.certificate_ref` | Certificate chain path or existing Secret name, unset. Required only for explicit FTPS. |
+| `ftp.tls.private_key_ref` | Private key path or existing Secret name, unset. Required only for explicit FTPS. |
 | `logging.level` | `debug`, `info`, `warning` or `error` |
 | `logging.format` | `json` or `text` |
 | `healthcheck.interval_seconds` | integer `>= 1` |
@@ -158,6 +167,25 @@ compatibility fields and `auth.recommended` have the effects described in
 | `watcher.image` | text Docker watcher image or `null`; valid only when watcher mode is Docker |
 
 For detailed meaning of each field, see [Configuration](../configuration.md).
+
+## `sftpwarden config ftp`
+
+Configure a single [optional legacy service](../legacy-ftp.md) for a
+context. Specify `--context NAME` or `--config PATH` to select the project.
+Preview with `--dry-run --json`. Saving requires an explicit deployment
+before listeners or ports change. Review the [field constraints](../configuration.md#optional-ftp-transport).
+
+| Option | Value and effect |
+| --- | --- |
+| `--transport` | `off`, `plain` or `explicit_tls`. Select explicitly in automation. Interactive activation prompts again. |
+| `--host`, `--advertised-address` | Bind IP and client-facing IP or DNS name. |
+| `--port`, `--passive-min-port`, `--passive-max-port` | Control port and inclusive data port range. |
+| `--certificate-ref`, `--private-key-ref` | File paths or existing Secret names for explicit FTPS. |
+| `--accept-recovery-certificate` | Approve a reviewed replacement leaf fingerprint for recovery. |
+| `--yes`, `--accept-plain-ftp` | Ordinary confirmation and separate acceptance of plaintext exposure. |
+
+Use `config ftp.enable_for_all_users true --dry-run --json` to check global
+selection separately. Individual preferences live in the provider.
 
 ## `sftpwarden config show`
 

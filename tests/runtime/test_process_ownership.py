@@ -2,18 +2,25 @@
 
 import copy
 import signal
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
 
 from sftpwarden.config import default_project_config
-from sftpwarden.runtime import supervisor, worker
+from sftpwarden.runtime import execution, supervisor, worker
+from sftpwarden.utils.errors import RuntimeError as PolicyError
 
 
 @pytest.fixture
 def supervised(tmp_path, monkeypatch):
     config = default_project_config("supervised")
     config.server.state_dir = str(tmp_path)
+    monkeypatch.setattr(supervisor.gate, "RUN", tmp_path)
+    monkeypatch.setattr(supervisor, "runtime_lock", lambda _: nullcontext())
+    monkeypatch.setattr(supervisor.gate, "startup", lambda *_: None)
+    monkeypatch.setattr(supervisor.gate, "expire", lambda *_: None)
+    monkeypatch.setattr(supervisor.ftp, "CONFIG", tmp_path / "ftp.conf")
     records, children, stopped, passes, handlers = [], [], [], [], {}
     monkeypatch.setattr(supervisor, "prepare_runtime_configuration", lambda _: config)
     monkeypatch.setattr(
@@ -61,7 +68,53 @@ def test_supervisor_applies_initial_policy_then_owns_and_stops_every_child(super
     assert ("worker" in supervised.records[1]) == sync
 
 
-def test_child_exit_never_leaves_the_other_child_serving(supervised, monkeypatch):
+@pytest.mark.parametrize("crash", [False, True])
+def test_ftp_started_under_restriction_and_stopped_with_ssh(supervised, monkeypatch, crash):
+    from sftpwarden.config.access import FTPConfig
+
+    checked = []
+    monkeypatch.setattr("sftpwarden.runtime.ftp_preflight.verify_storage", checked.append)
+    supervised.config.ftp = FTPConfig(
+        transport="plain",
+        host="127.0.0.1",
+        port=2121,
+        advertised_address="127.0.0.1",
+        passive_min_port=42000,
+        passive_max_port=42002,
+    )
+
+    def check(directory, live):
+        assert live["phase"] == "starting"
+        assert live["ftp"]["pid"] == 101 and live["port"] == 2121
+        assert not live["tls"] and not live["ipv6"]
+        if crash:
+            supervised.children[1].result = 1
+
+    monkeypatch.setattr(supervisor.gate, "startup", check)
+    assert supervisor.supervise("config.yaml", ["sshd"]) == int(crash)
+    assert checked == [supervisor.Path(supervised.config.server.data_dir)]
+    assert supervised.stopped == [102, 101, 100]
+
+
+def test_expiry_failure_closes_admission_before_child_cleanup(supervised, monkeypatch):
+    path = supervisor.gate.RUN / "access"
+
+    def failed(live):
+        assert path.is_file()
+        raise OSError("Unverified deadline")
+
+    def stop(process):
+        assert not path.exists()
+        supervised.stopped.append(process.pid)
+
+    monkeypatch.setattr(supervisor.gate, "expire", failed)
+    monkeypatch.setattr(supervisor, "stop_process", stop)
+    with pytest.raises(OSError, match="deadline"):
+        supervisor.supervise("config.yaml", ["sshd"])
+    assert supervised.stopped == [101, 100]
+
+
+def test_child_exit_never_leaves_the_other_child_serving(supervised, monkeypatch, capsys):
     spawn = supervisor.subprocess.Popen
 
     def exited(command, **kwargs):
@@ -72,6 +125,7 @@ def test_child_exit_never_leaves_the_other_child_serving(supervised, monkeypatch
 
     monkeypatch.setattr(supervisor.subprocess, "Popen", exited)
     assert supervisor.supervise("config.yaml", ["sshd"]) == 1
+    assert capsys.readouterr().err == "Runtime child exited worker:0\n"
     assert supervised.stopped == [101, 100]
     assert supervised.records[-1]["phase"] == "stopping"
 
@@ -171,4 +225,20 @@ def test_worker_failure_output_is_private(monkeypatch, capsys, error, expected):
     assert worker.main() == expected
     output = capsys.readouterr()
     assert output.out == "" and "secret-sentinel" not in output.err
-    assert bool(output.err) == bool(expected)
+    if expected:
+        assert output.err.startswith("Runtime failure at worker:")
+    else:
+        assert not output.err
+
+
+@pytest.mark.parametrize("suffix", ["", "secret-sentinel\n"])
+def test_failed_pass_relays_only_a_single_source_location(monkeypatch, capsys, suffix):
+    location = "Runtime failure at core:123\n"
+    process = SimpleNamespace(
+        returncode=1, communicate=lambda timeout: ("secret-sentinel", location + suffix)
+    )
+    monkeypatch.setattr(execution.subprocess, "Popen", lambda *a, **k: process)
+    monkeypatch.setattr(execution, "stop_process", lambda *a, **k: None)
+    with pytest.raises(PolicyError, match="reconciliation failed"):
+        execution.execute_pass("secret-sentinel")
+    assert capsys.readouterr() == ("", "" if suffix else location)

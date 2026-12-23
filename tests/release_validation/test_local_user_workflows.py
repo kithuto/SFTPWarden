@@ -26,7 +26,7 @@ def test_local_yaml_project_full_user_and_key_lifecycle(cli: ReleaseCli, tmp_pat
     key_dir.mkdir()
     (key_dir / "laptop.pub").write_text(PUBLIC_KEY_3, encoding="utf-8")
 
-    assert_ok(cli.run("init", "dev", "--root", root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "dev", "--root", root, "--yes"))
     assert_ok(cli.run("validate", "--config", root / "sftpwarden.yaml", "--json"))
     assert_ok(cli.run("info", "--json"))
     assert_ok(cli.run("context", "current"))
@@ -54,6 +54,8 @@ def test_local_yaml_project_full_user_and_key_lifecycle(cli: ReleaseCli, tmp_pat
             "--no-refresh",
         )
     )
+    identity = yaml.safe_load((root / "users.yaml").read_text())["users"][0]["account_id"]
+    assert len(identity) == 32
     assert_ok(
         cli.run(
             "user",
@@ -143,7 +145,8 @@ def test_local_yaml_project_full_user_and_key_lifecycle(cli: ReleaseCli, tmp_pat
     assert json.loads(plan.stdout)["actions"][0]["username"] == "alice"
 
     provider = yaml.safe_load((root / "users.yaml").read_text(encoding="utf-8"))
-    assert provider["schema_version"] == 2
+    assert provider["schema_version"] == 3
+    assert provider["users"][0]["account_id"] == identity
     assert provider["users"][0]["keys"][0]["name"] == "prod-renamed"
     assert "correct horse" not in (root / "users.yaml").read_text(encoding="utf-8")
 
@@ -164,7 +167,18 @@ def test_file_provider_init_validate_export_import_and_backup(
     export_path = tmp_path / f"{provider}-users.json"
     backup_path = tmp_path / f"{provider}-backup.tar.gz"
 
-    assert_ok(cli.run("init", provider, "--provider", provider, "--root", root, "--yes"))
+    assert_ok(
+        cli.run(
+            "init",
+            "--no-password-manager",
+            provider,
+            "--provider",
+            provider,
+            "--root",
+            root,
+            "--yes",
+        )
+    )
     assert (root / filename).exists()
     assert_ok(
         cli.run(
@@ -231,9 +245,24 @@ def test_provider_copy_schema_migration_and_remote_sync_guidance(
     simple = tmp_path / "simple"
     watcher_mode = "windows-task" if platform.system() == "Windows" else "systemd"
 
-    assert_ok(cli.run("init", "source", "--root", source, "--yes"))
-    assert_ok(cli.run("init", "dest", "--provider", "csv", "--root", dest, "--yes"))
-    assert_ok(cli.run("init", "simple", "--root", simple, "--user-schema", "1", "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "source", "--root", source, "--yes"))
+    assert_ok(
+        cli.run(
+            "init", "--no-password-manager", "dest", "--provider", "csv", "--root", dest, "--yes"
+        )
+    )
+    assert_ok(
+        cli.run(
+            "init",
+            "--no-password-manager",
+            "simple",
+            "--root",
+            simple,
+            "--user-schema",
+            "1",
+            "--yes",
+        )
+    )
     assert_ok(
         cli.run(
             "user",
@@ -294,6 +323,7 @@ def test_provider_copy_schema_migration_and_remote_sync_guidance(
         cli.run(
             "context",
             "add",
+            "--no-password-manager",
             "remote-dev",
             "deploy@example.com:/opt/sftpwarden",
             "--root",
@@ -334,7 +364,7 @@ def test_data_backup_requires_confirmation_and_runtime_capture(
     root = tmp_path / "backup-project"
     backup_path = tmp_path / "full-backup.tar.gz"
 
-    assert_ok(cli.run("init", "backup", "--root", root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "backup", "--root", root, "--yes"))
     assert_ok(
         cli.run(
             "user",
@@ -376,7 +406,7 @@ def test_common_error_paths_are_user_friendly(
         "Run `sftpwarden init <name>`",
     )
 
-    assert_ok(cli.run("init", "errors", "--root", root, "--yes"))
+    assert_ok(cli.run("init", "--no-password-manager", "errors", "--root", root, "--yes"))
     assert_failed(
         cli.run(
             "user",

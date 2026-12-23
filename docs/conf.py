@@ -66,4 +66,6 @@ def copy_readme_static_assets(app, exception) -> None:
 
 
 def setup(app) -> None:
+    if sys.version_info < (3, 13):
+        raise RuntimeError("Building the SFTPWarden documentation requires Python 3.13 or later.")
     app.connect("build-finished", copy_readme_static_assets)

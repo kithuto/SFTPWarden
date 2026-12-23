@@ -15,23 +15,38 @@ from sftpwarden.providers import empty_provider_text
 from sftpwarden.render.compose import write_compose
 from sftpwarden.users import ProviderUsers, SFTPUser
 
-TEST_HASH = "$6$rounds=500000$saltstring$hashvalue"
+TEST_HASH = "$6$rounds=500000$saltstring$" + "A" * 86
 
 RELEASE_VALIDATION_DIR = Path(__file__).parent / "release_validation"
 
 
+@pytest.fixture
+def capable_candidate(monkeypatch: pytest.MonkeyPatch):
+    """Supply a compatible image only to suites testing downstream deployment effects."""
+    from sftpwarden.services import reader_compatibility
+
+    monkeypatch.setattr(reader_compatibility, "compose_candidate", lambda *_: None)
+    monkeypatch.setattr(reader_compatibility, "cluster_candidate", lambda *_: None)
+
+
+@pytest.fixture
+def admission_receipt() -> dict[str, Any]:
+    """Start with no evidence. A successful admission requires a test-specific receipt."""
+    return {}
+
+
 @pytest.fixture(autouse=True)
 def isolated_upgrade_inspection(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
-    """Keep the new deployment inspection boundary off real infrastructure in fast tests.
-
-    Upgrade contract tests override these responses for failure and legacy cases;
-    opt-in release tests always execute the real probes.
-    """
+    """Prevent accidental live probes in the ordinary suite."""
     if Path(str(request.node.path)).is_relative_to(RELEASE_VALIDATION_DIR):
         return
-    from sftpwarden.services import deployment_upgrade
-    from sftpwarden.system.commands import CommandResult
-    from sftpwarden.utils._version import get_version
+    from sftpwarden.services import deployment_upgrade, reader_compatibility
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Supply the expected deployment probe for this fast test.")
+
+    monkeypatch.setattr(reader_compatibility, "compose_candidate", unexpected)
+    monkeypatch.setattr(reader_compatibility, "cluster_candidate", unexpected)
 
     def pin(config):
         selected = config.model_copy(deep=True)
@@ -39,13 +54,49 @@ def isolated_upgrade_inspection(request: pytest.FixtureRequest, monkeypatch: pyt
         return selected
 
     monkeypatch.setattr(deployment_upgrade, "pin_context", pin)
+    # No runtime is attached to ordinary CLI fixtures. Admission tests supply their own receipts.
+    from sftpwarden.services import access_status, ftp_delivery
+
+    receipt = request.getfixturevalue("admission_receipt")
+    monkeypatch.setattr(ftp_delivery, "inspect_access", lambda _entry: receipt)
+    monkeypatch.setattr(access_status, "inspect_access", lambda _entry: receipt)
+    request.getfixturevalue("isolated_manager_storage")
+    request.getfixturevalue("deployment_inspection")
+
+
+@pytest.fixture
+def isolated_manager_storage(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+    # Fast CLI fixtures have no SSH endpoint or cluster. Keep real local CAS semantics.
+    from sftpwarden.services import manager_storage
+
+    def isolated_destination(destination):
+        import hashlib
+
+        key = hashlib.sha256(destination.model_dump_json().encode()).hexdigest()[:16]
+        root = request.getfixturevalue("tmp_path") / f"administrative-destination-{key}"
+        root.mkdir(exist_ok=True)
+        store = manager_storage.LocalStore(root)
+        store.name = "isolated"
+        return store
+
+    monkeypatch.setattr(manager_storage, "SSHStore", isolated_destination)
+    monkeypatch.setattr(manager_storage, "ClusterStore", isolated_destination)
+
+
+@pytest.fixture
+def deployment_inspection(monkeypatch: pytest.MonkeyPatch):
+    """Limit simulated deployment evidence to known read-only commands."""
+    from sftpwarden.runtime.capabilities import READER
+    from sftpwarden.services import deployment_upgrade
+    from sftpwarden.system.commands import CommandResult
+    from sftpwarden.utils._version import get_version
 
     def inspect(command, **_kwargs):
         parts = command if command[0] != "ssh" else command[-1].split()
         if command[0] == "ssh" and command[-1].startswith("head -c "):
             output = default_project_config("remote-test").model_dump_json()
         elif "exec" in parts:
-            output = get_version()
+            output = READER if "runtime.capabilities" in str(command) else get_version()
         elif "--quiet" in parts or "--ignore-not-found" in parts:
             output = "test-runtime"
         else:
@@ -118,6 +169,10 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
         "release_upgrade: upgrade from the published amd64 1.3.0 runtime",
+    )
+    config.addinivalue_line(
+        "markers",
+        "release_legacy_reader: isolated 1.4.3 wheel on either native architecture",
     )
 
 

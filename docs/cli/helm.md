@@ -123,6 +123,7 @@ sftpwarden helm upgrade --yes
 | `--dry-run` | flag | false | Prints the Helm deployment plan and pending provider schema reconciliation without applying anything. |
 | `--json` | flag | false | Prints dry-run plan and commands as JSON. In non-dry-run mode, prints result JSON after success. |
 | `--yes`, `-y` | flag | false | Accepts pending forward provider schema migration confirmation. |
+| `--accept-plain-ftp` | flag | false | Accepts unencrypted credentials and transfers for legacy clients. General confirmation leaves this decision pending. |
 
 ### Effects
 

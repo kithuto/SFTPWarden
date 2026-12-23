@@ -8,6 +8,27 @@ overrides the environment or global default for this project.
 
 ## `sftpwarden init`
 
+In the 1.5 CLI, accept the default to enable the context
+password manager. Enter the master twice and save the one-time recovery
+code outside project backups. Weak masters trigger a separate confirmation.
+Decline to use verifiers alone. Registering an existing project through
+`context add` preserves its choice.
+
+Examples with `--yes` alone still require a terminal for the manager choice.
+For unattended setup use private files supplied by your secret manager.
+Choose an unused recovery destination. Never place either file in project
+data, runtime state, source control or a watched directory.
+
+```bash
+sftpwarden init partner --yes --master-file /private/partner.master --recovery-out /private/partner.recovery
+sftpwarden init isolated --yes --no-password-manager
+```
+
+`--yes` cannot choose a password policy or accept a weak master.
+Unattended weak masters require `--accept-weak-master`. Empty values are
+rejected. With `--skip-checks --no-password-manager`, offline SSH and cluster
+preparation defers the destination check until connected deployment.
+
 Creates a SFTPWarden project and registers it in the local context registry. It
 can create local Compose projects, remote local-sync projects, remote-only
 context entries, Kubernetes manifest projects and Helm projects.
@@ -49,7 +70,7 @@ sftpwarden init prod --deploy helm --namespace sftpwarden --yes
 | `--query` | `TEXT` | provider default | Custom SQL read query for SQL providers. Use only when the table shape is managed outside SFTPWarden. |
 | `--table` | `TEXT` | `sftp_users` | SQL users table name for MySQL, MariaDB, PostgreSQL and SQLite. |
 | `--collection` | `TEXT` | `sftp_users` | MongoDB collection name. |
-| `--user-schema` | `1` or `2` | `2` | Provider user schema to initialize. v1 is the simple `public_keys` format. v2 is the named-key format and the default for new projects. |
+| `--user-schema` | `1`, `2` or `3` | `3` | Select legacy public keys, named keys or named keys with explicit access policy. |
 | `--deploy`, `-d` | `compose`, `kube`, `helm` | `compose` | Deployment target stored in `sftpwarden.yaml`. `kube` means Kubernetes manifests. `helm` means Helm mode. |
 | `--namespace` | `TEXT` | `sftpwarden` for Kubernetes targets | Kubernetes namespace for `--deploy kube` or `--deploy helm`. Invalid for Compose projects. |
 | `--create-namespace` / `--no-create-namespace` | flag pair | prompt or create with `--yes` | Controls whether a missing Kubernetes namespace is created during init. |
@@ -61,9 +82,13 @@ sftpwarden init prod --deploy helm --namespace sftpwarden --yes
 | `--ssh-key` | `PATH` | SSH default | Explicit SSH private key path for remote contexts and Docker watcher mode. |
 | `--watcher` | `auto`, `systemd`, `openrc`, `runit`, `supervisord`, `launchd`, `windows-task`, `docker` | auto when needed | Watcher backend to install or reuse for remote local-sync contexts. |
 | `--remote-only` | flag | false | Registers a context that exists only on the remote host. No local project files are created. |
-| `--skip-checks` | flag | false | Skips remote and Kubernetes prerequisite checks. Use when preparing files before the target exists. |
+| `--skip-checks` | flag | false | Skips remote and Kubernetes prerequisite checks. Offline preparation also requires `--no-password-manager`. Enrolling the manager requires a connection. |
 | `--critical` | flag | false | Marks the context as critical so destructive or deployment commands ask for confirmation. |
-| `--yes`, `-y` | flag | false | Accepts prompts and defaults. For production-like names without `--critical`, also accepts creating the context as non-critical. |
+| `--no-password-manager` | flag | false | Choose verifier-only operation for the context. |
+| `--master-file` | Path | unset | Read the master from a protected file in unattended setup. |
+| `--recovery-out` | Path | unset | Create a private recovery file at a new path in a protected directory. Required for unattended enrollment. |
+| `--accept-weak-master` | flag | false | Accept a weak nonempty master after separate review. |
+| `--yes`, `-y` | flag | false | Accepts ordinary setup defaults. Manager enrollment and weak master approval remain separate. For production-like names without `--critical`, also accepts creating the context as non-critical. |
 
 Use `--critical` for installations where confirmation is required. `--yes`
 accepts defaults, including a non-critical context if `--critical` is omitted.
@@ -74,7 +99,7 @@ accepts defaults, including a non-critical context if `--critical` is omitted.
 | --- | --- |
 | Local Compose | Local project files, provider storage, `docker-compose.yml`, context registry entry, active context. |
 | Remote local-sync | Local editable project, remote context metadata, optional watcher setup, active context. |
-| Remote-only | Local registry entry only. SFTPWarden checks the remote host unless `--skip-checks` is used. |
+| Remote-only | A registry entry without a local project copy. Manager enrollment writes to the remote host. With `--skip-checks --no-password-manager`, the policy is checked on the first connected deployment. |
 | Kubernetes manifests | Local project plus Kubernetes deployment settings. The namespace is checked or created unless checks are skipped. |
 | Helm | Local project plus Helm deployment settings. The namespace is checked or created unless checks are skipped. |
 
@@ -89,7 +114,7 @@ and password. Interactive MongoDB setup asks for its DSN. For repeatable setups,
 pass an environment reference as shown above and provide its value through your
 secret-management workflow.
 
-When `--user-schema 2` is selected for SQL providers, storage creation includes
+When schema v2 or v3 is selected for SQL providers, storage creation includes
 the table needed for named keys.
 
 ### When To Use It

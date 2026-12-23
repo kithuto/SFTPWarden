@@ -25,6 +25,15 @@ def test_maintenance_resumes_only_previously_running_runtime(
     root, entry = local_project_factory()
     output = root.parent / "backup.tar.gz"
     output.write_bytes(b"previous")
+    from types import SimpleNamespace
+
+    from sftpwarden.services import restore_existing
+
+    def verified(path):
+        assert path.read_bytes() == b"complete capture"
+        return SimpleNamespace(entries=["data"], require_runtime=lambda include: None)
+
+    monkeypatch.setattr(restore_existing, "verify_safety_archive", verified)
     calls = []
 
     def run(args, **kwargs):

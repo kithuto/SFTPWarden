@@ -39,6 +39,10 @@ production updates or public releases.
 
 ## Install from Source
 
+Use Python 3.13 or later for the full development setup. To work on the CLI
+with Python 3.11 or 3.12, omit the `docs` extra. Build documentation and
+release packages in a separate Python 3.13 or 3.14 environment.
+
 ```bash
 git clone https://github.com/kithuto/sftpwarden.git
 cd sftpwarden
@@ -111,7 +115,7 @@ a validation step. Inspect its scope before running it.
 The Sphinx source lives in `docs/`. `docs/index.md` owns the main navigation
 and static assets live under `docs/_static/`.
 
-Build the Sphinx site locally:
+Build the Sphinx site locally with Python 3.13 or later.
 
 ```bash
 python -m pip install -e ".[docs]"
@@ -195,11 +199,21 @@ publication. Promotion must use those same artifacts and recorded hashes.
 Do not rebuild a validated candidate during publication or overwrite a conflicting
 versioned artifact.
 
-Documentation-only diffs run Sphinx without the Python or infrastructure test
-matrix. Code, dependency, test and workflow changes require full validation.
-For a `dev` → `main` PR or the subsequent main push, CI can reuse a successful
-dev push or manual validation candidate whose complete Git tree matches. It checks
-the validation
+Documentation and workflow changes have focused checks. Ordinary code PRs
+to `dev` run the Linux suite with Python 3.14 and coverage, quality checks,
+dependency audit and applicable CodeQL and fuzz tests. A version change or an
+unknown diff requires the full matrix. Integration of new code on `dev` also
+tests native images and real services. Integration covers Python 3.11–3.14 on
+Linux and 3.11 and 3.14 on macOS and Windows. Version changes, manual validation
+and unknown diffs cover all four Python versions on all three platforms.
+Full runs use the Python 3.14 jobs to check device unlock, revocation and
+cleanup in each operating system's native credential store. Follow the
+[support matrix](support-matrix.md#before-using-a-deployment-in-production)
+for the separate checks required before using a target in production.
+
+Pushes to `dev`, promotions from `dev` to `main` and subsequent pushes to `main`
+can reuse a successful full validation from a push or manual run on `dev`
+whose complete Git tree matches. CI checks the original validation
 receipt and artifact hashes, then refreshes the security scans without rebuilding
 the images. Missing or expired evidence requires full validation; a matching
 failed candidate blocks promotion. Manual validation runs force full

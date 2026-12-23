@@ -1,0 +1,522 @@
+{
+  "cluster": {
+    "test_cluster_recovery.py": [
+      "test_cluster_capture_fresh_restore_and_configuration_activation[generated-manifests]",
+      "test_cluster_capture_fresh_restore_and_configuration_activation[generated-helm]",
+      "test_cluster_capture_fresh_restore_and_configuration_activation[secret-manifests]",
+      "test_cluster_capture_fresh_restore_and_configuration_activation[secret-helm]",
+      "test_cluster_capture_fresh_restore_and_configuration_activation[ftps-manifests]",
+      "test_cluster_capture_fresh_restore_and_configuration_activation[ftps-helm]",
+      "test_folder_on_pvc[manifests]",
+      "test_folder_on_pvc[helm]"
+    ],
+    "test_cluster_upgrade.py": [
+      "test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall[130-manifests-generated]",
+      "test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall[130-manifests-external]",
+      "test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall[130-helm-generated]",
+      "test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall[130-helm-external]",
+      "test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall[130-helm-legacy-secret]",
+      "test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall[143-manifests-generated]",
+      "test_legacy_cluster_preparation_direct_upgrade_and_retained_reinstall[143-helm-generated]"
+    ],
+    "test_ftp_delivery.py": [
+      "test_passive_service_delivery[kube-ClusterIP]",
+      "test_passive_service_delivery[kube-NodePort]",
+      "test_passive_service_delivery[kube-LoadBalancer]",
+      "test_passive_service_delivery[helm-ClusterIP]",
+      "test_passive_service_delivery[helm-NodePort]",
+      "test_passive_service_delivery[helm-LoadBalancer]"
+    ],
+    "test_kubernetes_helm.py": [
+      "test_cluster_password_manager[helm]",
+      "test_cluster_password_manager[kube]",
+      "test_kube_doctor_identity_against_real_cluster[pvc]",
+      "test_kube_doctor_identity_against_real_cluster[custom-secret]",
+      "test_kubernetes_manifest_release_flow_against_real_cluster",
+      "test_helm_release_flow_against_real_cluster"
+    ]
+  },
+  "contracts": {
+    "test_cli_surface.py": [
+      "test_access_commands_reject_invalid_target[config ftp]",
+      "test_access_commands_reject_invalid_target[context password-manager]",
+      "test_access_commands_reject_invalid_target[context password-manager change-master]",
+      "test_access_commands_reject_invalid_target[context password-manager delete]",
+      "test_access_commands_reject_invalid_target[context password-manager devices]",
+      "test_access_commands_reject_invalid_target[context password-manager disable]",
+      "test_access_commands_reject_invalid_target[context password-manager enable]",
+      "test_access_commands_reject_invalid_target[context password-manager lock]",
+      "test_access_commands_reject_invalid_target[context password-manager recover]",
+      "test_access_commands_reject_invalid_target[context password-manager replace-code]",
+      "test_access_commands_reject_invalid_target[context password-manager reset]",
+      "test_access_commands_reject_invalid_target[context password-manager resolve-batch]",
+      "test_access_commands_reject_invalid_target[context password-manager revoke-device]",
+      "test_access_commands_reject_invalid_target[context password-manager status]",
+      "test_access_commands_reject_invalid_target[context password-manager unlock]",
+      "test_access_commands_reject_invalid_target[folder]",
+      "test_access_commands_reject_invalid_target[folder convert]",
+      "test_access_commands_reject_invalid_target[folder create]",
+      "test_access_commands_reject_invalid_target[folder destroy]",
+      "test_access_commands_reject_invalid_target[folder list]",
+      "test_access_commands_reject_invalid_target[folder remove]",
+      "test_access_commands_reject_invalid_target[folder resume]",
+      "test_access_commands_reject_invalid_target[folder show]",
+      "test_access_commands_reject_invalid_target[folder status]",
+      "test_access_commands_reject_invalid_target[folder member]",
+      "test_access_commands_reject_invalid_target[folder member add]",
+      "test_access_commands_reject_invalid_target[folder member remove]",
+      "test_access_commands_reject_invalid_target[user ftp]",
+      "test_access_commands_reject_invalid_target[user ftp disable]",
+      "test_access_commands_reject_invalid_target[user ftp enable]",
+      "test_access_commands_reject_invalid_target[user ftp show]",
+      "test_access_commands_reject_invalid_target[user password]",
+      "test_access_commands_reject_invalid_target[user password enroll]",
+      "test_access_commands_reject_invalid_target[user password generate]",
+      "test_access_commands_reject_invalid_target[user password resume]",
+      "test_access_commands_reject_invalid_target[user password rotate]",
+      "test_access_commands_reject_invalid_target[user password show]",
+      "test_access_commands_reject_invalid_target[user password status]",
+      "test_public_commands_have_help[command0]",
+      "test_public_commands_have_help[command1]",
+      "test_public_commands_have_help[command2]",
+      "test_public_commands_have_help[command3]",
+      "test_release_surface_is_discovered_from_code",
+      "test_version_and_unknown_command_are_controlled",
+      "test_cli_reference_mentions_every_primary_command",
+      "test_root_help_does_not_emit_raw_exceptions"
+    ],
+    "test_context_cleanup.py": [
+      "test_context_remove_command_removes_local_project_root_and_registry_entry",
+      "test_manual_remote_local_sync_folder_deletion_prunes_only_local_state"
+    ],
+    "test_database_providers.py": [
+      "test_external_database_init_without_dsn_is_actionable"
+    ],
+    "test_harness_contracts.py": [
+      "test_gateway_retries_only_port_collisions_and_removes_failed_owned_containers[0]",
+      "test_gateway_retries_only_port_collisions_and_removes_failed_owned_containers[1]",
+      "test_gateway_retries_only_port_collisions_and_removes_failed_owned_containers[3]",
+      "test_gateway_does_not_retry_or_remove_containers_after_unrelated_errors"
+    ],
+    "test_local_user_workflows.py": [
+      "test_local_yaml_project_full_user_and_key_lifecycle",
+      "test_file_provider_init_validate_export_import_and_backup[yaml-users.yaml]",
+      "test_file_provider_init_validate_export_import_and_backup[csv-users.csv]",
+      "test_file_provider_init_validate_export_import_and_backup[sqlite-users.sqlite]",
+      "test_provider_copy_schema_migration_and_remote_sync_guidance",
+      "test_data_backup_requires_confirmation_and_runtime_capture",
+      "test_common_error_paths_are_user_friendly[40]",
+      "test_common_error_paths_are_user_friendly[240]"
+    ],
+    "test_mutation_effects_matrix.py": [
+      "test_config_mutation_matrix_tracks_every_registered_project_path",
+      "test_config_dynamic_commands_persist_real_file_changes[version]",
+      "test_config_dynamic_commands_persist_real_file_changes[project.name]",
+      "test_config_dynamic_commands_persist_real_file_changes[project.description]",
+      "test_config_dynamic_commands_persist_real_file_changes[server.host]",
+      "test_config_dynamic_commands_persist_real_file_changes[server.port]",
+      "test_config_dynamic_commands_persist_real_file_changes[server.data_dir]",
+      "test_config_dynamic_commands_persist_real_file_changes[server.host_keys_dir]",
+      "test_config_dynamic_commands_persist_real_file_changes[server.state_dir]",
+      "test_config_dynamic_commands_persist_real_file_changes[server.group]",
+      "test_config_dynamic_commands_persist_real_file_changes[sync.enabled]",
+      "test_config_dynamic_commands_persist_real_file_changes[sync.interval_seconds]",
+      "test_config_dynamic_commands_persist_real_file_changes[sync.apply_on_startup]",
+      "test_config_dynamic_commands_persist_real_file_changes[sync.disable_missing_users]",
+      "test_config_dynamic_commands_persist_real_file_changes[sync.delete_missing_user_data]",
+      "test_config_dynamic_commands_persist_real_file_changes[auth.allow_public_key]",
+      "test_config_dynamic_commands_persist_real_file_changes[auth.allow_password]",
+      "test_config_dynamic_commands_persist_real_file_changes[auth.recommended]",
+      "test_config_dynamic_commands_persist_real_file_changes[auth.password_hash_scheme]",
+      "test_config_dynamic_commands_persist_real_file_changes[ftp.enable_for_all_users]",
+      "test_config_dynamic_commands_persist_real_file_changes[ftp.transport]",
+      "test_config_dynamic_commands_persist_real_file_changes[ftp.host]",
+      "test_config_dynamic_commands_persist_real_file_changes[ftp.port]",
+      "test_config_dynamic_commands_persist_real_file_changes[ftp.passive_min_port]",
+      "test_config_dynamic_commands_persist_real_file_changes[ftp.passive_max_port]",
+      "test_config_dynamic_commands_persist_real_file_changes[ftp.advertised_address]",
+      "test_config_dynamic_commands_persist_real_file_changes[ftp.tls.certificate_ref]",
+      "test_config_dynamic_commands_persist_real_file_changes[ftp.tls.private_key_ref]",
+      "test_config_dynamic_commands_persist_real_file_changes[isolation.mode]",
+      "test_config_dynamic_commands_persist_real_file_changes[isolation.upload_dir]",
+      "test_config_dynamic_commands_persist_real_file_changes[isolation.root_owner]",
+      "test_config_dynamic_commands_persist_real_file_changes[isolation.root_group]",
+      "test_config_dynamic_commands_persist_real_file_changes[isolation.root_permissions]",
+      "test_config_dynamic_commands_persist_real_file_changes[isolation.upload_permissions]",
+      "test_config_dynamic_commands_persist_real_file_changes[uid_gid.mode]",
+      "test_config_dynamic_commands_persist_real_file_changes[uid_gid.start]",
+      "test_config_dynamic_commands_persist_real_file_changes[uid_gid.end]",
+      "test_config_dynamic_commands_persist_real_file_changes[uid_gid.preserve_existing]",
+      "test_config_dynamic_commands_persist_real_file_changes[provider.type]",
+      "test_config_dynamic_commands_persist_real_file_changes[provider.path]",
+      "test_config_dynamic_commands_persist_real_file_changes[provider.dsn]",
+      "test_config_dynamic_commands_persist_real_file_changes[provider.query]",
+      "test_config_dynamic_commands_persist_real_file_changes[provider.table]",
+      "test_config_dynamic_commands_persist_real_file_changes[provider.collection]",
+      "test_config_dynamic_commands_persist_real_file_changes[provider.user_schema]",
+      "test_config_dynamic_commands_persist_real_file_changes[logging.level]",
+      "test_config_dynamic_commands_persist_real_file_changes[logging.format]",
+      "test_config_dynamic_commands_persist_real_file_changes[healthcheck.interval_seconds]",
+      "test_config_dynamic_commands_persist_real_file_changes[healthcheck.timeout_seconds]",
+      "test_config_dynamic_commands_persist_real_file_changes[healthcheck.retries]",
+      "test_config_dynamic_commands_persist_real_file_changes[healthcheck.start_period_seconds]",
+      "test_config_dynamic_commands_persist_real_file_changes[docker.image]",
+      "test_config_dynamic_commands_persist_real_file_changes[docker.container_name]",
+      "test_config_dynamic_commands_persist_real_file_changes[docker.restart]",
+      "test_config_dynamic_commands_persist_real_file_changes[docker.compose_file]",
+      "test_config_dynamic_commands_persist_real_file_changes[deploy.target]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.mode]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.namespace]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.release]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.kube_context]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.service_type]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.storage_class]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.data_storage_size]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.host_keys_secret]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.provider_dsn_secret]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.startup_probe.period_seconds]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.startup_probe.timeout_seconds]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.startup_probe.failure_threshold]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.readiness_probe.period_seconds]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.readiness_probe.timeout_seconds]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.readiness_probe.failure_threshold]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.liveness_probe.period_seconds]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.liveness_probe.timeout_seconds]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.liveness_probe.failure_threshold]",
+      "test_config_dynamic_commands_persist_real_file_changes[kubernetes.replicas]",
+      "test_config_dynamic_commands_persist_real_file_changes[remote.enabled]",
+      "test_config_dynamic_commands_persist_real_file_changes[remote.storage]",
+      "test_config_dynamic_commands_persist_real_file_changes[remote.host]",
+      "test_config_dynamic_commands_persist_real_file_changes[remote.user]",
+      "test_config_dynamic_commands_persist_real_file_changes[remote.port]",
+      "test_config_dynamic_commands_persist_real_file_changes[remote.remote_root]",
+      "test_config_dynamic_commands_persist_real_file_changes[remote.remote_config]",
+      "test_config_dynamic_commands_persist_real_file_changes[remote.ssh_key]",
+      "test_config_dynamic_commands_persist_real_file_changes[remote.delete_extra_files]",
+      "test_config_dynamic_commands_persist_real_file_changes[remote.include_env]",
+      "test_config_dynamic_commands_persist_real_file_changes[watcher.enabled]",
+      "test_config_dynamic_commands_persist_real_file_changes[watcher.mode]",
+      "test_config_dynamic_commands_persist_real_file_changes[watcher.image]",
+      "test_context_registry_mutations_persist_and_remove_real_entries",
+      "test_context_dynamic_field_commands_persist_registry_changes[compose-file]",
+      "test_context_dynamic_field_commands_persist_registry_changes[compose_file]",
+      "test_context_dynamic_field_commands_persist_registry_changes[config]",
+      "test_context_dynamic_field_commands_persist_registry_changes[critical]",
+      "test_context_dynamic_field_commands_persist_registry_changes[host]",
+      "test_context_dynamic_field_commands_persist_registry_changes[name]",
+      "test_context_dynamic_field_commands_persist_registry_changes[port]",
+      "test_context_dynamic_field_commands_persist_registry_changes[provider]",
+      "test_context_dynamic_field_commands_persist_registry_changes[remote-config]",
+      "test_context_dynamic_field_commands_persist_registry_changes[remote-root]",
+      "test_context_dynamic_field_commands_persist_registry_changes[remote.compose_file]",
+      "test_context_dynamic_field_commands_persist_registry_changes[remote.host]",
+      "test_context_dynamic_field_commands_persist_registry_changes[remote.port]",
+      "test_context_dynamic_field_commands_persist_registry_changes[remote.remote_config]",
+      "test_context_dynamic_field_commands_persist_registry_changes[remote.remote_root]",
+      "test_context_dynamic_field_commands_persist_registry_changes[remote.ssh_key]",
+      "test_context_dynamic_field_commands_persist_registry_changes[remote.user]",
+      "test_context_dynamic_field_commands_persist_registry_changes[remote_config]",
+      "test_context_dynamic_field_commands_persist_registry_changes[remote_root]",
+      "test_context_dynamic_field_commands_persist_registry_changes[root]",
+      "test_context_dynamic_field_commands_persist_registry_changes[ssh-key]",
+      "test_context_dynamic_field_commands_persist_registry_changes[ssh_key]",
+      "test_context_dynamic_field_commands_persist_registry_changes[storage]",
+      "test_context_dynamic_field_commands_persist_registry_changes[type]",
+      "test_context_dynamic_field_commands_persist_registry_changes[user]",
+      "test_context_dynamic_field_commands_persist_registry_changes[watcher-required]",
+      "test_context_dynamic_field_commands_persist_registry_changes[watcher_required]",
+      "test_shared_and_legacy_preferences",
+      "test_managed_password_lifecycle"
+    ],
+    "test_sync_watcher_deploy_matrix.py": [
+      "test_each_watcher_backend_writes_state_file_and_uninstalls_cleanly[systemd]",
+      "test_each_watcher_backend_writes_state_file_and_uninstalls_cleanly[openrc]",
+      "test_each_watcher_backend_writes_state_file_and_uninstalls_cleanly[runit]",
+      "test_each_watcher_backend_writes_state_file_and_uninstalls_cleanly[supervisord]",
+      "test_each_watcher_backend_writes_state_file_and_uninstalls_cleanly[launchd]",
+      "test_each_watcher_backend_writes_state_file_and_uninstalls_cleanly[windows-task]",
+      "test_each_watcher_backend_writes_state_file_and_uninstalls_cleanly[docker]",
+      "test_watcher_auto_mode_resolves_to_a_real_backend_without_activation",
+      "test_sync_targets_distinguish_local_remote_local_sync_and_remote_only",
+      "test_deploy_dry_run_contracts_for_compose_remote_kube_and_helm"
+    ]
+  },
+  "databases": {
+    "test_manager_databases.py": [
+      "test_separate_contexts_one_authority[1-postgresql]",
+      "test_separate_contexts_one_authority[1-mysql]",
+      "test_separate_contexts_one_authority[1-mariadb]",
+      "test_separate_contexts_one_authority[1-mongodb]",
+      "test_separate_contexts_one_authority[2-postgresql]",
+      "test_separate_contexts_one_authority[2-mysql]",
+      "test_separate_contexts_one_authority[2-mariadb]",
+      "test_separate_contexts_one_authority[2-mongodb]",
+      "test_separate_contexts_one_authority[3-postgresql]",
+      "test_separate_contexts_one_authority[3-mysql]",
+      "test_separate_contexts_one_authority[3-mariadb]",
+      "test_separate_contexts_one_authority[3-mongodb]"
+    ],
+    "test_provider_concurrency.py": [
+      "test_t08_t10_database_concurrency_and_unrelated_key_access[1-postgresql]",
+      "test_t08_t10_database_concurrency_and_unrelated_key_access[1-mysql]",
+      "test_t08_t10_database_concurrency_and_unrelated_key_access[1-mariadb]",
+      "test_t08_t10_database_concurrency_and_unrelated_key_access[1-mongodb]",
+      "test_t08_t10_database_concurrency_and_unrelated_key_access[1-mongodb-replica]",
+      "test_t08_t10_database_concurrency_and_unrelated_key_access[2-postgresql]",
+      "test_t08_t10_database_concurrency_and_unrelated_key_access[2-mysql]",
+      "test_t08_t10_database_concurrency_and_unrelated_key_access[2-mariadb]",
+      "test_t08_t10_database_concurrency_and_unrelated_key_access[2-mongodb]",
+      "test_t08_t10_database_concurrency_and_unrelated_key_access[2-mongodb-replica]"
+    ],
+    "test_readonly_runtime.py": [
+      "test_v1_v2_runtime_reads_with_database_write_permissions_denied[postgresql]",
+      "test_v1_v2_runtime_reads_with_database_write_permissions_denied[mysql]",
+      "test_v1_v2_runtime_reads_with_database_write_permissions_denied[mariadb]",
+      "test_v1_v2_runtime_reads_with_database_write_permissions_denied[mongodb]"
+    ],
+    "test_sql_read_snapshot.py": [
+      "test_t11_sql_users_and_keys_share_one_read_snapshot[postgresql]",
+      "test_t11_sql_users_and_keys_share_one_read_snapshot[mysql]",
+      "test_t11_sql_users_and_keys_share_one_read_snapshot[mariadb]",
+      "test_invalid_sql_metadata_is_rejected_and_correction_is_visible[postgresql]",
+      "test_invalid_sql_metadata_is_rejected_and_correction_is_visible[mysql]",
+      "test_invalid_sql_metadata_is_rejected_and_correction_is_visible[mariadb]"
+    ]
+  },
+  "delivery": {
+    "test_database_providers.py": [
+      "test_real_database_provider_crud_import_export_and_backup[postgresql]",
+      "test_real_database_provider_crud_import_export_and_backup[mysql]",
+      "test_real_database_provider_crud_import_export_and_backup[mariadb]",
+      "test_real_database_provider_crud_import_export_and_backup[mongodb]"
+    ],
+    "test_provider_transport.py": [
+      "test_t20_mysql_tls_and_compose_environment_reach_real_sftp[mysql]",
+      "test_t20_mysql_tls_and_compose_environment_reach_real_sftp[mariadb]",
+      "test_provider_stalled_socket_has_finite_timeout[mysql]",
+      "test_provider_stalled_socket_has_finite_timeout[mongodb]",
+      "test_provider_stalled_socket_has_finite_timeout[postgresql]",
+      "test_postgres_and_mongo_verified_tls_reach_runtime[postgresql]",
+      "test_postgres_and_mongo_verified_tls_reach_runtime[mongodb]"
+    ],
+    "test_watcher_ssh.py": [
+      "test_legacy_yaml_upgrade_over_ssh",
+      "test_context_vault_over_ssh",
+      "test_unavailable_ssh_target_does_not_acknowledge_or_block_an_independent_target",
+      "test_watcher_metadata_and_configuration_edits_have_only_their_declared_effects",
+      "test_ssh_delivery_retries_after_refresh_failure_and_rejects_partial_input",
+      "test_private_environment_delivery_over_strict_ssh",
+      "test_docker_watcher_recreation_keeps_pending_delivery_and_private_key_modes",
+      "test_native_systemd_watcher_lifecycle_and_recovery",
+      "test_remote_capture_and_fresh_recovery_preserve_sftp_identity_and_data[local-sync]",
+      "test_remote_capture_and_fresh_recovery_preserve_sftp_identity_and_data[remote-only]",
+      "test_folder_over_ssh[local-sync]",
+      "test_folder_over_ssh[remote-only]",
+      "test_legacy_delivery_over_ssh[ftp-local-sync]",
+      "test_legacy_delivery_over_ssh[ftp-remote-only]",
+      "test_legacy_delivery_over_ssh[ftps-local-sync]",
+      "test_legacy_delivery_over_ssh[ftps-remote-only]",
+      "test_sqlite_watcher_requires_matching_deployed_key",
+      "test_private_sqlite_key_over_ssh"
+    ],
+    "test_watcher_upgrade.py": [
+      "test_real_docker_watcher_replacement_and_current_noop",
+      "test_real_native_supervisor_replacement"
+    ]
+  },
+  "deployment": {
+    "test_context_cleanup.py": [
+      "test_manual_local_folder_deletion_removes_real_orphaned_docker_resources",
+      "test_container_cleanup_removes_anonymous_volumes_and_preserves_named_volumes",
+      "test_kubernetes_helper_pid_one_stops_without_forced_termination"
+    ],
+    "test_docker_compose_runtime.py": [
+      "test_docker_compose_deploy_refresh_health_and_sftp_round_trip[yaml-127.0.0.1]",
+      "test_docker_compose_deploy_refresh_health_and_sftp_round_trip[yaml-::1]",
+      "test_docker_compose_deploy_refresh_health_and_sftp_round_trip[csv-127.0.0.1]",
+      "test_docker_compose_deploy_refresh_health_and_sftp_round_trip[csv-::1]",
+      "test_docker_compose_deploy_refresh_health_and_sftp_round_trip[sqlite-127.0.0.1]",
+      "test_docker_compose_deploy_refresh_health_and_sftp_round_trip[sqlite-::1]"
+    ],
+    "test_ftp_delivery.py": [
+      "test_managed_ftp_batch_and_removal[yaml]",
+      "test_managed_ftp_batch_and_removal[csv]",
+      "test_managed_ftp_batch_and_removal[sqlite]"
+    ],
+    "test_management_updates.py": [
+      "test_real_cli_upgrade_preserves_owner_and_provider_extra[pip]",
+      "test_real_cli_upgrade_preserves_owner_and_provider_extra[pipx]",
+      "test_real_cli_upgrade_preserves_owner_and_provider_extra[pipx-uv]",
+      "test_real_cli_upgrade_preserves_owner_and_provider_extra[uv]",
+      "test_advisory_check_has_real_timeout_and_cached_offline_result"
+    ],
+    "test_publication.py": [
+      "test_real_image_index_and_chart_publication_is_repeatable_and_refuses_conflicts"
+    ],
+    "test_remote_compose_artifacts.py": [
+      "test_remote_compose_artifact_and_recreation_apply_config_with_stable_identity"
+    ],
+    "test_remote_preparation.py": [
+      "test_remote_preparation_migrates_running_legacy_sqlite_and_applies_atomic_edits"
+    ],
+    "test_schema_deployment.py": [
+      "test_migration_requires_deploy_then_revokes_only_selected_key[yaml]",
+      "test_migration_requires_deploy_then_revokes_only_selected_key[csv]",
+      "test_migration_requires_deploy_then_revokes_only_selected_key[sqlite]"
+    ],
+    "test_upgrade_recovery.py": [
+      "test_live_upgrade_failed_activation_and_recovery_point_rollback[130-1]",
+      "test_live_upgrade_failed_activation_and_recovery_point_rollback[130-2]",
+      "test_live_remote_upgrade_uses_explicit_ssh_deployment[130-local-sync]",
+      "test_live_remote_upgrade_uses_explicit_ssh_deployment[130-remote-only]",
+      "test_live_upgrade_failed_activation_and_recovery_point_rollback[143-1]",
+      "test_live_upgrade_failed_activation_and_recovery_point_rollback[143-2]",
+      "test_live_remote_upgrade_uses_explicit_ssh_deployment[143-local-sync]",
+      "test_live_remote_upgrade_uses_explicit_ssh_deployment[143-remote-only]",
+      "test_incompatible_upgrade_requires_consent_then_deploys_all_contexts"
+    ]
+  },
+  "load": {
+    "test_bounded_load.py": [
+      "test_reference_inventory_transfers_and_bounded_recovery",
+      "test_mixed_inventory_and_recovery[ftp]",
+      "test_mixed_inventory_and_recovery[ftps]"
+    ]
+  },
+  "policy": {
+    "test_applied_config.py": [
+      "test_t14_refresh_does_not_apply_undeployed_auth_config"
+    ],
+    "test_auth_policy.py": [
+      "test_t01_last_credential_revoke_keeps_control_available[revoked]",
+      "test_t01_last_credential_revoke_keeps_control_available[deleted]",
+      "test_t01_last_credential_revoke_keeps_control_available[disabled]",
+      "test_t02_expiry_without_provider_edits[independent-openssh]",
+      "test_t02_expiry_without_provider_edits[normal-worker]",
+      "test_t10_t11_sqlite_runtime_preserves_other_credentials[1]",
+      "test_t10_t11_sqlite_runtime_preserves_other_credentials[2]",
+      "test_t03_child_death_stops_the_runtime[worker]",
+      "test_t03_child_death_stops_the_runtime[sshd]",
+      "test_t04_invalid_provider_recovers_without_restart[users: [invalid\\n]",
+      "test_t04_invalid_provider_recovers_without_restart[]",
+      "test_t04_invalid_provider_recovers_without_restart[users:\\n]",
+      "test_t06_nested_upload_symlink_preserves_outside_metadata"
+    ],
+    "test_credential_lifecycle.py": [
+      "test_t01_t02_password_revocation_rotation_and_alternate_key",
+      "test_t03_sigterm_reaps_required_children[False]",
+      "test_t03_sigterm_reaps_required_children[True]"
+    ],
+    "test_custom_compose_refresh.py": [
+      "test_custom_compose_filename_refresh_applies_revocation"
+    ],
+    "test_identity_safety.py": [
+      "test_t07_retired_identity_and_interrupted_create",
+      "test_t07_system_account_and_missing_identity_state_are_refused"
+    ],
+    "test_incremental_policy.py": [
+      "test_incremental_refresh_and_reverted_partial_failure",
+      "test_interrupted_batch_keeps_new_accounts_locked_and_repairs_identity[newusers]",
+      "test_interrupted_batch_keeps_new_accounts_locked_and_repairs_identity[groupmod]",
+      "test_interrupted_batch_keeps_new_accounts_locked_and_repairs_identity[chpasswd]"
+    ],
+    "test_invalid_file_policy.py": [
+      "test_invalid_file_policy_preserves_authorization_and_recovers[csv_boolean]",
+      "test_invalid_file_policy_preserves_authorization_and_recovers[csv_duplicate_key_field]",
+      "test_invalid_file_policy_preserves_authorization_and_recovers[yaml_null_keys]",
+      "test_explicit_empty_named_keys_revoke_legacy_copy"
+    ],
+    "test_invalid_sql_policy.py": [
+      "test_invalid_sql_policy_preserves_revocation_and_recovers[disabled-truue]",
+      "test_invalid_sql_policy_preserves_revocation_and_recovers[metadata-not-json]"
+    ],
+    "test_malformed_public_key.py": [
+      "test_malformed_key_preserves_authentication_and_applied_state[type_mismatch]",
+      "test_malformed_key_preserves_authentication_and_applied_state[truncated]",
+      "test_malformed_key_preserves_authentication_and_applied_state[compressed_ec]",
+      "test_valid_rsa_and_ecdsa_keys_authenticate[rsa-2048]",
+      "test_valid_rsa_and_ecdsa_keys_authenticate[ecdsa-256]",
+      "test_valid_rsa_and_ecdsa_keys_authenticate[ecdsa-384]",
+      "test_valid_rsa_and_ecdsa_keys_authenticate[ecdsa-521]"
+    ],
+    "test_managed_password.py": [
+      "test_scope_and_explicit_promotion"
+    ],
+    "test_shared_runtime.py": [
+      "test_shared_home_modes_and_retained_membership",
+      "test_same_path_sftp_handles",
+      "test_ftp_bind_error_rejects_startup[False-True]",
+      "test_same_path_legacy_probe[plain]",
+      "test_same_path_legacy_probe[explicit-tls]",
+      "test_ipv6_passive_transfer[True-False]",
+      "test_ipv6_passive_transfer[True-True]",
+      "test_tls_protection_and_no_fallback[True]",
+      "test_protocol_specific_revocation_and_expiry[False-False]",
+      "test_protocol_specific_revocation_and_expiry[False-True]",
+      "test_protocol_specific_revocation_and_expiry[True-False]",
+      "test_protocol_specific_revocation_and_expiry[True-True]",
+      "test_login_revalidates_private_root_and_group_membership[False]",
+      "test_login_revalidates_private_root_and_group_membership[True]",
+      "test_global_selection_and_daemon_failure[False-True]",
+      "test_invalid_tls_restart_and_rotation[True]",
+      "test_multiple_channels_on_one_transport",
+      "test_unverifiable_session_stops_admission",
+      "test_failed_shared_cutover_and_retry",
+      "test_conversion_fences_legacy_sessions[plain]",
+      "test_conversion_fences_legacy_sessions[explicit-tls]"
+    ]
+  },
+  "recovery": {
+    "legacy_143_migration.py": [
+      "test_installed_migration[1-yaml]",
+      "test_installed_migration[1-csv]",
+      "test_installed_migration[1-sqlite]",
+      "test_installed_migration[2-yaml]",
+      "test_installed_migration[2-csv]",
+      "test_installed_migration[2-sqlite]"
+    ],
+    "test_database_restore.py": [
+      "test_existing_database_restore_and_stale_snapshot_protection[postgresql]",
+      "test_existing_database_restore_and_stale_snapshot_protection[mysql]",
+      "test_existing_database_restore_and_stale_snapshot_protection[mariadb]",
+      "test_existing_database_restore_and_stale_snapshot_protection[mongodb]",
+      "test_existing_database_restore_and_stale_snapshot_protection[mongodb-replica]",
+      "test_fresh_database_recovery_requires_explicit_empty_protected_namespace[postgresql]",
+      "test_fresh_database_recovery_requires_explicit_empty_protected_namespace[mysql]",
+      "test_fresh_database_recovery_requires_explicit_empty_protected_namespace[mariadb]",
+      "test_fresh_database_recovery_requires_explicit_empty_protected_namespace[mongodb]",
+      "test_fresh_database_recovery_requires_explicit_empty_protected_namespace[mongodb-replica]",
+      "test_v3_storage_and_checked_migration[postgresql]",
+      "test_v3_storage_and_checked_migration[mysql]",
+      "test_v3_storage_and_checked_migration[mariadb]",
+      "test_v3_storage_and_checked_migration[mongodb]",
+      "test_v3_storage_and_checked_migration[mongodb-replica]"
+    ],
+    "test_external_runtime_recovery.py": [
+      "test_external_runtime_capture_fresh_recovery_and_sftp[postgresql]",
+      "test_external_runtime_capture_fresh_recovery_and_sftp[mysql]",
+      "test_external_runtime_capture_fresh_recovery_and_sftp[mariadb]",
+      "test_external_runtime_capture_fresh_recovery_and_sftp[mongodb]"
+    ],
+    "test_folder_maintenance.py": [
+      "test_folder_lifecycle",
+      "test_shared_recovery_after_detach[False]",
+      "test_shared_recovery_after_detach[True]"
+    ],
+    "test_fresh_recovery.py": [
+      "test_fresh_restore_recovers_private_data_ownership_and_host_identity[fresh-yaml-2]",
+      "test_fresh_restore_recovers_private_data_ownership_and_host_identity[fresh-csv-2]",
+      "test_fresh_restore_recovers_private_data_ownership_and_host_identity[fresh-sqlite-2]",
+      "test_fresh_restore_recovers_private_data_ownership_and_host_identity[existing-yaml-2]",
+      "test_fresh_restore_recovers_private_data_ownership_and_host_identity[existing-csv-2]",
+      "test_fresh_restore_recovers_private_data_ownership_and_host_identity[existing-sqlite-2]",
+      "test_fresh_restore_recovers_private_data_ownership_and_host_identity[fresh-yaml-1]",
+      "test_fresh_restore_recovers_private_data_ownership_and_host_identity[fresh-yaml-3]"
+    ],
+    "test_schema_database_recovery.py": [
+      "test_read_only_schema_discovery_and_interrupted_migration_recovery[postgresql]",
+      "test_read_only_schema_discovery_and_interrupted_migration_recovery[mysql]",
+      "test_read_only_schema_discovery_and_interrupted_migration_recovery[mariadb]"
+    ]
+  }
+}

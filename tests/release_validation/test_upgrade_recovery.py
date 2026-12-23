@@ -1,4 +1,4 @@
-"""Upgrade and recovery use the published 1.3.0 image, never a relabeled candidate."""
+"""Exercise the published 1.3.0 and 1.4.3 runtimes before candidate deployment."""
 
 from __future__ import annotations
 
@@ -33,47 +33,56 @@ LEGACY_IMAGE = (
     "637d3976df81136294d7f5352d22afe0d5e43be58f8fc9e92b86aad41367b532"
 )
 LEGACY_COMMIT = "873010aa9ef657d7c2db45123e379c256acaa1f8"
+IMAGE_143 = (
+    "ghcr.io/kithuto/sftpwarden:1.4.3@sha256:"
+    "9efcdd13ecd80803d356d7004743cc85597ee33fc47e8b0ef21b3cd4fa77db11"
+)
+UPGRADE_IMAGES = [
+    pytest.param(LEGACY_IMAGE, marks=pytest.mark.release_upgrade, id="130"),
+    pytest.param(IMAGE_143, id="143"),
+]
 
 pytestmark = [
     pytest.mark.release_validation,
     pytest.mark.release_external,
     pytest.mark.release_docker,
-    pytest.mark.release_upgrade,
 ]
 
 
 @pytest.fixture(scope="session")
-def legacy_image():
-    before = run_external(["docker", "image", "inspect", LEGACY_IMAGE], check=False)
+def legacy_image(request):
+    image = getattr(request, "param", LEGACY_IMAGE)
+    platform = ["--platform", "linux/amd64"] if image == LEGACY_IMAGE else []
+    before = run_external(["docker", "image", "inspect", image], check=False)
     try:
         if before.returncode:
-            run_external(["docker", "pull", "--platform", "linux/amd64", LEGACY_IMAGE], timeout=300)
+            run_external(["docker", "pull", *platform, image], timeout=300)
         result = run_external(
             [
                 "docker",
                 "run",
                 "--rm",
-                "--platform",
-                "linux/amd64",
+                *platform,
                 "--entrypoint",
                 "python",
-                LEGACY_IMAGE,
+                image,
                 "-c",
                 "import importlib.metadata; print(importlib.metadata.version('sftpwarden'))",
             ],
             timeout=30,
         )
-        assert result.stdout.strip() == "1.3.0"
-        yield LEGACY_IMAGE
+        assert result.stdout.strip() == ("1.3.0" if image == LEGACY_IMAGE else "1.4.3")
+        yield image
     finally:
         if before.returncode:
-            removed = run_external(["docker", "image", "rm", LEGACY_IMAGE], check=False, timeout=60)
+            removed = run_external(["docker", "image", "rm", image], check=False, timeout=60)
             if removed.returncode and "No such image" not in removed.stderr:
                 pytest.fail("The owned legacy image reference could not be removed.")
 
 
 @pytest.mark.parametrize("schema", [1, 2])
-def test_real_130_upgrade_failed_activation_and_recovery_point_rollback(
+@pytest.mark.parametrize("legacy_image", UPGRADE_IMAGES, indirect=True, scope="session")
+def test_live_upgrade_failed_activation_and_recovery_point_rollback(
     tmp_path,
     monkeypatch,
     cleanup_stack,
@@ -112,14 +121,18 @@ def test_real_130_upgrade_failed_activation_and_recovery_point_rollback(
     )
     for directory in ("data", "state", "host_keys"):
         (root / directory).mkdir(mode=0o700)
-    # Render using the actual old package as well as running its actual image.
+    # Render as the project owner. The 1.4.3 CLI writes a private Compose file.
+    owner = root.stat()
     run_external(
         [
             "docker",
             "run",
             "--rm",
-            "--platform",
-            "linux/amd64",
+            *(["--platform", "linux/amd64"] if legacy_image == LEGACY_IMAGE else []),
+            "--user",
+            f"{owner.st_uid}:{owner.st_gid}",
+            "--env",
+            "HOME=/tmp",
             "--volume",
             f"{root}:/project",
             "--entrypoint",
@@ -133,11 +146,10 @@ def test_real_130_upgrade_failed_activation_and_recovery_point_rollback(
         timeout=60,
     )
     artifact = root / config.docker.compose_file
+    assert artifact.stat().st_uid == owner.st_uid
     old_compose = yaml.safe_load(artifact.read_text())
     # Contain the old wildcard-binding defect inside this disposable local test.
     old_compose["services"]["sftpwarden"]["ports"] = [f"127.0.0.1:{config.server.port}:22"]
-    # The legacy renderer runs as root. Replace its output atomically from the
-    # operator-owned project directory rather than modifying a root-owned inode.
     atomic_bytes(artifact, yaml.safe_dump(old_compose).encode())
     command = ["docker", "compose", "-f", str(artifact)]
     cleanup_stack.add(lambda: run_external([*command, "down", "--timeout", "10"], timeout=60))
@@ -188,7 +200,7 @@ def test_real_130_upgrade_failed_activation_and_recovery_point_rollback(
     atomic_bytes(frozen, actual.encode())
     assert SFTPWardenConfig.model_validate(json.loads(actual)["config"]) == config
     runtime = RuntimeCapture(info["Id"], frozen, config, info)
-    point = tmp_path / "verified-130.tgz"
+    point = tmp_path / "verified-source.tgz"
     with atomic_binary_output(point) as stream, stopped_runtime(runtime):
         capture_runtime(runtime, stream, include_data=True)
     verified = verify_safety_archive(point)
@@ -278,7 +290,8 @@ def test_real_130_upgrade_failed_activation_and_recovery_point_rollback(
 
 
 @pytest.mark.parametrize("storage", ["local-sync", "remote-only"])
-def test_real_130_remote_upgrade_uses_explicit_ssh_deployment(
+@pytest.mark.parametrize("legacy_image", UPGRADE_IMAGES, indirect=True, scope="session")
+def test_live_remote_upgrade_uses_explicit_ssh_deployment(
     tmp_path,
     monkeypatch,
     cleanup_stack,
@@ -291,6 +304,11 @@ def test_real_130_remote_upgrade_uses_explicit_ssh_deployment(
     context, config, server, remote, local = build_ssh_delivery_project(
         tmp_path, monkeypatch, legacy_image, cleanup_stack
     )
+    payload = tmp_path / "before-upgrade"
+    payload.write_bytes(b"preserve private data across the SSH upgrade")
+    batch = tmp_path / "transfer.batch"
+    batch.write_text(f'put "{payload.as_posix()}" upload/probe\n')
+    transfer(server, batch)
     config.docker.image = policy_image
     for root in (local, remote):
         write_config(root / "sftpwarden.yaml", config)
@@ -326,9 +344,14 @@ def test_real_130_remote_upgrade_uses_explicit_ssh_deployment(
         != previous_id
     )
     assert identities() == before
+    downloaded = tmp_path / "after-upgrade"
+    batch.write_text(f'get upload/probe "{downloaded.as_posix()}"\n')
+    transfer(server, batch)
+    assert downloaded.read_bytes() == payload.read_bytes()
     assert not (remote / ".sftpwarden-operation.lock").exists()
 
 
+@pytest.mark.release_upgrade
 def test_incompatible_upgrade_requires_consent_then_deploys_all_contexts(
     tmp_path,
     monkeypatch,
@@ -364,7 +387,7 @@ def test_incompatible_upgrade_requires_consent_then_deploys_all_contexts(
     write_config(context.config, config)
     second_root = tmp_path / "second"
     second_root.mkdir()
-    second_config = default_project_config("all-contexts-second")
+    second_config = default_project_config("all-contexts-second", user_schema=users.schema_version)
     second_config.docker.image = official
     second_config.docker.container_name = "sftpwarden-second-" + server.name.rsplit("-", 1)[-1]
     second_config.server.host = "127.0.0.1"

@@ -4,7 +4,7 @@ A named key lets you manage one device or integration without replacing all of
 a user's SSH access. Alice might have a `laptop` key and an `automation` key.
 You can revoke one while leaving the other available.
 
-New projects use schema v2, which supports named keys. If your provider uses
+New projects use schema v3, which supports named keys. If your provider uses
 schema v1, read [Migration](#migration) before changing it.
 
 ## Commands
@@ -91,13 +91,19 @@ valid second; SFTPWarden renders the preceding second so access is denied at the
 declared deadline. Subsecond deadlines are rounded down. See the
 [OpenSSH authorized-key options](https://man.openbsd.org/sshd.8#expiry-time).
 
-These changes govern **new authentications**. Existing sessions and transfers
-are not terminated by replacing `authorized_keys`. For immediate termination,
-first apply the revocation successfully, then have the runtime administrator
-terminate that user's processes inside the selected Linux container (for
-example, `pkill -TERM -u alice` after checking the username/UID). This interrupts
-that user's transfers. Do not execute runtime account/process commands on the
-operator's host.
+In 1.4.3, existing transfers can continue after a key is removed. The 1.5
+runtime closes sessions and file handles authenticated with that key.
+A partial upload can remain on disk. Check its contents before resuming.
+See [operations](operations.md) for retry and delivery timing.
+Other keys and passwords remain usable according to policy. Disabling the
+account or changing its root ends all its sessions. Withdrawal takes effect
+when the runtime receives and applies a valid change. Known key deadlines
+continue to apply during provider outages and with periodic sync disabled.
+
+If the runtime cannot verify session ownership or termination, it closes
+admission and stops the container. This can interrupt other accounts.
+Inspect runtime health and the deployment restart policy. A restart validates
+the complete policy before admitting users again.
 
 ## Migration
 
@@ -134,7 +140,7 @@ users:
       - ssh-ed25519 AAAA...
 ```
 
-Schema v2 is the named-key format:
+Schemas v2 and v3 use the same named-key format. This example shows v2.
 
 ```yaml
 schema_version: 2
@@ -154,12 +160,13 @@ users:
           owner: platform
 ```
 
-Schema v1 is supported for simplicity. Schema v2 is recommended when operators
-need per-key control, rotation, expiry, disable/enable, import or metadata.
+Use v2 or v3 for per-key control, rotation, expiry, import and metadata.
+New projects use v3. Existing v2 providers can keep their schema until they
+need shared folders or FTP access.
 Key names must match `^[a-z][a-z0-9._-]{0,63}$`. Fingerprints are derived from
 the public key when omitted and are validated when present.
 
-In schema v2, an explicit `keys` list takes precedence over legacy `public_keys`.
+In v2 and v3, an explicit `keys` list takes precedence over legacy `public_keys`.
 An empty list means no key authorization. Omitting `keys` still converts legacy
 `public_keys` for compatibility; `keys: null` and other non-list values are invalid.
 

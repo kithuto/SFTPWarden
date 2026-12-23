@@ -2,5 +2,7 @@ apiVersion: v2
 name: sftpwarden
 description: Kubernetes deployment chart for the SFTPWarden OpenSSH runtime
 type: application
-version: 1.4.3
-appVersion: "1.4.3"
+annotations:
+  sftpwarden.io/reader: provider-v3-recovery-v3
+version: 1.5.0
+appVersion: "1.5.0"

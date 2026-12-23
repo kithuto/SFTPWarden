@@ -9,6 +9,14 @@ Changing your shell directory does not change the active context.
 selection. `context remove` is a cleanup operation that can stop a runtime and
 delete a project directory. Read its effects before using it.
 
+Registration checks the [password manager](users.md#administrator-password-manager)
+at the actual destination. An alias shares that decision. A new destination
+offers enrollment by default with the same protected input options as
+[`init`](init.md). To register a fresh SSH target for a restore, use
+`--skip-checks --no-password-manager` and restore the backup before the first
+deploy. This keeps the remote root empty for recovery. Back up the project
+and review separate password manager deletion before removing its last root.
+
 Examples below are alternatives. Inspect `context show` before commands that
 change an installation.
 
@@ -114,22 +122,22 @@ Shows one context as JSON.
 
 ```bash
 sftpwarden context show
-sftpwarden context show prod
+sftpwarden context show --name prod
 ```
-
-### Arguments
-
-| Argument | Required | Value | What it means |
-| --- | --- | --- | --- |
-| `name` | No | `TEXT` | Context to show. If omitted, the active context is shown. |
 
 ### Options
 
-No command-specific options.
+| Flag | Value | Default | What it does |
+| --- | --- | --- | --- |
+| `--name` | `TEXT` | active context | Shows a specific registered context. |
 
 ## `sftpwarden context add`
 
-Registers an existing local or remote project.
+Registers an existing local or remote project. A second administrator
+inherits the destination's [password manager](../password-manager.md)
+policy. If enrollment is pending, the CLI asks for a choice even with
+`--yes`. For unattended enrollment, supply both protected paths below
+or choose `--no-password-manager`.
 
 ```bash
 sftpwarden context add dev
@@ -158,8 +166,12 @@ sftpwarden context add archive deploy@example.com:/opt/sftpwarden --remote-only 
 | `--ssh-key` | `PATH` | SSH default | Explicit SSH key for remote operations and Docker watcher mode. |
 | `--watcher` | `auto`, `systemd`, `openrc`, `runit`, `supervisord`, `launchd`, `windows-task`, `docker` | auto when needed | Watcher backend to install or reuse for remote local-sync contexts. |
 | `--critical` | flag | false | Marks the context as critical. |
-| `--skip-checks` | flag | false | Skips remote prerequisite checks. |
-| `--yes`, `-y` | flag | false | Accepts prompts, including production-like non-critical confirmation and watcher prompts. |
+| `--skip-checks` | flag | false | Skips remote prerequisites. With `--no-password-manager`, offline SSH and Kubernetes registration defers the policy check until deployment. |
+| `--no-password-manager` | flag | false | Choose verifier-only operation when enrollment is pending. An existing manager keeps its settings. |
+| `--master-file` | `PATH` | unset | Read the new master from a private file during enrollment. |
+| `--recovery-out` | `PATH` | unset | Write the one-time recovery code to a new file in a protected directory. |
+| `--accept-weak-master` | flag | false | Separately accept a weak, nonempty master after review. |
+| `--yes`, `-y` | flag | false | Accept ordinary setup and watcher prompts. Enrollment and weak master approval remain separate. |
 
 ### When To Use It
 

@@ -71,7 +71,7 @@ def restore_external_fresh(
     destination = inspect_empty_target(
         root, rebound, source=source, entries=entries, protected_external=True
     )
-    provider = provider_from_config(selected.root, target)
+    provider = provider_from_config(selected.root, config)
     expected = require_configured_schema(provider)
     if expected.users:
         raise RuntimeError(
@@ -123,6 +123,9 @@ def restore_external_fresh(
         }
         atomic_bytes(receipt, json.dumps(record).encode())
         try:
+            key = source / "provider" / "ftp.key"
+            if key.is_file() and any(user.ftp_password_hash for user in manifest.users.users):
+                provider.recovery_key = key.read_bytes()
             replace_external_provider(provider, expected, manifest.users)
             record["phase"] = "provider_restored_files_pending"
             atomic_bytes(receipt, json.dumps(record).encode())
@@ -193,6 +196,9 @@ def rebind_archive(
     write_config(source / manifest.config_path, config)
     write_compose(config, source, allow_local_build=False)
     document = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
+    # This copy goes to a runtime helper. The CLI restores the manager separately.
+    document.pop("password_manager", None)
+    document["manager_required"] = "absent"
     members = dict(manifest.members)
     if config.docker.compose_file not in members:
         members[config.docker.compose_file] = {"type": "file", "mode": 0o600, "uid": 0, "gid": 0}
@@ -219,6 +225,9 @@ def rebind_archive(
                     inventory[name] = member_metadata(member, digest)
             document["members"] = inventory
             document["provider_destination"] = destination_fingerprint(provider)
+            from sftpwarden.services.recovery_contract import seal
+
+            seal(document)
             payload = json.dumps(document, sort_keys=True).encode()
             header = tarfile.TarInfo("manifest.json")
             header.mode, header.size = 0o600, len(payload)

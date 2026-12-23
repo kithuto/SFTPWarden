@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from sftpwarden.config import ProviderType, default_project_config, write_config
+from sftpwarden.config import ProviderType, default_project_config, load_config, write_config
 from sftpwarden.contexts import ContextRegistry, local_context, save_registry
 from sftpwarden.providers import provider_from_config
 from sftpwarden.render.compose import write_compose
 from sftpwarden.services import backup_runtime
 from sftpwarden.services.backup import create_backup, restore_backup
-from sftpwarden.users import ProviderUsers, SFTPUser
+from sftpwarden.users import ProviderUsers, SFTPUser, SFTPUserKey
 from sftpwarden.utils.constants import CONTAINER_PROVIDER_DATA_DIR
 from sftpwarden.utils.errors import RuntimeError as SFTPWardenRuntimeError
 
@@ -65,10 +65,14 @@ def transfer(server: PolicyRuntime, batch: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "provider_type",
-    [ProviderType.YAML, ProviderType.CSV, ProviderType.SQLITE],
+    ("destination", "provider_type", "version"),
+    [
+        (target, kind, 2)
+        for target in ("fresh", "existing")
+        for kind in (ProviderType.YAML, ProviderType.CSV, ProviderType.SQLITE)
+    ]
+    + [("fresh", ProviderType.YAML, v) for v in (1, 3)],
 )
-@pytest.mark.parametrize("destination", ["fresh", "existing"])
 def test_fresh_restore_recovers_private_data_ownership_and_host_identity(
     tmp_path,
     monkeypatch,
@@ -76,6 +80,8 @@ def test_fresh_restore_recovers_private_data_ownership_and_host_identity(
     cleanup_stack,
     provider_type,
     destination,
+    version,
+    test_password_hash,
 ):
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(backup_runtime, "remote_preparation_image", lambda: policy_image)
@@ -90,7 +96,7 @@ def test_fresh_restore_recovers_private_data_ownership_and_host_identity(
     client.mkdir(mode=0o700)
     server = PolicyRuntime(client, policy_image, sync=True)
     cleanup_stack.add(server.close)
-    config = default_project_config(server.name, provider_type)
+    config = default_project_config(server.name, provider_type, user_schema=version)
     if destination == "existing":
         config.provider.path = f"{CONTAINER_PROVIDER_DATA_DIR}/{Path(config.provider.path).name}"
     config.docker.image = policy_image
@@ -101,17 +107,49 @@ def test_fresh_restore_recovers_private_data_ownership_and_host_identity(
     config.auth.allow_password = False
     write_config(root / "sftpwarden.yaml", config)
     provider = provider_from_config(root, config)
+    inactive = []
+    if provider_type == ProviderType.YAML and destination == "fresh":
+        inactive.append(
+            SFTPUser(
+                username="erin",
+                disabled=True,
+                public_keys=[server.alice_public],
+                password_hash=test_password_hash,
+                password_scope="account" if version == 3 else None,
+            )
+        )
+        if version >= 2:
+            inactive.append(
+                SFTPUser(
+                    username="expired",
+                    keys=[
+                        SFTPUserKey(
+                            name="old", public_key=server.alice_public, expires_at="2000-01-01"
+                        )
+                    ],
+                )
+            )
+        if version == 3:
+            inactive.append(
+                SFTPUser(
+                    username="legacy",
+                    password_scope="ftp_only",  # noqa: S106
+                    ftp_password_hash=test_password_hash,
+                )
+            )
     provider.write(
         ProviderUsers(
-            schema_version=2,
+            schema_version=version,
             users=[
                 SFTPUser(username="alice", uid=2001, gid=2001, public_keys=[server.alice_public]),
+                *inactive,
                 SFTPUser(
                     username="control", uid=2002, gid=2002, public_keys=[server.control_public]
                 ),
             ],
         )
     )
+    original = provider.read()
     for name in ("host_keys", "state", "data"):
         (root / name).mkdir(mode=0o700)
     artifact = write_compose(config, root, allow_local_build=False)
@@ -373,6 +411,11 @@ def test_fresh_restore_recovers_private_data_ownership_and_host_identity(
         ).stdout.strip()
         == "0:0:600"
     )
+    if inactive:
+        restored_config = load_config(recovered / "sftpwarden.yaml")
+        assert provider_from_config(recovered, restored_config).read() == original
+        for account in inactive:
+            assert server.connect(account.username, identity=server.alice).returncode != 0
     downloaded = client / "downloaded.txt"
     batch.write_text(f'get upload/payload.txt "{downloaded.as_posix()}"\n')
     transfer(server, batch)

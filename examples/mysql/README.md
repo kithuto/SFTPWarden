@@ -25,7 +25,7 @@ Run this in a new directory:
 python -m pip install "sftpwarden[mysql]"
 mkdir -p ~/sftpwarden-mysql
 cd ~/sftpwarden-mysql
-sftpwarden init mysql-example \
+sftpwarden init --no-password-manager mysql-example \
   --provider mysql \
   --dsn '${SFTPWARDEN_MYSQL_DSN}' \
   --table sftp_users \

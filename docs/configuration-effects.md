@@ -1,5 +1,12 @@
 # Configuration effects
 
+Check the result of a change in stages. A saved provider edit may still
+need delivery. `delivered` confirms receipt of the provider revision.
+`phase` stays pending while the running policy differs or application
+is incomplete. A held activation blocks new grants. An unverified result
+requires another inspection. Check `ftp_effective` separately for current
+admission and verify a fresh login before sharing access.
+
 `upgrade` normally changes only management tools. Server configuration and image
 changes require deploy. If a replacement watcher is incompatible, upgrade asks
 for explicit consent to deploy all contexts before changing anything; see
@@ -19,6 +26,24 @@ in this release. Follow the alternative stated in its row.
 
 ## Project settings
 
+The project setting `ftp.enable_for_all_users` defaults to false.
+Review the [global preflight](cli/users.md#optional-legacy-ftp-preparation)
+before saving a change. Individual preferences survive toggles. Run an explicit deployment
+for transport, ports, TLS references, TLS rotation or the global selection.
+Use refresh for delivered individual grants. Kubernetes YAML/CSV edits need a new
+private revision and deployment. The watcher only transfers provider files.
+Deploying transport `off` revokes access before removing the listener.
+Password manager settings belong to the administrative destination.
+Enrollment, sealing, recovery and reset do not change running accounts.
+
+| Change | Authority | Check after applying |
+| --- | --- | --- |
+| [Folder](shared-folders.md) definition | Project, deploy | Confirm the root and group, then assign members. |
+| Folder assignment, `detached`, `ftp_enabled`, password scope | Provider, deliver and refresh | Check both login and access to a known file. Revocation can interrupt transfers. |
+| [Transport](legacy-ftp.md), network, certificates, global selection | Project, deploy | Check the selected family, certificate and passive transfer. Confirm a removed listener is closed. |
+| `account_id` | Provider, managed by the CLI | Check upgrade status. A mismatched identity blocks password retrieval. |
+| Master, recovery code, device grants | Context manager, administrative command | Inspect manager status separately from service health. |
+
 ### Runtime and access policy
 
 | Project field(s) | Owner / target | Activation and check |
@@ -30,7 +55,7 @@ in this release. Follow the alternative stated in its row.
 | `server.group` | Linux account reconciliation | Deploy; inspect account group and file access. |
 | `sync.enabled` | Runtime supervisor | Deploy; inspect worker process and health. Manual refresh remains explicit. |
 | `sync.interval_seconds` | Runtime worker | Deploy; observe convergence and expiry without a provider edit. |
-| `sync.disable_missing_users` | Runtime policy | Deploy config, then refresh/poll; check missing users are disabled when enabled. |
+| `sync.disable_missing_users` | Runtime policy | Deploy, then refresh or wait for polling. When enabled, missing private users are disabled. Missing shared members lose access regardless of this setting. Explicit `user remove` always requires revocation on deployed services. |
 | `sync.delete_missing_user_data` | Compatibility field | Reserved; no automatic deletion. Use explicit user deletion safeguards. |
 | `sync.apply_on_startup` | Compatibility field | Reserved; startup always reconciles before serving SSH. False cannot bypass policy. |
 | `auth.allow_public_key`, `auth.allow_password` | SSH configuration/policy | Deploy; test allowed and denied access, including removal of the last credential. |
@@ -42,6 +67,18 @@ in this release. Follow the alternative stated in its row.
 | `uid_gid.mode` | Runtime allocator | Only `auto`. |
 | `uid_gid.start`, `uid_gid.end` | Runtime allocator/state | Deploy; inspect assignments, conflicts and retained IDs after restart. |
 | `uid_gid.preserve_existing` | Compatibility field | Reserved; managed IDs remain preserved regardless of this value. |
+
+### Shared folders and optional FTP
+
+| Project field(s) | Owner / target | Activation and check |
+| --- | --- | --- |
+| `shared_folders` | Project | Deploy new roots before assigning members. Refresh applies v3 membership changes against deployed definitions. Convert existing private roots with [reviewed maintenance](cli-reference.md#shared-folder-maintenance). Retire before removing a retained definition. Reuse after destruction requires a fresh managed generation. |
+| `ftp.transport` | Listener | Off by default. Choose one transport with `config ftp`, deploy and verify the handshake or listener removal. Refresh cannot change the listener. |
+| `ftp.enable_for_all_users` | Global access policy | Review credentials and deploy. Check actual access for both an individually selected account and a global-only account. |
+| `ftp.host`, `ftp.port` | Control endpoint | Deploy and connect from the client network using the configured IP family and port. |
+| `ftp.passive_min_port`, `ftp.passive_max_port`, `ftp.advertised_address` | Passive data connections | Deploy and transfer a file through the firewall. Check the advertised address and negotiated port against the published range. |
+| `ftp.tls.certificate_ref`, `ftp.tls.private_key_ref` | Explicit FTPS | Deploy after changing the references or rotating the material. Verify the served chain, endpoint identity and protected transfer. |
+| `ftp.tls.recovery_certificate_sha256` | Explicit FTPS recovery approval | Approves a replacement leaf for a pending restore. The runtime verifies the mounted chain and key before activation. A fresh runtime backup records the actual chain and clears this approval. |
 
 ### Provider storage
 

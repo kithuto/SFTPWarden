@@ -1,8 +1,11 @@
 from sftpwarden.users.schemas.base import (
     BASIC_PUBLIC_KEYS,
+    FTP_SELECTION,
     KEY_LIFECYCLE,
     NAMED_KEY_METADATA,
     NAMED_KEYS,
+    PASSWORD_SCOPE,
+    SHARED_FOLDERS,
     UserSchema,
     UserSchemaVersion,
 )
@@ -27,6 +30,9 @@ from sftpwarden.users.schemas.registry import (
 
 __all__ = [
     "BASIC_PUBLIC_KEYS",
+    "FTP_SELECTION",
+    "PASSWORD_SCOPE",
+    "SHARED_FOLDERS",
     "KEY_LIFECYCLE",
     "NAMED_KEY_METADATA",
     "NAMED_KEYS",

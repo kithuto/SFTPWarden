@@ -146,7 +146,9 @@ identity or deployment targets, read [Recovery and upgrades](recovery.md).
 
 ## Project Config
 
-Minimum valid config:
+Minimal configuration for a new project with a matching v3 provider.
+For an existing project, keep the current schema until you have
+[prepared all readers for migration](upgrading-to-1.5.md).
 
 ```yaml
 version: 1
@@ -155,7 +157,7 @@ project:
 provider:
   type: yaml
   path: /etc/sftpwarden/users.yaml
-  user_schema: 2
+  user_schema: 3
 ```
 
 Common runtime settings:
@@ -261,6 +263,11 @@ project directories remain the same.
 
 ### Schema changes
 
+The optional `shared_folders` and `ftp` sections are described in the
+[schema v3 reference](providers.md#schema-v3-access-policy). SFTP accounts
+remain private by default and FTP is off. A shared assignment requires a
+deployed definition and compatible Linux storage.
+
 `provider.user_schema` follows the same lifecycle. If the config command detects
 that changing it will require a provider data migration, it asks before accepting
 the config change. The migration itself runs during the next deploy,
@@ -278,7 +285,9 @@ The project config is organized into focused sections:
 | --- | --- |
 | `server` | Host bind address, exposed SFTP port, container data paths and Linux group. |
 | `sync` | Runtime refresh behavior, periodic reconciliation and missing-user handling. |
-| `auth` | Public-key/password enablement and password hash policy. |
+| `auth` | SSH public key and password authentication and password hash policy. |
+| `shared_folders` | [Shared chroots](#shared-folder-definitions), upload paths and generations. |
+| `ftp` | [Optional FTP or explicit FTPS](#optional-ftp-transport), network settings, TLS references and global access. |
 | `isolation` | Chroot mode, upload directory, ownership and directory permissions. |
 | `uid_gid` | Automatic UID/GID allocation range and whether existing IDs are preserved. |
 | `provider` | User provider type, path/DSN/table/collection and user schema version. |
@@ -325,13 +334,8 @@ Runtime server and sync behavior:
 | `sync.enabled` | Enables the long-running runtime sync loop. The entrypoint still performs one startup refresh before starting OpenSSH. | Disable only when you want manual refreshes after startup and understand users will not be reconciled periodically. |
 | `sync.interval_seconds` | Periodic interval between runtime reconciliation starts. Minimum 5 seconds; default 60. File-provider metadata changes can wake the loop earlier; config edits cannot. Periodic passes still enforce expiry. Passes never overlap and slow work does not add another full interval of waiting. | Lower for faster database reconciliation, raise to reduce periodic provider reads. |
 | `sync.apply_on_startup` | Accepted startup refresh policy field. Current runtime entrypoint always performs startup refresh. | Leave at the default unless future release notes describe changed startup behavior. |
-| `sync.disable_missing_users` | Disables Linux/runtime users that exist in state but no longer exist in the provider. | Keep enabled for declarative providers. Disable only if removed provider entries should not disable runtime users. |
+| `sync.disable_missing_users` | Disables missing private accounts. Missing shared members always lose access. | Keep enabled for declarative providers. |
 | `sync.delete_missing_user_data` | Accepted safety field for future missing-user data deletion policy. Current runtime does not delete user data automatically. | Leave disabled. Use explicit user deletion flags for destructive data removal. |
-
-Authentication, isolation and UID/GID allocation:
-
-| Field | Purpose | When to change it |
-| --- | --- | --- |
 
 #### Authentication
 
@@ -351,16 +355,11 @@ Authentication, isolation and UID/GID allocation:
 | `isolation.root_owner` | Chroot roots are owned by `root`. Other values are rejected. | Keep `root`; non-root chroot ownership is unsupported. |
 | `isolation.root_group` | Chroot roots use group `root`. Other values are rejected. | Keep `root`; changing this field cannot change directory ownership. |
 | `isolation.root_permissions` | Permissions for chroot roots. Default `755`; must not be group/other writable. | Change only with OpenSSH chroot rules in mind. Unsafe values are rejected. |
-| `isolation.upload_permissions` | Permissions for writable upload directories. Default `750`; must not be world writable. | Change when group access policy requires it, while keeping the directory safe. |
+| `isolation.upload_permissions` | Private upload directory permissions. Default `750`. World write access is rejected. | Shared directories use [mode `2770`](security.md#shared-sftp-storage) to preserve group access. |
 | `uid_gid.mode` | UID/GID allocation strategy. Current supported value is `auto`. | Do not change; manual modes are not implemented. |
 | `uid_gid.start` | First automatically allocated UID/GID. Default `10000`. | Change to avoid collisions with existing users inside the runtime image or host-mounted files. |
 | `uid_gid.end` | Highest automatically allocated UID/GID. Default `60000`. | Change when you need a wider or narrower allocation range. Must be greater than `start`. |
 | `uid_gid.preserve_existing` | Accepted compatibility field. Runtime currently preserves allocations through state for existing users. | Leave enabled; preserve the `state/` volume to keep IDs stable. |
-
-Provider, logging, healthcheck and Compose rendering:
-
-| Field | Purpose | When to change it |
-| --- | --- | --- |
 
 #### Provider
 
@@ -372,7 +371,7 @@ Provider, logging, healthcheck and Compose rendering:
 | `provider.query` | Optional custom read-only SQL query for MySQL, MariaDB or PostgreSQL. | Use only for integrating with an existing SQL user table shape. Mutations require the normal table layout. |
 | `provider.table` | SQL users table name for SQLite, MySQL, MariaDB and PostgreSQL. Default `sftp_users`. | Change when your database uses a different table name. |
 | `provider.collection` | MongoDB collection name. Default `sftp_users`. | Change when using a different MongoDB collection. |
-| `provider.user_schema` | Desired user schema version. New init projects default to `2`; older configs that omit it load as v1. | Use `1` for simple `public_keys`, `2` for named keys. Forward migration is applied by deploy-equivalent commands. |
+| `provider.user_schema` | Desired user schema version. New init projects default to `3`; older configs that omit it load as v1. | Use `1` for simple `public_keys`, `2` for named keys or `3` for scoped access. Forward migration is applied by deploy-equivalent commands. |
 
 #### Logging and health
 
@@ -443,8 +442,8 @@ For Docker Compose, `server.host` selects the host interface used to publish the
 SFTP port. Use `127.0.0.1` or `::1` for loopback-only access; `0.0.0.0` or `::`
 selects the corresponding wildcard interface. Compose uses long port syntax so
 IPv6 addresses are unambiguous. The container's OpenSSH listener remains on port
-22. Apply binding changes with `deploy`, then inspect `docker compose port
-sftpwarden 22` on the Docker host.
+22. Apply binding changes with `deploy`, then run
+`docker compose port sftpwarden 22` on the Docker host.
 
 `kubernetes.host_keys_secret` selects an existing Secret containing SSH key pairs;
 otherwise identity uses a retained PVC. `kubernetes.provider_dsn_secret` selects
@@ -498,11 +497,12 @@ kubernetes:
 
 Generated Helm values include `runtime.replicas: 1`, the rendered
 `sftpwarden.yaml`, PVC defaults for data/state/provider storage and
-`provider.bootstrapContent`. For YAML/CSV providers generated from a local
-SFTPWarden project, `provider.bootstrapContent` comes from the local provider
-file and is copied into the provider PVC on each Helm rollout. Because rendered
-values include those provider entries, review and store them with the same care
-as other deployment material. The default Kubernetes namespace is `sftpwarden`.
+`provider.bootstrapSecret`. The CLI submits YAML/CSV privately in an immutable
+Secret. Only its name appears in manifests and Helm values. The init container
+compares the existing provider with the expected previous revision before
+writing the PVC. An unverified existing PVC must match local input. Use
+`sftpwarden kube prepare` before applying rendered artifacts directly.
+Keep Secret access restricted to administrators. The default Kubernetes namespace is `sftpwarden`.
 
 `kubernetes.namespace` is used by both manifest and Helm projects. During
 `sftpwarden init --deploy kube` and `sftpwarden init --deploy helm`, the CLI
@@ -558,7 +558,7 @@ location of uploaded SFTP files.
 | `provider.path` | Container path for a file provider. Compose deploy updates it when migrating to the dedicated provider directory. |
 | `provider.dsn` | Database address or an environment reference such as `${SFTPWARDEN_POSTGRES_DSN}`. |
 | `provider.table` / `provider.collection` | Select database storage; changing the name does not move existing accounts. |
-| `provider.user_schema` | Desired user format. New projects use schema v2 with named keys. |
+| `provider.user_schema` | Desired user format. New projects use schema v3 with named keys and scoped access. |
 
 Use [Providers](providers.md#provider-configuration) for complete configuration
 examples, optional dependencies and database credentials. That guide also owns
@@ -782,3 +782,64 @@ sftpwarden validate --config sftpwarden.yaml --json
 ```
 
 CI should validate every example config before release.
+
+
+## Shared folder definitions
+
+The project owns `shared_folders`, a mapping that defaults to empty. Use
+[folder commands](shared-folders.md) to create and deploy a definition
+before assigning users. Invalid references prevent application. A provider
+edit cannot convert a private tree with existing files.
+
+| Field | Type and default | Constraint |
+| --- | --- | --- |
+| Mapping key | Required string | `[a-z][a-z0-9_-]{0,62}`. Use the same ID in CLI commands. |
+| `upload_dir` | Required string | Relative path up to 255 characters. Use printable components with no traversal, surrounding whitespace, trailing dot, colon or backslash. |
+| `generation` | Optional string, absent | Managed 32-character lowercase hexadecimal value on reuse. A reference to a destroyed generation cannot join its replacement. |
+
+## Optional FTP transport
+
+SFTP is recommended. Only enable one legacy transport when a partner requires
+it. Both share the SFTP home, permissions and isolation. New projects use
+`ftp.transport` set to `"off"` and `ftp.enable_for_all_users` set to `false`.
+Quote `"off"` in YAML so it is read as a string.
+
+```bash
+sftpwarden config ftp --transport explicit_tls --host 0.0.0.0 --port 30210 \
+  --passive-min-port 30211 --passive-max-port 30226 \
+  --advertised-address files.example.org \
+  --certificate-ref /srv/tls/tls.crt --private-key-ref /srv/tls/tls.key --dry-run
+```
+
+The project owns these settings under `ftp`. Save them together using
+[config ftp](legacy-ftp.md) and deploy. The runtime checks the deployed
+configuration and mounted material before accepting clients. Invalid input
+blocks activation. Check health and the actual listener before retrying.
+
+| Field | Type and default | Constraint |
+| --- | --- | --- |
+| `transport` | String, `off` | `off`, `plain` or `explicit_tls`. Confirm plain FTP risk separately. |
+| `enable_for_all_users` | Boolean, false | Select every eligible account. Missing credentials block global activation. |
+| `host` | String, unset | Required when enabled. Use one literal IPv4 or IPv6 bind address. |
+| `advertised_address` | String, unset | Required reachable IP or DNS name in that family. |
+| `port` | Integer, unset | Required control port from 1 through 65535. Keep it separate from SFTP and data ports. |
+| `passive_min_port`, `passive_max_port` | Integers, unset | Required inclusive ordered range within 1 through 65535. Exclude SSH and published SFTP ports. |
+| `tls` | Mapping, unset | Required only for `explicit_tls` and forbidden otherwise. |
+| `tls.certificate_ref`, `tls.private_key_ref` | Required strings inside `tls` | Compose resolves paths on the service host, either absolute or relative to the directory containing the Compose file. Kubernetes and Helm use existing Secret names. Never embed PEM data. |
+| `tls.recovery_certificate_sha256` | Optional string, unset | Approved recovery fingerprint only, as described below. |
+
+Compose uses files on the service host, including over SSH. Mounts are
+read-only. Use root-owned files with a private key mode of 0600. Recreate
+the service after rotating files. Kubernetes and Helm expect existing
+Secret names instead of file paths, with keys `tls.crt` and `tls.key`.
+Choose one address family using a literal bind address. Kubernetes selects
+the Service family from that address. Ensure the advertised address resolves
+in that family and matches the certificate. Publish 1 to 64 consecutive
+passive TCP ports and a distinct control port. NodePort requires the same
+internal and external FTP numbers in the cluster range. Check all routes with
+a real transfer. See [transport security](security.md#legacy-ftp-in-the-15-runtime).
+
+During FTPS recovery, `ftp.tls.recovery_certificate_sha256` accepts a
+reviewed leaf SHA-256 digest as 64 lowercase hexadecimal characters. Use
+`config ftp --accept-recovery-certificate` to set it. Omit it for normal
+deployments. See [the recovery example](recovery.md#optional-ftp-runtime-recovery-in-15).

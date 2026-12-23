@@ -11,6 +11,7 @@ import pytest
 
 from sftpwarden.config import ProviderType, write_config
 from sftpwarden.config.global_config import load_global_config, save_global_config
+from sftpwarden.runtime.capabilities import READER
 from sftpwarden.utils._version import get_version
 from sftpwarden.watcher import upgrade
 from sftpwarden.watcher.backends.docker import DockerWatcher
@@ -122,6 +123,7 @@ def test_real_docker_watcher_replacement_and_current_noop(
     output, errors = session.communicate("rmdir upload/held-session\nquit\n", timeout=20)
     assert session.returncode == 0, output + errors
     assert result["status"] == "complete" and result["process"]["version"] == get_version()
+    assert result["reader"] == result["process"]["reader"] == READER
     current = run_external([*compose, "ps", "-q", "sftpwarden-watcher"]).stdout.strip()
     assert current and current != previous
     assert run_external(["docker", "inspect", previous], check=False).returncode != 0
@@ -181,6 +183,7 @@ def test_real_native_supervisor_replacement(tmp_path, cleanup_stack):
     evidence = json.loads(result.stdout.splitlines()[-1])
     assert evidence["previous_pid"] != evidence["process"]["pid"]
     assert evidence["process"]["version"] == get_version()
+    assert evidence["process"]["reader"] == READER
 
 
 NATIVE_SCRIPT = (

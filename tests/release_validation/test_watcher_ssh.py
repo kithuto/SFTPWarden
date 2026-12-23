@@ -93,7 +93,15 @@ def ssh_delivery_project(tmp_path, monkeypatch, policy_image, cleanup_stack):
 
 
 def build_ssh_delivery_project(
-    tmp_path, monkeypatch, policy_image, cleanup_stack, *, ssh_configurations=None
+    tmp_path,
+    monkeypatch,
+    policy_image,
+    cleanup_stack,
+    *,
+    ssh_configurations=None,
+    shared=False,
+    ftp=None,
+    sqlite_listener=None,
 ):
     tmp_path.mkdir(exist_ok=True)
     cleanup_stack.add(lambda: shutil.rmtree(tmp_path, ignore_errors=True))
@@ -104,7 +112,7 @@ def build_ssh_delivery_project(
     local.mkdir(mode=0o700)
     server = PolicyRuntime(remote, policy_image, sync=True)
     cleanup_stack.add(server.close)
-    config = default_project_config("ssh-delivery")
+    config = default_project_config("ssh-delivery", user_schema=2)
     config.project.name = server.name
     config.docker.container_name = server.name
     config.docker.image = policy_image
@@ -113,8 +121,19 @@ def build_ssh_delivery_project(
     config.provider.path = f"{CONTAINER_PROVIDER_DATA_DIR}/users.yaml"
     config.healthcheck.interval_seconds = 1
     config.sync.interval_seconds = 5
+    if shared:
+        from sftpwarden.config.access import SharedFolder
+
+        config.provider.user_schema = 3
+        config.shared_folders["acme"] = SharedFolder(upload_dir="upload")
+    if sqlite_listener:
+        from sftpwarden.config import ProviderType
+
+        config.provider.type = ProviderType.SQLITE
+        config.provider.path = f"{CONTAINER_PROVIDER_DATA_DIR}/users.sqlite"
+        config.ftp = sqlite_listener
     users = ProviderUsers(
-        schema_version=2,
+        schema_version=config.provider.user_schema,
         users=[
             SFTPUser(
                 username="alice", keys=[SFTPUserKey(name="alice", public_key=server.alice_public)]
@@ -125,6 +144,23 @@ def build_ssh_delivery_project(
             ),
         ],
     )
+    if ftp:
+        config.ftp, verifier = ftp
+        if config.ftp.tls:
+            from types import SimpleNamespace
+
+            from .test_shared_runtime import SharedRuntime
+
+            (remote / "tls").mkdir(mode=0o700)
+            SharedRuntime.certificate(
+                SimpleNamespace(
+                    work=remote, cleanup=cleanup_stack, name=server.name, image=policy_image
+                ),
+                "127.0.0.1",
+            )
+        users.users[0].password_scope = "ftp_only"  # noqa: S105
+        users.users[0].ftp_password_hash = verifier
+        users.users[0].ftp_enabled = True
     for root in (remote, local):
         write_config(root / "sftpwarden.yaml", config)
         provider_from_config(root, config).write(users)
@@ -142,6 +178,15 @@ def build_ssh_delivery_project(
         for root in (remote, local):
             write_config(root / "sftpwarden.yaml", config)
         write_compose(config, remote, allow_local_build=False)
+        if shared:
+            model = yaml.safe_load(compose.read_text())
+            model["volumes"] = {"shared-data": {}}
+            runtime = model["services"]["sftpwarden"]
+            runtime["volumes"] = [
+                v.replace("./data:", "shared-data:") if isinstance(v, str) else v
+                for v in runtime["volumes"]
+            ]
+            compose.write_text(yaml.safe_dump(model))
         return run_external(
             ["docker", "compose", "-f", str(compose), "up", "-d", "--wait", "--wait-timeout", "90"],
             timeout=120,
@@ -186,7 +231,9 @@ def build_ssh_delivery_project(
         remove_docker_container(exported)
         base = "FROM scratch\nADD rootfs.tar /\n"
     (build / "Dockerfile").write_text(
-        base + "RUN apk add --no-cache docker-cli docker-cli-compose openssh-client rsync\n"
+        # The deployment gateway runs a shell, outside the managed SFTP daemon.
+        base + "RUN apk add --no-cache docker-cli docker-cli-compose openssh-client rsync "
+        "&& apk fix --no-cache --reinstall openssh-server\n"
     )
     cleanup_stack.add(
         lambda: run_external(["docker", "image", "rm", gateway_image], timeout=60, check=False)
@@ -285,6 +332,10 @@ def build_ssh_delivery_project(
         lambda endpoint: shlex.join(isolated_ssh(endpoint, destination=False)),
     )
     monkeypatch.setattr(backup_remote, "ssh_base_command", isolated_ssh)
+    from sftpwarden.services import folder_target, manager_storage
+
+    monkeypatch.setattr(folder_target, "ssh_base_command", isolated_ssh)
+    monkeypatch.setattr(manager_storage, "ssh_base_command", isolated_ssh)
     monkeypatch.setattr(restore_remote, "ssh_base_command", isolated_ssh)
     monkeypatch.setattr(backup_remote, "remote_preparation_image", lambda: policy_image)
     monkeypatch.setattr(restore_remote, "remote_preparation_image", lambda: policy_image)
@@ -301,6 +352,104 @@ def build_ssh_delivery_project(
     server.gateway = gateway
     server.gateway_known_hosts = known
     return context, config, server, remote, local
+
+
+def test_legacy_yaml_upgrade_over_ssh(ssh_delivery_project):
+    """Wait for a capable deployment before adding identity fields to legacy YAML."""
+    from sftpwarden.config import RemoteStorage
+    from sftpwarden.providers.documents import parse_provider_document
+    from sftpwarden.services.identity_upgrade import attempt
+    from sftpwarden.services.manager_storage import manager_for
+    from sftpwarden.users.service import users_fingerprint
+
+    entry, config, server, _, _ = ssh_delivery_project
+    entry.storage = RemoteStorage.REMOTE_ONLY
+    entry.root = entry.config = ""
+
+    def deployed_users():
+        # An atomic remote write replaces the host fixture with a private SSH-owned file.
+        content = read_remote_file(entry, "provider/users.yaml")
+        return parse_provider_document(content.decode("utf-8"), "yaml")
+
+    before = deployed_users()
+    assert before.schema_version == config.provider.user_schema == 2
+    assert before.users and all(not user.account_id for user in before.users)
+    manager_for(entry).disable()
+    assert attempt(entry) == "deploy_required"
+    assert deployed_users() == before
+    assert attempt(entry, deployed=True) == "prepared"
+    after = deployed_users()
+    assert after.schema_version == 2 and all(u.account_id for u in after.users)
+    assert users_fingerprint(after) == users_fingerprint(before)
+    assert attempt(entry) == "current"
+    assert server.connect("alice").returncode == 0
+
+
+def test_context_vault_over_ssh(tmp_path, monkeypatch, policy_image, cleanup_stack):
+    """Keep the live store on the SSH authority across remote access modes."""
+    import secrets
+
+    from sftpwarden.config import RemoteStorage
+    from sftpwarden.security.passwords import hash_password
+    from sftpwarden.security.vault import Vault
+    from sftpwarden.services.credential_target import Account
+    from sftpwarden.services.credentials import Issuance, credential
+    from sftpwarden.services.manager_storage import manager_for
+
+    from .conftest import ReleaseCli
+    from .terminal import dialogue, recover_and_verify
+    from .test_ftp_delivery import listener
+
+    entry, config, server, remote, local = build_ssh_delivery_project(
+        tmp_path, monkeypatch, policy_image, cleanup_stack, shared=True
+    )
+    # Give subprocesses the same pinned SSH identity as the in-process adapter.
+    cli = ReleaseCli(home=tmp_path / "home", cwd=tmp_path)
+    ssh = shutil.which("ssh")
+    assert ssh
+    commands = tmp_path / "bin"
+    commands.mkdir(mode=0o700)
+    wrapper = commands / "ssh"
+    wrapper.write_text(
+        "#!/bin/sh\nexec " + shlex.join([ssh, "-F", str(tmp_path / "ssh_config")]) + ' "$@"\n'
+    )
+    wrapper.chmod(0o700)
+    cli.env["PATH"] = str(commands) + os.pathsep + cli.env["PATH"]
+    m = manager_for(entry)
+    master = secrets.token_urlsafe(24)
+    vault, _, code = Vault.create(m.state.context, master)
+    m.install(vault, "setup")
+    assert not (local / ".sftpwarden-manager").exists()
+    only = entry.model_copy(update={"config": "", "root": "", "storage": RemoteStorage.REMOTE_ONLY})
+    save_registry(ContextRegistry(default=entry.name, contexts={entry.name: only}))
+    second = manager_for(only)
+    key = second.unlock(master)
+    account = Account(entry.name, "alice")
+    value = secrets.token_urlsafe(24)
+    updated = credential(account.user, hash_password(value), ftp=True)
+    account.publish(updated, Issuance(second, key, value, account.users))
+    first = manager_for(entry)
+    if first.disclose(first.unlock(master), updated) != value:
+        pytest.fail("The second administrator did not recover the issued value.")
+    recovery = tmp_path / "recovery"
+    recovery.touch(mode=0o600)
+    recovery.write_text(code)
+    recover_and_verify(cli, tmp_path, recovery, value, entry.name)
+    # Both deployment modes must reject a different interactive choice before mutation.
+    config.ftp = listener(30210)
+    for selected, project in ((only, remote), (entry, local)):
+        save_registry(ContextRegistry(default=entry.name, contexts={entry.name: selected}))
+        path = project / "sftpwarden.yaml"
+        write_config(path, config)
+        original = path.read_bytes()
+        dialogue(
+            cli,
+            ["deploy", "--context", entry.name],
+            [("Transport for all FTP accounts", "explicit_tls")],
+            success=False,
+        )
+        assert path.read_bytes() == original
+    assert server.connect("alice").returncode == 0
 
 
 def test_unavailable_ssh_target_does_not_acknowledge_or_block_an_independent_target(
@@ -663,7 +812,18 @@ def test_remote_capture_and_fresh_recovery_preserve_sftp_identity_and_data(
     from .test_fresh_recovery import transfer
 
     context, config, server, remote, local = ssh_delivery_project
-    context.storage = storage
+    import secrets
+
+    from sftpwarden.security.vault import Vault
+    from sftpwarden.services.manager_storage import manager_for
+
+    manager = manager_for(context)
+    master = secrets.token_urlsafe(24)
+    vault, key, _ = Vault.create(manager.state.context, master)
+    manager.install(vault, "setup")
+    from sftpwarden.config import RemoteStorage
+
+    context.storage = RemoteStorage(storage)
     if storage == "remote-only":
         context.root = context.config = ""
     else:
@@ -715,6 +875,9 @@ def test_remote_capture_and_fresh_recovery_preserve_sftp_identity_and_data(
     save_registry(ContextRegistry(default=context.name, contexts={context.name: context}))
     result = restore_backup(context_name=context.name, backup_path=str(archive), include_data=True)
     assert result.target_state == "empty" and result.safety_backup is None
+    restored = manager_for(context)
+    assert restored.state.context == manager.state.context
+    assert restored.unlock(master) == key
     assert not provider_from_config(remote, config).path.exists()
     command = (
         f"cd {delivery.remote_path_expression(context.remote.remote_root)} && "
@@ -745,3 +908,225 @@ def test_remote_capture_and_fresh_recovery_preserve_sftp_identity_and_data(
         == "0:0:600"
     )
     assert not list(tmp_path.glob(".sftpwarden-operation.lock"))
+
+
+@pytest.mark.parametrize("only", [False, True], ids=["local-sync", "remote-only"])
+def test_folder_over_ssh(tmp_path, monkeypatch, policy_image, cleanup_stack, only):
+    """Apply one confirmed conversion over the selected SSH deployment connection."""
+    from sftpwarden.config import RemoteStorage
+    from sftpwarden.services.folders import FolderService
+
+    from .shared_client import Channel
+
+    entry, config, server, remote, _ = build_ssh_delivery_project(
+        tmp_path, monkeypatch, policy_image, cleanup_stack, shared=True
+    )
+    if only:
+        entry = entry.model_copy(
+            update={"config": "", "root": "", "storage": RemoteStorage.REMOTE_ONLY}
+        )
+    queued = delivery.read_snapshot(entry, config) if not only else None
+    operator = FolderService(entry)
+    before = Channel(server.port, "alice", server.alice)
+    cleanup_stack.add(before.close)
+    before.put("/upload/private", b"remote")
+    request = dict(action="convert", folder_id="acme", username="alice")
+    backup = tmp_path / "recovery.tgz"
+    from .folder_recovery import reject_oversize, verify_fresh
+
+    reject_oversize(
+        ["docker", "exec", server.name],
+        operator,
+        request,
+        backup,
+        before,
+        "/upload/private",
+        b"remote",
+    )
+    plan = operator.preview(request, backup)
+    result = operator.apply(request, plan["revision"], backup=backup)
+    assert result["outcome"] == "complete"
+    after = Channel(server.port, "alice", server.alice)
+    cleanup_stack.add(after.close)
+    if queued:
+        from sftpwarden.utils.errors import ContextError
+
+        path = entry.remote.remote_root + "/provider/users.yaml"
+        with pytest.raises(ContextError, match="not been acknowledged"):
+            delivery.deliver_snapshot(entry, config, path, queued)
+        delivery.deliver_snapshot(entry, config, path, delivery.read_snapshot(entry, config))
+    assert after.get("/upload/private") == b"remote"
+    verify_fresh(backup, policy_image, server.alice, "/upload/private", b"remote")
+    detach = dict(action="detach", folder_id="acme", username="alice")
+    with operator.target.lock():
+        plan = operator.preview(detach)
+        held = operator.target.request(
+            "begin", **detach, revision=plan["revision"], review_scope=operator.review_scope(None)
+        )
+    assert operator.resume("acme", held["operation_id"])["outcome"] == "complete"
+    assert operator.status("acme")["folders"][0]["count"] == 0
+    assert server.connect("alice").returncode != 0
+
+    retire = dict(action="retire", folder_id="acme")
+    assert operator.apply(retire, operator.preview(retire)["revision"])["requires_deploy"]
+    run_external(
+        ["docker", "compose", "up", "-d", "--force-recreate", "--wait", "--wait-timeout", "60"],
+        cwd=remote,
+    )
+    operator = FolderService(entry)
+    destroy = dict(action="destroy", folder_id="acme")
+    preview = operator.preview(destroy)
+    assert operator.apply(destroy, preview["revision"], confirm_id="acme")["outcome"] == "complete"
+    assert not operator.status("acme")["folders"][0]["present"]
+
+
+@pytest.mark.parametrize("only", [False, True], ids=["local-sync", "remote-only"])
+@pytest.mark.parametrize("tls", [False, True], ids=["ftp", "ftps"])
+def test_legacy_delivery_over_ssh(tmp_path, monkeypatch, policy_image, cleanup_stack, only, tls):
+    """Revoke one live FTP grant over SSH while keeping SFTP and the listener."""
+    import secrets
+
+    from sftpwarden.config import RemoteStorage
+    from sftpwarden.security.passwords import hash_password
+    from sftpwarden.services.access_status import inspect_access
+    from sftpwarden.services.credential_target import Account
+
+    from .test_ftp_delivery import exchange, listener
+    from .test_shared_runtime import available_ports
+
+    password = secrets.token_urlsafe(24)
+    port = available_ports(4)
+    network = listener(port)
+    network.enable_for_all_users = False
+    if tls:
+        from sftpwarden.config.access import FTPReferences
+
+        network.transport = "explicit_tls"
+        network.tls = FTPReferences(certificate_ref="tls/tls.crt", private_key_ref="tls/tls.key")
+    entry, config, server, remote, local = build_ssh_delivery_project(
+        tmp_path,
+        monkeypatch,
+        policy_image,
+        cleanup_stack,
+        shared=True,
+        ftp=(network, hash_password(password)),
+    )
+    original = (remote / "sftpwarden.yaml").read_bytes()
+    exchange(port, password, remote / "tls/tls.crt" if tls else None)
+    if only:
+        entry = entry.model_copy(
+            update={"config": "", "root": "", "storage": RemoteStorage.REMOTE_ONLY}
+        )
+        save_registry(ContextRegistry(default=entry.name, contexts={entry.name: entry}))
+        account = Account(entry.name, "alice")
+        account.publish(account.user.model_copy(update={"ftp_enabled": False}))
+        refresh_core.refresh_context(entry)
+    else:
+        source = provider_from_config(local, config)
+        poller = polling.WatchPoller()
+        poller.poll()
+        poller.poll()
+        users = source.read()
+        users.users[0].ftp_enabled = False
+        source.write(users)
+        poller.poll()
+        poller.poll()
+    eventually(
+        lambda: inspect_access(entry).get("ftp_users") == [],
+        timeout_seconds=30,
+        description="delivered FTP withdrawal",
+    )
+    assert inspect_access(entry)["ftp"]["port"] == port
+    assert (remote / "sftpwarden.yaml").read_bytes() == original
+    assert server.connect("alice").returncode == 0
+
+
+def test_sqlite_watcher_requires_matching_deployed_key(
+    tmp_path, monkeypatch, policy_image, cleanup_stack
+):
+    """Keep the live provider intact when a watcher has no matching destination key."""
+    import secrets
+    from dataclasses import replace
+
+    from sftpwarden.security.passwords import hash_password
+    from sftpwarden.services.access_status import inspect_access
+    from sftpwarden.utils.errors import ContextError
+
+    from .test_ftp_delivery import exchange, listener
+    from .test_shared_runtime import available_ports
+
+    port = available_ports(4)
+    network = listener(port)
+    network.enable_for_all_users = False
+    entry, config, server, remote, local = build_ssh_delivery_project(
+        tmp_path, monkeypatch, policy_image, cleanup_stack, shared=True, sqlite_listener=network
+    )
+    source = provider_from_config(local, config)
+    original = source.read()
+    password = secrets.token_urlsafe(24)
+    updated = original.users[0].model_copy(
+        update=dict(
+            password_scope="ftp_only",  # noqa: S106
+            ftp_password_hash=hash_password(password),
+            ftp_enabled=True,
+        )
+    )
+    source.mutate_user(original, "alice", updated)
+    snap = delivery.read_snapshot(entry, config)
+    dest = entry.remote.remote_root + "/provider/users.sqlite"
+    remote_file = remote / "provider/users.sqlite"
+    before = remote_file.read_bytes()
+    with pytest.raises(ContextError, match="delivery failed"):
+        delivery.deliver_snapshot(entry, config, dest, snap)
+    assert remote_file.read_bytes() == before
+    remote_deploy.prepare_sqlite_key(entry)
+    with pytest.raises(ContextError, match="delivery failed"):
+        delivery.deliver_snapshot(entry, config, dest, replace(snap, sqlite_key_digest="0" * 64))
+    assert remote_file.read_bytes() == before
+    delivery.deliver_snapshot(entry, config, dest, snap)
+    eventually(
+        lambda: inspect_access(entry).get("ftp_users") == ["alice"],
+        timeout_seconds=30,
+        description="SQLite delivery through the live SSH mount",
+    )
+    exchange(port, password)
+    assert server.connect("alice").returncode == 0
+
+
+def test_private_sqlite_key_over_ssh(ssh_delivery_project, cleanup_stack):
+    """Provision on deploy and reject replacement instead of changing the remote key."""
+    import secrets
+
+    from sftpwarden.config import ProviderType
+    from sftpwarden.security.passwords import hash_password
+    from sftpwarden.security.sql_credentials import KEY_FILE
+    from sftpwarden.utils.errors import RuntimeError
+
+    entry, config, _, remote, local = ssh_delivery_project
+    folder = remote / "private-sqlite"
+    cleanup_stack.add(lambda: cleanup_stack.remove_tree(folder))
+    folder.mkdir(mode=0o700)
+    entry.remote.remote_root += "/private-sqlite"
+    config.provider.type = ProviderType.SQLITE
+    config.provider.path = "/etc/sftpwarden/provider-data/users.sqlite"
+    config.provider.user_schema = 3
+    write_config(local / "sftpwarden.yaml", config)
+    user = SFTPUser(
+        username="alice",
+        password_scope="ftp_only",  # noqa: S106 - scope
+        ftp_password_hash=hash_password(secrets.token_urlsafe(24)),
+    )
+    provider_from_config(local, config).write(ProviderUsers(schema_version=3, users=[user]))
+    remote_deploy.prepare_sqlite_key(entry)
+    remote_deploy.prepare_sqlite_key(entry)
+    snap = delivery.read_snapshot(entry, config)
+    script = delivery.delivery_script(
+        entry, config, entry.remote.remote_root + "/provider/users.sqlite", snap
+    )
+    assert "verify_sqlite_key" in script and snap.sqlite_key_digest in script
+    assert (local / "state" / KEY_FILE).read_bytes() not in script.encode()
+    (local / "state" / KEY_FILE).unlink()
+    (local / "provider" / "users.sqlite").unlink()
+    provider_from_config(local, config).write(ProviderUsers(schema_version=3, users=[user]))
+    with pytest.raises(RuntimeError):
+        remote_deploy.prepare_sqlite_key(entry)

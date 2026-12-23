@@ -126,23 +126,26 @@ def test_codeql_uses_the_release_diff_without_running_project_code() -> None:
 def test_ci_runs_all_supported_python_versions_on_each_native_host() -> None:
     job = workflow_data("ci.yml")["jobs"]["test"]
     matrix = job["strategy"]["matrix"]
-    assert set(matrix["os"]) == {"ubuntu-latest", "macos-latest", "windows-latest"}
-    assert set(matrix["python-version"]) == {"3.11", "3.12", "3.13", "3.14"}
-    assert {
-        item["python-version"]: item["tox-env"] for item in matrix["include"] if "os" not in item
-    } == {
-        "3.11": "py311",
-        "3.12": "py312",
-        "3.13": "py313",
-        "3.14": "py314",
-    }
-    assert [item for item in matrix["include"] if "os" in item] == [
-        {"os": "ubuntu-latest", "python-version": "3.14", "tox-env": "coverage"}
-    ]
-    assert "exclude" not in matrix
+    release = workflow_data("release.yml")["jobs"]
+    assert matrix == {"include": "${{ fromJSON(inputs.test-matrix) }}"}
+    assert (
+        release["version"]["outputs"]["ordinary_matrix"]
+        == "${{ steps.version.outputs.ordinary_matrix }}"
+    )
+    assert (
+        release["ordinary"]["with"]["test-matrix"] == "${{ needs.version.outputs.ordinary_matrix }}"
+    )
     assert job["runs-on"] == "${{ matrix.os }}"
     assert job.get("continue-on-error", False) is False
     assert job["strategy"]["fail-fast"] is False
+    assert (
+        release["ordinary"]["with"]["full-validation"]
+        == "${{ needs.version.outputs.mode == 'full' }}"
+    )
+    native = [s for s in job["steps"] if "tools.check_native_device" in s.get("run", "")]
+    assert len(native) == 1
+    assert native[0]["if"] == "inputs.full-validation && matrix.python-version == '3.14'"
+    assert native[0].get("continue-on-error", False) is False
     execution = next(step for step in job["steps"] if step.get("id") == "tests")
     assert execution["run"] == "tox -e ${{ matrix.tox-env }} -- --junitxml=test-results.xml"
     assert execution.get("continue-on-error", False) is False
@@ -220,6 +223,7 @@ def test_docs_and_promotion_routes_do_not_repeat_the_full_candidate_graph() -> N
     jobs = workflow_data("release.yml")["jobs"]
     assert jobs["ordinary"]["if"] == (
         "needs.version.outputs.mode == 'full' || needs.version.outputs.mode == 'tooling'"
+        " || needs.version.outputs.mode == 'quick'"
     )
     assert jobs["packages"]["if"] == "needs.version.outputs.mode == 'full'"
     assert all("version" in jobs[name]["needs"] for name in ("ordinary", "packages"))
@@ -249,7 +253,10 @@ def test_docs_and_promotion_routes_do_not_repeat_the_full_candidate_graph() -> N
     assert all(command not in commands for command in ("docker", "kind", "tox"))
     docs_commands = str(jobs["documentation"]["steps"])
     assert "sphinx" in docs_commands
-    assert all(command not in docs_commands for command in ("pytest", "docker", "kind", "tox"))
+    assert all(command not in docs_commands for command in ("docker", "kind", "tox"))
+    assert [
+        step["run"] for step in jobs["documentation"]["steps"] if "pytest" in step.get("run", "")
+    ] == ["python -m pytest --confcutdir=tests/packaging tests/packaging/test_operator_examples.py"]
     assert jobs["reuse"]["if"] == "needs.version.outputs.mode == 'reuse'"
     assert jobs["reuse"]["uses"] == "./.github/workflows/reuse.yml"
     assert jobs["security"]["needs"] == ["version", "images", "reuse"]
@@ -389,9 +396,14 @@ def test_publication_depends_on_complete_candidate_graph_and_never_rebuilds() ->
         for item in jobs["cluster"]["strategy"]["matrix"]["include"]
     )
     assert "KUBECONFIG" not in jobs["cluster"]["env"]
-    assert {
-        (item["arch"], item["group"]) for item in jobs["cluster"]["strategy"]["matrix"]["include"]
-    } == {("amd64", "current"), ("arm64", "current"), ("amd64", "upgrade")}
+    runners = jobs["cluster"]["strategy"]["matrix"]["include"]
+    assert sorted((item["arch"], item["group"]) for item in runners) == [
+        ("amd64", "a"),
+        ("amd64", "b"),
+        ("amd64", "upgrade"),
+        ("arm64", "a"),
+        ("arm64", "b"),
+    ]
     assert any(
         'echo "KUBECONFIG=$RUNNER_TEMP/candidate-kubeconfig" >> "$GITHUB_ENV"'
         in step.get("run", "")
@@ -580,6 +592,18 @@ def test_external_groups_reuse_verified_images_and_do_not_serialize_clusters() -
     assert "release_artifacts.py verify candidate-images" in commands
     assert "docker load" in commands
     assert 'run_release_gates.py "$GROUP"' in commands
+    historical = next(
+        step for step in external["steps"] if "sftpwarden==1.4.3" in step.get("run", "")
+    )
+    assert historical["if"] == "matrix.group == 'recovery'"
+    script = historical["run"]
+    assert "66cccaa4e6b367e39cd3d60644621be2c421892099b2b74567b680ddc5aff19d" in script
+    assert script.index("pip download --require-hashes") < script.index(
+        'pip install --no-index --no-deps "$legacy/sftpwarden-1.4.3-py3-none-any.whl"'
+    )
+    assert '-r "$legacy/reader.txt"' in script
+    assert 'test -x "$SFTPWARDEN_LEGACY_PYTHON"' in commands
+    assert "not release_upgrade" in commands and "not release_legacy_reader" not in commands
 
 
 def test_external_actions_are_immutable_and_failure_gates_are_not_waived() -> None:

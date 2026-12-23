@@ -2,7 +2,7 @@
 
 `sftpwarden user key` manages SSH keys for one provider user.
 
-New projects use schema v2, with named keys, metadata and expiry. Key names must
+New projects use schema v3, with named keys, metadata and expiry. Key names must
 match `^[a-z][a-z0-9._-]{0,63}$`. Follow [Named Keys](../named-keys.md) for a
 practical Alice example.
 
@@ -108,7 +108,7 @@ sftpwarden user key add alice prod-ci --public-key ./prod-ci.pub --comment "CI d
 | Flag | Value | Default | What it does |
 | --- | --- | --- | --- |
 | `--public-key` | `TEXT` | required | Public key text or path to a `.pub` file. |
-| `--comment` | `TEXT` | none | Key-level operator note. Persisted in schema v2. |
+| `--comment` | `TEXT` | none | Key-level operator note. Stored in schemas v2 and v3. |
 | `--context`, `-c` | `TEXT` | active context | Selects a registered context. |
 | `--config` | `PATH` | none | Uses a project config directly. |
 | `--dry-run` | flag | false | Shows the change without writing provider data. |
@@ -116,7 +116,7 @@ sftpwarden user key add alice prod-ci --public-key ./prod-ci.pub --comment "CI d
 
 ### Duplicate Rules
 
-Schema v2 rejects duplicate key names and duplicate key fingerprints. Fingerprints
+Schemas v2 and v3 reject duplicate key names and duplicate key fingerprints. Fingerprints
 are OpenSSH-compatible SHA256 fingerprints derived from the key blob. Key
 algorithm support follows valid OpenSSH public key input, including modern keys
 such as Ed25519.

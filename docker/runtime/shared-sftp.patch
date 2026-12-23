@@ -1,0 +1,74 @@
+--- a/sftp-server.c
++++ b/sftp-server.c
+@@ -74,4 +74,5 @@
+ /* Disable writes */
+ static int readonly;
++static int shared_creation;
+
+ /* Requests that are allowed/denied */
+@@ -747,4 +748,6 @@
+ 	flags = flags_from_portable(pflags);
+ 	mode = (a.flags & SSH2_FILEXFER_ATTR_PERMISSIONS) ? a.perm : 0666;
++	if (shared_creation && (flags & O_CREAT))
++		mode = 0660;
+ 	logit("open \"%s\" flags %s mode 0%o",
+ 	    name, string_from_portable(pflags), mode);
+@@ -1205,4 +1208,6 @@
+ 	mode = (a.flags & SSH2_FILEXFER_ATTR_PERMISSIONS) ?
+ 	    a.perm & 07777 : 0777;
++	if (shared_creation)
++		mode = 0770;
+ 	debug3("request %u: mkdir", id);
+ 	logit("mkdir name \"%s\" mode 0%o", name, mode);
+@@ -1911,6 +1916,9 @@
+
+ 	while (!skipargs && (ch = getopt(argc, argv,
+-	    "d:f:l:P:p:Q:u:cehR")) != -1) {
++	    "d:f:l:P:p:Q:u:cehRW")) != -1) {
+ 		switch (ch) {
++		case 'W':
++			shared_creation = 1;
++			break;
+ 		case 'Q':
+ 			if (strcasecmp(optarg, "requests") != 0) {
+--- a/session.c
++++ b/session.c
+@@ -42,4 +42,5 @@
+ #include <sys/socket.h>
+ #include <sys/queue.h>
++#include <sys/file.h>
+
+ #include <arpa/inet.h>
+@@ -1317,8 +1318,26 @@
+ {
+ 	char uidstr[32], *chroot_path, *tmp;
++	int gate = -1;
++	struct passwd *live;
++	struct group *group;
++	char **member;
+
+ 	platform_setusercontext(pw);
+
+ 	if (platform_privileged_uidswap()) {
++		/* Serialize admission with the runtime's account cutover. */
++		gate = open("/run/sftpwarden", O_DIRECTORY|O_NOFOLLOW|O_RDONLY);
++		if (gate < 0 || flock(gate, LOCK_SH) != 0 ||
++		    options.num_allow_groups != 1 ||
++		    (live = getpwnam(pw->pw_name)) == NULL ||
++		    live->pw_uid != pw->pw_uid || live->pw_gid != pw->pw_gid ||
++		    strcmp(live->pw_dir, pw->pw_dir) != 0 ||
++		    (group = getgrnam(options.allow_groups[0])) == NULL)
++			fatal("SFTPWarden account changed");
++		for (member = group->gr_mem; *member != NULL; member++)
++			if (strcmp(*member, pw->pw_name) == 0)
++				break;
++		if (*member == NULL)
++			fatal("SFTPWarden admission revoked");
+ #ifdef HAVE_LOGIN_CAP
+ 		if (setusercontext(lc, pw, pw->pw_uid,
+@@ -1394,4 +1413,6 @@
+ 	if (getuid() != pw->pw_uid || geteuid() != pw->pw_uid)
+ 		fatal("Failed to set uids to %u.", (u_int) pw->pw_uid);
++	if (gate >= 0)
++		close(gate);
+ }

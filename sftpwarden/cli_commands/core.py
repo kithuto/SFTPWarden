@@ -134,11 +134,23 @@ def validate(
                     "provider": loaded.provider.type.value,
                     "config_path": str(config_path),
                     "provider_path": str(provider_path),
+                    "shared_folders": sorted(loaded.shared_folders),
+                    "ftp_transport": loaded.ftp.transport,
+                    "ftp_global": loaded.ftp.enable_for_all_users,
+                    "ftp_effective": None,
                 }
             )
             return
         print_success(f"Valid config for project [bold]{loaded.project.name}[/bold].")
         print_info(f"Provider [bold]{loaded.provider.type.value}[/bold] at {provider_path}")
+        if loaded.ftp.transport != "off":
+            print_info(
+                f"Configured FTP transport {loaded.ftp.transport}. Deployment is unverified."
+            )
+            if loaded.ftp.transport == "plain":
+                from sftpwarden.runtime.ftp import PLAIN_WARNING
+
+                typer.echo(PLAIN_WARNING)
     except SFTPWardenError as exc:
         handle_error(exc)
 
@@ -292,7 +304,34 @@ def refresh(
             else:
                 with terminal_status(f"Refreshing context {target.name}"):
                     output = refresh_context(target)
-            results.append({"context": target.name, "result": output})
+            state = {}
+            if getattr(target, "config", None) and Path(target.config).is_file():
+                from sftpwarden.services.access_status import previous_transport
+
+                desired = load_config(target.config)
+                if (
+                    desired.ftp.transport != "off"
+                    or desired.ftp.enable_for_all_users
+                    or previous_transport(target).get("ftp_transport", "off") != "off"
+                ):
+                    from sftpwarden.services.access_status import inspect_access
+
+                    live = inspect_access(target)
+                    pending = live.get("ftp") != desired.ftp.model_dump() or bool(
+                        live.get("ftp_held")
+                    )
+                    state = {
+                        "ftp": {
+                            "transport": desired.ftp.transport,
+                            "requires_deploy": pending,
+                            "applied": live.get("applied"),
+                            "deployed_transport": live.get("ftp", {}).get("transport"),
+                            "admitted": len(live["ftp_users"]) if "ftp_users" in live else None,
+                        }
+                    }
+                    if pending and not json_output:
+                        print_info("FTP transport requires a verified deployment.")
+            results.append({"context": target.name, "result": output, **state})
             if not json_output:
                 console.print(output)
         if json_output:
@@ -370,6 +409,7 @@ def watch(
 @serialized_state(contexts_path)
 def deploy(
     context: Annotated[str | None, typer.Option("--context", "-c")] = None,
+    accept_plain_ftp: Annotated[bool, typer.Option("--accept-plain-ftp")] = False,
     dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
     json_output: Annotated[bool, typer.Option("--json")] = False,
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip critical confirmation.")] = False,
@@ -387,8 +427,27 @@ def deploy(
     yes
         Whether to skip critical-context confirmation.
     """
+    from sftpwarden.services.ftp_delivery import deliver
+
     try:
         entry = resolve_context(context_name=context, reconcile_config=True, read_only=dry_run)
+        from sftpwarden.cli_commands.ftp_activation import deploy_check
+        from sftpwarden.cli_commands.manager_input import terminal
+
+        if (
+            not dry_run
+            and not yes
+            and not json_output
+            and terminal()
+            and not entry.manager_opt_out_pending
+        ):
+            from sftpwarden.cli_commands.manager import upgrade_contexts
+
+            upgrade_contexts(True)
+
+        ftp_plan = deploy_check(
+            entry, dry_run=dry_run, unattended=yes or json_output, accept_plain=accept_plain_ftp
+        )
         upgrade = prepare_upgrade(entry, dry_run=dry_run, yes=yes, json_output=json_output)
         if not dry_run:
             begin_upgrade(entry, upgrade)
@@ -405,6 +464,7 @@ def deploy(
                     {
                         "dry_run": True,
                         "plan": plan_data.as_dict(),
+                        **({"ftp": ftp_plan} if ftp_plan else {}),
                         "upgrade": upgrade.as_dict(),
                         "provider_schema": (
                             schema_result.as_dict() if schema_result is not None else None
@@ -422,14 +482,26 @@ def deploy(
             if schema_result.backup_path:
                 console.print(f"Backup: {schema_result.backup_path}")
         with terminal_status(f"Deploying context {entry.name}"):
-            output = deploy_context(entry)
+            output = deliver(entry, ftp_plan, lambda: deploy_context(entry))
+            if entry.manager_opt_out_pending:
+                from sftpwarden.cli_commands.manager_input import Enrollment, enroll_existing
+                from sftpwarden.contexts import register_context
+
+                enroll_existing(entry, Enrollment(off=True))
+                entry.manager_opt_out_pending = False
+                register_context(entry)
             upgraded = complete_upgrade(entry, upgrade)
+        from sftpwarden.services.identity_upgrade import attempt
+
+        identities = attempt(entry, deployed=True)
         if json_output:
             print_json(
                 {
                     "dry_run": False,
+                    **({"ftp": ftp_plan} if ftp_plan else {}),
                     "result": output,
                     "upgrade": upgraded,
+                    **({"account_id_upgrade": identities} if identities != "current" else {}),
                     "plan": plan_data.as_dict(),
                     "provider_schema": (
                         schema_result.as_dict() if schema_result is not None else None
@@ -438,6 +510,8 @@ def deploy(
             )
             return
         print_success(output)
+        if identities != "current":
+            typer.echo(f"Account IDs for {entry.name}: {identities}.")
         notify_update()
     except SFTPWardenError as exc:
         handle_error(exc)
@@ -665,6 +739,7 @@ def restore(
             dry_run=dry_run,
             target_root=root,
             provider_context=provider_context,
+            warn=lambda message: typer.echo(message, err=True),
             maintenance=maintenance,
         )
         data = {

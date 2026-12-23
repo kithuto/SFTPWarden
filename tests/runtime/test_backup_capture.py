@@ -194,3 +194,24 @@ def test_capture_entry_point_never_mixes_diagnostics_into_binary_output(
     output = capsys.readouterr()
     assert not output.out and "private-sentinel" not in output.err
     assert bool(output.err) == failure
+
+
+def test_fenced_capture_omits_transient_holds(capture_case, monkeypatch):
+    state = capture_case.state_path.parent
+    for name in ("folder-operation.json", "lifecycle.json", "sync-status.json"):
+        (state / name).write_text("{}")
+    with pytest.raises(RuntimeError, match="Resume folder"):
+        backup.capture(capture_case.applied, include_data=True)
+
+    def inspect(**kwargs):
+        copied = kwargs["sources"]["state"]
+        assert copied != state and {p.name for p in copied.iterdir()} == {"state.json"}
+        assert kwargs["consistency"] == "fenced-runtime"
+        shared = Path(capture_case.config.server.data_dir) / ".shared"
+        shared.mkdir()
+        with pytest.raises(RuntimeError, match="Invalid shared|Unknown shared"):
+            kwargs["ownership"](shared, "data/.shared/unknown")
+
+    monkeypatch.setattr(backup, "write_backup_archive", inspect)
+    backup.capture(capture_case.applied, include_data=True, fenced=True)
+    assert (state / "folder-operation.json").exists()

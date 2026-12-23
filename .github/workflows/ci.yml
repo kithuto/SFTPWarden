@@ -2,6 +2,13 @@ name: CI
 
 on:
   workflow_call:
+    inputs:
+      test-matrix:
+        required: true
+        type: string
+      full-validation:
+        required: true
+        type: boolean
 
 permissions:
   contents: read
@@ -14,20 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
-        include:
-          - python-version: "3.11"
-            tox-env: py311
-          - python-version: "3.12"
-            tox-env: py312
-          - python-version: "3.13"
-            tox-env: py313
-          - python-version: "3.14"
-            tox-env: py314
-          - os: ubuntu-latest
-            python-version: "3.14"
-            tox-env: coverage
+        include: ${{ fromJSON(inputs.test-matrix) }}
 
     steps:
       - name: Check out repository
@@ -51,6 +45,32 @@ jobs:
           PIP_FIND_LINKS: "${{ runner.temp }}/wheels"
           VIRTUALENV_NO_PERIODIC_UPDATE: "1"
         run: tox -e ${{ matrix.tox-env }} -- --junitxml=test-results.xml
+
+      - name: Verify native device unlock and revocation
+        if: inputs.full-validation && matrix.python-version == '3.14'
+        timeout-minutes: 3
+        shell: bash
+        env:
+          SFTPWARDEN_RUNNER: ${{ runner.environment }}
+        run: |
+          # The build lock already includes keyring and its platform dependencies.
+          python -m pip install --require-hashes --only-binary=:all: -r requirements/watcher.txt -r requirements/build.txt
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            if ! command -v gnome-keyring-daemon >/dev/null; then
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends gnome-keyring
+            fi
+            profile=$(mktemp -d)
+            trap 'rm -rf -- "$profile"' EXIT
+            export HOME="$profile" XDG_RUNTIME_DIR="$profile"
+            dbus-run-session -- bash -euo pipefail -c '
+              openssl rand -hex 32 | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+              gnome-keyring-daemon --start --components=secrets >/dev/null
+              python -m tools.check_native_device
+            '
+          else
+            python -m tools.check_native_device
+          fi
 
       - name: Upload test report
         if: always()
@@ -112,6 +132,6 @@ jobs:
           helm template sftpwarden charts/sftpwarden > /tmp/sftpwarden-chart.yml
           test -s /tmp/sftpwarden-chart.yml
           mkdir -p /tmp/sftpwarden-kube
-          sftpwarden init kube --root /tmp/sftpwarden-kube --deploy kube --yes --skip-checks
+          sftpwarden init kube --no-password-manager --root /tmp/sftpwarden-kube --deploy kube --yes --skip-checks
           sftpwarden kube render --config /tmp/sftpwarden-kube/sftpwarden.yaml > /tmp/sftpwarden-kube.yml
           test -s /tmp/sftpwarden-kube.yml

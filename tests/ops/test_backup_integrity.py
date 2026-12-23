@@ -136,12 +136,20 @@ def test_sqlite_archive_contains_committed_wal_data(local_project_factory, tmp_p
     config = load_config(entry.config)
     path = provider_local_path(root, config)
     provider = provider_from_config(root, config)
-    provider.write(ProviderUsers(users=[SFTPUser(username="alice", disabled=True)]))
+    provider.write(
+        ProviderUsers(
+            schema_version=config.provider.user_schema,
+            users=[SFTPUser(username="alice", disabled=True)],
+        )
+    )
     output = root.parent / "backup.tar.gz"
     with closing(sqlite3.connect(path)) as held, held:
         held.execute("PRAGMA journal_mode=WAL")
         held.execute("PRAGMA wal_autocheckpoint=0")
-        held.execute("INSERT INTO sftp_users (username, disabled) VALUES ('bob', 1)")
+        held.execute(
+            "INSERT INTO sftp_users (username, disabled, account_disabled, ftp_enabled, detached) "
+            "VALUES ('bob', 1, 1, 0, 0)"
+        )
         held.commit()
         assert path.with_name(f"{path.name}-wal").stat().st_size > 0
         create_backup(context_name=entry.name, output=str(output))

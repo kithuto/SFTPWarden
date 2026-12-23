@@ -54,6 +54,9 @@ def restore_empty(
         # Ownership is applied before publication, without traversing destination content.
         # Linux runtime ownership is restored from the separate validated metadata record.
         publish_fresh_files(inspected, source, entries, manifest, project_owner=owner)
+        from sftpwarden.services.recovery_contract import receipt
+
+        sys.stdout.buffer.write(receipt(packed, include_data))
 
 
 def main() -> int:

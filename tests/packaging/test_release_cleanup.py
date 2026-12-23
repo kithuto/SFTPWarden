@@ -1,11 +1,55 @@
 """A disposable alias must never grant ownership of the supplied candidate image."""
 
 import json
+from contextlib import ExitStack
 from types import SimpleNamespace
 
 import pytest
 
 from tests.release_validation import conftest as release
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_pinned_database_image_is_shared_but_containers_are_not(monkeypatch, tmp_path, present):
+    image = "db:1@sha256:" + "a" * 64
+    actions = []
+    borrowed = present
+
+    def run(args, **_):
+        nonlocal present
+        if args[1:3] == ["image", "inspect"]:
+            return SimpleNamespace(returncode=int(not present), stderr="No such image")
+        actions.append(args[1:])
+        if args[1] == "pull":
+            present = True
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(release, "run_external", run)
+    with ExitStack() as images:
+        for name in ("first", "second"):
+            stack = release.CleanupStack(tmp_path, images)
+            stack.ensure_database_image(image)
+            stack.add(lambda name=name: release.remove_docker_container(name))
+            stack.close()
+            assert actions[-1] == ["rm", "-f", "-v", name]
+    assert actions.count(["pull", image]) == int(not borrowed)
+    assert actions.count(["image", "rm", image]) == int(not borrowed)
+    if not borrowed:
+        assert actions[-1] == ["image", "rm", image]
+
+
+def test_unverified_database_image_ownership_never_grants_cleanup(monkeypatch, tmp_path):
+    def run(args, **_):
+        assert args[1:3] == ["image", "inspect"]
+        return SimpleNamespace(returncode=1, stderr="daemon unavailable")
+
+    monkeypatch.setattr(release, "run_external", run)
+    stack = release.CleanupStack(tmp_path)
+    with pytest.raises(ValueError, match="pinned"):
+        stack.ensure_database_image("db:latest")
+    with pytest.raises(pytest.fail.Exception, match="ownership"):
+        stack.ensure_database_image("db@sha256:" + "a" * 64)
+    stack.close()
 
 
 def test_owned_container_cleanup_removes_its_anonymous_volumes(monkeypatch):

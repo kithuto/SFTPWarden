@@ -1,5 +1,198 @@
 # SFTPWarden Release Validation Suite
 
+When updating Alpine, musl, OpenSSL or vsftpd, build both runtime variants
+and run the native AMD64 and ARM64 load and policy groups. Check the pinned
+Alpine recipe and source checksums in `docker/runtime/build-vsftpd.sh`.
+On AMD64, review every rule in `vsftpd-musl.patch` against the new source.
+The plain FTP and explicit FTPS tests in `test_same_path_legacy_probe`
+check the session's additional seccomp filter on AMD64 and exercise file
+operations on both architectures. Keep the port-conflict and negative TLS
+cases enabled. An emulated test cannot replace either native job.
+
+## Candidate groups and evidence
+
+Review the [support matrix](../../docs/support-matrix.md) for version
+boundaries. Run `docker context show`, `kubectl config current-context` and
+`kubectl get nodes` before choosing disposable targets. Set
+`SFTPWARDEN_RELEASE_KUBE_CONTEXT` explicitly. Keep credentials, inputs and
+backups in owned private temporary directories. Register cleanup first.
+
+| Router group | Main cases | Required execution |
+| --- | --- | --- |
+| `contracts` | CLI help, invalid options and persisted mutation effects | Installed package |
+| `load` | Reference SFTP plus two mixed workloads | Native AMD64 and ARM64 image jobs |
+| `policy` | Shared access, scoped credentials, expiry, TLS and process failure | Both native external jobs |
+| `deployment` | Managed FTP ports, batch activation, Compose and deployment changes | Both native external jobs |
+| `delivery` | Watcher and SSH delivery, remote manager, database transport | Both native external jobs |
+| `databases` | Concurrent writers, read-only policy and protected manager changes | Both native external jobs |
+| `recovery` | Conversion, fresh restore, mixed readers and database recovery | Both native external jobs |
+| `cluster` | Manifest and Helm PVC recovery, migration and passive Services | Two groups per architecture plus AMD64 for 1.3.0 |
+
+Run `python -I tools/run_release_gates.py GROUP --collect-only` with the
+candidate installed. The router checks duplicate IDs and assignment before
+selection. Recovery CI installs the SHA-256 verified 1.4.3 wheel separately
+with locked database dependencies. Set `SFTPWARDEN_LEGACY_PYTHON` to that
+interpreter to include all six migration cases locally. Missing cases block
+that run. The portable `release_legacy_reader` marker survives the ARM64
+filter for `release_upgrade`. A candidate-only collection excludes the
+historical file matrix and cannot establish interoperability.
+
+### Review the evidence
+
+[Acceptance assignments](acceptance.json) link requirements to scenarios,
+regressions and representative assertions. The [execution inventory](inventory.json)
+lists the exact module, test and parameter combinations independently of
+pytest discovery. Review changes to both files with the behavior they protect.
+An added test needs an owner and an inventory entry. Never regenerate the
+inventory to clear a failing gate without reviewing every difference.
+
+The installed registry renders every public help path in process. Four
+representative help commands and root usage also start new processes.
+Configuration tests copy isolated templates and check actual mutations.
+The installed credential workflow uses a private terminal for confirmation,
+recovery-code replay rejection and disclosure. Do not record that terminal.
+
+In the full route, each native job requires successful setup, execution and
+teardown. [The evidence checker](../../tools/release_evidence.py) validates
+the selected node IDs against the inventory and joins 18 receipts by commit,
+workflow attempt, installed wheel digest and native runtime and watcher image
+IDs. It checks the SHA-256 digest of the JUnit file stored alongside each
+receipt. A missing job, skipped
+test, new unassigned parameter, stale result or mixed artifact blocks the
+aggregate. Re-run the complete candidate after a partial retry. Use
+`SFTPWARDEN_GATE_PROFILE=current` for complete non-cluster CI groups. Cluster
+jobs use `a` and `b` on both architectures and `upgrade` for the separate AMD64
+job using the published 1.3.0 runtime. Local subsets do not produce qualifying receipts.
+
+The 1.4.3 upgrade cases run on both architectures. Fetch the complete Git
+history for the original chart. The manifest case renders with the original
+runtime. The chart case waits for the OnDelete pod and verifies its existing
+host-key claim. Both retain data and host identity across failure and retry.
+The full workflow also checks the native credential store on Python 3.14
+once per hosted OS. It uses two local profiles on the same runner. Never
+run this check against a personal profile.
+
+Before production, run the [target acceptance checklist](target-acceptance.md)
+for each applicable installation. External client networks and independent
+hosts require separate evidence. An internal Service transfer alone never
+establishes external reachability.
+
+## Reproduce the 1.4.3 upgrade inputs
+
+[legacy_143.py](legacy_143.py) runs explicitly in an isolated historical
+installation. Keep this environment separate from candidate collection. Use
+a disposable local Docker engine with Compose, Helm, OpenSSH clients, Python
+3.14 and a private temporary directory. Inspect the selected Docker context
+before running. The following example assumes a clean engine with neither
+platform of the historical image present.
+
+```bash
+(
+  set -eu
+  umask 077
+  image=ghcr.io/kithuto/sftpwarden:1.4.3@sha256:9efcdd13ecd80803d356d7004743cc85597ee33fc47e8b0ef21b3cd4fa77db11
+  if docker image inspect "$image" >/dev/null 2>&1; then
+    echo "Use a clean engine or borrow the existing image without removing it."
+    exit 1
+  fi
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  python3.14 -m venv "$work/venv"
+  py="$work/venv/bin/python"
+  "$py" -m pip download --only-binary=:all: --no-deps -d "$work" sftpwarden==1.4.3
+  wheel="$work/sftpwarden-1.4.3-py3-none-any.whl"
+  echo "66cccaa4e6b367e39cd3d60644621be2c421892099b2b74567b680ddc5aff19d  $wheel" | shasum -a 256 -c -
+  "$py" -m pip install "$wheel" pytest
+  helm pull oci://ghcr.io/kithuto/charts/sftpwarden --version 1.4.3 -d "$work"
+  export SFTPWARDEN_143_CHART="$work/sftpwarden-1.4.3.tgz"
+  export SFTPWARDEN_TEST_INSTALLED_ARTIFACT=1
+  trap 'rm -rf -- "$work"; docker image rm "$image"' EXIT
+  docker pull "$image"
+  "$py" -I -m pytest tests/release_validation/legacy_143.py --run-release-validation \
+    -o junit_family=legacy --junitxml="$work/baseline.xml" --tb=short
+)
+```
+
+Each case checks the installed reader, renders the pinned chart, runs Compose
+on loopback, performs real SFTP operations, verifies a maintenance archive
+and starts a fresh restore. The fixture retains the live project and archive
+only for the lifetime of the test. The `legacy_143` JUnit property contains
+the public host fingerprints, client path and expected file metadata. Inspect
+it inside the subshell if needed. Never publish project directories, private
+keys, provider snapshots or archives. The chart check is offline. Cluster
+activation and mixed-version SQL readers require separate live tests.
+
+## Schema v3 mixed-reader validation
+
+With the verified 1.4.3 wheel installed separately, run the file-provider
+matrix from the candidate environment. The isolated legacy process creates
+the original project and archive, then checks rejection of newer manifests
+and preservation of disabled access after migration.
+
+```bash
+SFTPWARDEN_LEGACY_PYTHON="$py" python -m pytest --run-release-validation \
+  tests/release_validation/legacy_143_migration.py
+```
+
+Install the verified historical wheel above with its `mysql`, `postgres` and
+`mongodb` extras into a separate private environment. From the candidate
+environment set `SFTPWARDEN_LEGACY_PYTHON` to that environment's absolute Python
+executable and run the database matrix against disposable Docker instances.
+
+```bash
+python -m pytest tests/release_validation/test_database_restore.py \
+  --run-release-validation -k v3_storage -vv --tb=short
+```
+
+Without the historical interpreter this verifies candidate behavior only.
+The isolated 1.4.3 process checks both the ordinary SQL projection and an
+attempt to select encrypted data as an account password. Keep full protocol
+login and downgrade validation separate from this storage test.
+
+## Folder maintenance
+
+Use the candidate runtime image on the selected Docker engine. Cluster tests
+also need that image available to the disposable cluster and a local Docker
+engine for the independent restore. Check both contexts before running.
+
+```bash
+python -m pytest tests/release_validation --run-release-validation \
+  -k 'folder_lifecycle or folder_over_ssh or folder_on_pvc or conversion_fences' -v
+```
+
+The Compose, SSH and cluster cases create a sparse oversized file inside
+private test storage, verify rejection with the same SFTP connection open,
+restore the successful capture on a fresh Linux root and check retirement
+and destruction. The Compose case restarts during a hold. Cluster cases
+replace the Pod before deploying updated provider input. Disposable containers
+exercise the packaged FTP and explicit FTPS listeners during cancellation.
+
+## Shared SFTP runtime
+
+Run the following on disposable Linux storage for the source and wheel
+runtime images, on native arm64 and amd64. Set `SFTPWARDEN_RELEASE_RUNTIME_IMAGE`
+to the image under test. The tests require Docker, OpenSSH clients, available
+loopback ports and OpenSSL with support for `req -addext`. They create synthetic
+accounts in disposable containers. The harness directly supplies test ports
+and short-lived read-only TLS material. The managed Compose and Service flows run separately in
+[test_ftp_delivery.py](test_ftp_delivery.py).
+Include IPv6 loopback inside the test container. Repeat these tests on updates
+to vsftpd, its PAM service and the OpenSSH session patch.
+
+```bash
+python -m pytest tests/release_validation/test_shared_runtime.py \
+  --run-release-validation -vv --tb=short
+```
+
+When updating OpenSSH, review the pinned Alpine revision, APKBUILD digest,
+package version, patch order, source license and request extensions together.
+Rebuild both runtime targets. The isolated build checks the managed session
+binary through a loopback transfer. Repeat private controls, storage probes,
+mode and metadata denials, active-session revocation and concurrent writers
+before accepting the new binary.
+
+## Candidate validation
+
 Management-update cases exercise real owning pip, pipx and uv installations in
 private temporary environments. Watcher-update cases replace actual Docker and
 Linux supervisord processes, retain checkpoints and verify their versions. The
@@ -22,8 +215,11 @@ variables documented in `conftest.py` and the watcher SSH module.
 The package gate also installs the candidate sdist in an isolated environment and
 exercises local user, provider and recovery workflows through that installation.
 
-CI runs these gates when a full candidate needs validation. Documentation-only
-changes run Sphinx instead. Promotion from `dev` to `main` can reuse a completed,
+Ordinary code PRs targeting `dev` run Linux coverage and quality checks with
+the applicable security checks. They produce no release evidence. CI runs
+the full gates for version changes, unknown diffs and integration of new code
+on `dev`. Documentation-only changes run Sphinx instead.
+Pushes to `dev` and promotion to `main` can reuse a completed,
 successful dev push or manual validation with an identical Git tree, including
 tests and workflows.
 It verifies the full-validation receipt, source run, original artifact hashes
@@ -50,8 +246,12 @@ group and rejects unassigned external tests. Adding a new external module requir
 assigning it to a group; nothing is silently omitted. Every group remains required
 by `Release aggregate`. Reports include the slowest cases so the execution layout
 can be adjusted using measurements.
-Current Kubernetes/Helm behavior runs on both native architectures; the separate
-amd64 legacy-upgrade job runs concurrently, preserving the complete cluster matrix.
+Each native architecture runs two independent Kind clusters. Group `a` runs the
+Helm cases and the custom Secret identity check. Group `b` runs the manifest
+cases and the PVC identity check. Each group covers 11 cases, including one
+1.4.3 upgrade. The five 1.3.0 upgrades run separately on AMD64. To compare CI
+costs, sum all five job durations including cluster setup and teardown. Measure
+elapsed time from the first cluster job start to the last completion.
 Each external or cluster job stops at its first failure; a passing run still
 executes its complete assigned group. Failed groups block publication, and their
 unexecuted cases are not counted as passing.
@@ -62,7 +262,9 @@ let one group's cleanup remove another group's dependencies.
 The Ubuntu/Python 3.14 ordinary job also enforces coverage, so CI does not repeat
 that full test run in the quality job. Package validation inspects the candidate
 build used downstream, avoiding a second distribution build solely for CI checks.
-All twelve native OS/Python combinations remain covered.
+Integrations cover all four Python versions on Linux and 3.11 and 3.14 on
+macOS and Windows. Version changes, manual validation and unknown diffs
+require all twelve OS/Python pairs, including for candidate reuse.
 New commits supersede older in-progress validation on the same development branch
 or PR. Production promotion on `main` is never interrupted by this rule.
 
@@ -85,7 +287,25 @@ The bounded load gate covers 100/1,000 users, three keys per user, 20 concurrent
 authenticated transfers and repeated provider outage/recovery cycles. Its fixed
 convergence budget is 25 seconds with a 10-second sync interval. It records timing,
 environment and process/resource samples. These are reference workloads, not
-universal capacity guarantees. All test resources are removed afterwards.
+universal capacity guarantees.
+
+In each mixed run use ten SFTP clients and ten passive clients, split evenly
+between shared and private accounts. Run plain FTP on isolated networking
+and explicit FTPS separately. Generate ephemeral keys, a certificate and
+random payloads. Validate trust and TLS data session reuse. Each client
+uploads and reads back 256 KiB for byte comparison. Allow 10 seconds for
+login, 60 for transfers and less than 10 for no-op reconciliation. Check
+session cleanup and last-good access during a provider outage. After one
+warm-up, retain three samples per size and the lifetime cgroup v2 peaks
+through recovery. Reject peaks over 256 MiB or 128 tasks. Retain the
+`mixed_load` JUnit property alongside image digests. The SFTP-only test
+limits client bandwidth. Avoid comparing its throughput directly to the
+unthrottled mixed cases.
+
+Use free loopback ports and Linux storage. In Kind, test LoadBalancer via
+the internal Service and validate external ingress separately where a real
+balancer exists. Check for remaining namespaces, containers, anonymous
+volumes and borrowed tags after cleanup. Keep only redacted results.
 
 The deployment group also rehearses publication against an owned loopback OCI
 registry: native image manifests, a two-platform index, `latest`, and the Helm
@@ -189,7 +409,8 @@ against each transactional engine/topology.
 - SFTPWarden provider extras installed for real database tests:
   `mysql`, `mariadb`, `postgres`, and `mongodb`.
 
-Install the full development surface before a release run:
+Use Python 3.13 or later for the full development setup, documentation
+and release packaging. CLI compatibility tests still cover 3.11–3.14.
 
 ```bash
 python -m pip install -e ".[dev,docs,mysql,postgres,mongodb]"
@@ -201,6 +422,15 @@ Every test uses temporary project directories and an isolated
 `SFTPWARDEN_HOME`. External tests register cleanup callbacks to remove generated
 Compose resources, Docker containers, Docker images that were absent before the
 test, Helm releases, and Kubernetes namespaces.
+
+Database tests reuse only the image pinned by digest within one pytest
+session. Each case creates and removes its own container and storage. The
+session removes images it pulled after the last test and leaves pre-existing
+images untouched. Failed image inspection blocks allocation.
+
+Recovery deletes both owned namespaces together and waits for both deletions.
+The manifest ClusterIP case checks Secret retention across its FTP, FTPS
+and disabled revisions without deploying extra revisions just for cleanup.
 
 The Docker runtime test temporarily builds/tags `sftpwarden:local` because that
 is what source checkout Compose deployments use. If that tag existed before the

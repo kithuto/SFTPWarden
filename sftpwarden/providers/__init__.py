@@ -125,6 +125,7 @@ def load_users(
     collection: str = "sftp_users",
     user_schema: int = 2,
     require_schema_match: bool = False,
+    project: SFTPWardenConfig | None = None,
 ) -> ProviderUsers:
     """Load users from an explicit provider.
 
@@ -161,6 +162,9 @@ def load_users(
         collection=collection,
         user_schema=user_schema,
     )
+    if project:
+        provider.project = project
+        provider.state_dir = Path(project.server.state_dir)
     if require_schema_match:
         from sftpwarden.providers.schema import require_configured_schema
 
@@ -263,7 +267,10 @@ def provider_local(project_root: str | Path, config: SFTPWardenConfig) -> BasePr
     BaseProvider
         Provider instance.
     """
-    return provider_class(config.provider.type)(
+    provider = provider_class(config.provider.type)(
         config.provider,
         path=provider_local_path(project_root, config),
     )
+    provider.project = config
+    provider.state_dir = Path(project_root) / "state"
+    return provider

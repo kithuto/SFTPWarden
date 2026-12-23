@@ -88,6 +88,7 @@ sftpwarden deploy --yes
 | `--dry-run` | flag | false | Prints the deployment plan and pending provider schema reconciliation without applying changes. |
 | `--json` | flag | false | Prints deployment and schema plan data as JSON. Most useful with `--dry-run`. |
 | `--yes`, `-y` | flag | false | Accepts critical-context confirmation and pending forward provider schema migration prompts. |
+| `--accept-plain-ftp` | flag | false | Explicitly accepts unencrypted credentials and transfers when deploying plain FTP. Use only for legacy clients. |
 
 ### Effects
 
@@ -305,6 +306,14 @@ sftpwarden backup --maintenance --include-data --output runtime-backup.tar.gz --
 Backups may include config, generated deployment files, host keys, runtime state,
 raw local provider files and a normalized provider user snapshot. Treat backups
 as sensitive.
+
+New archives use manifest v3. A project snapshot records configuration and
+provider inputs. A runtime snapshot also preserves applied policy, server
+identity and retained folder ownership. Only a fenced conversion can create
+its own conversion recovery point. Use `--include-data` on **both** backup and
+restore for all private and shared files. A shared document is archived once
+regardless of membership. Without documents, shared recovery warns and
+requires an empty destination. Valid earlier v1 and v2 archives remain readable.
 
 #### Maintenance capture
 

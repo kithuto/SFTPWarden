@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-import sftpwarden.services.users as user_services
 from sftpwarden.cli import app
 from sftpwarden.config import ProviderType, default_project_config, write_config
 from sftpwarden.contexts import (
@@ -23,7 +23,9 @@ def test_user_service_delete_file_edges(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
     root = tmp_path / "project"
     runner = CliRunner()
-    result = runner.invoke(app, ["init", "dev", "--root", str(root), "--yes"])
+    result = runner.invoke(
+        app, ["init", "--no-password-manager", "dev", "--root", str(root), "--yes"]
+    )
     assert result.exit_code == 0, result.output
     service = UserService(context_name="dev")
 
@@ -31,13 +33,26 @@ def test_user_service_delete_file_edges(tmp_path: Path, monkeypatch: pytest.Monk
     data_dir = root / "data" / "alice"
     data_dir.mkdir(parents=True)
     (data_dir / "file.txt").write_text("data", encoding="utf-8")
+    nested = data_dir / "nested"
+    nested.mkdir()
+
+    def unsupported(path):
+        raise NotImplementedError("Path.is_mount() is unsupported on Windows with Python 3.11")
+
+    monkeypatch.setattr(type(data_dir), "is_mount", unsupported)
+    for mount in (data_dir, nested):
+        with monkeypatch.context() as patch:
+            patch.setattr(os.path, "ismount", lambda path, point=mount: path == point)
+            with pytest.raises(RuntimeError, match="Unverified private directory"):
+                service.delete_user_files("alice")
+            assert (data_dir / "file.txt").read_text(encoding="utf-8") == "data"
     assert "Deleted data directory" in service.delete_user_files("alice")
     assert not data_dir.exists()
     with pytest.raises(RuntimeError, match="Invalid username"):
         service.delete_user_files("../bad")
 
 
-def test_user_service_remote_delete_uses_safe_remote_command(
+def test_user_service_remote_delete_requires_runtime_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SFTPWARDEN_HOME", str(tmp_path / "home"))
@@ -57,18 +72,8 @@ def test_user_service_remote_delete_uses_safe_remote_command(
         critical=True,
     )
     save_registry(ContextRegistry(default="prod", contexts={"prod": entry}))
-    commands: list[list[str]] = []
-    monkeypatch.setattr(
-        user_services,
-        "run_checked",
-        lambda command, **_kwargs: commands.append(command),
-    )
-
-    message = UserService(context_name="prod").delete_user_files("alice")
-
-    assert message == "Deleted remote data directory for alice: /opt/sftpwarden/data/alice"
-    assert commands
-    assert "rm -rf -- /opt/sftpwarden/data/alice" in commands[0][-1]
+    with pytest.raises(RuntimeError, match="verified private"):
+        UserService(context_name="prod").delete_user_files("alice")
 
 
 def test_user_service_remote_delete_requires_remote_settings(tmp_path: Path) -> None:

@@ -60,12 +60,17 @@ def recovery_metadata(source: Path, manifest: ValidatedBackup, entries: list[str
         if name != f"state/{STATUS_FILE}"
         and any(name == entry or name.startswith(entry + "/") for entry in runtime_entries)
     }
+    if (
+        set(selected) <= {"state", "state/ftp-sql.key", "state/.ftp-sql.key.lock"}
+        and "state/ftp-sql.key" in selected
+    ):
+        return {}
     if "state/state.json" not in selected:
         raise RuntimeError(
             "Fresh runtime recovery requires metadata and retained identity state in the backup."
         )
     state = RuntimeState.load(source / "state" / "state.json")
-    validated_metadata(selected, state, manifest.config)
+    validated_metadata(selected, state, manifest.config, manifest.uploads)
     return selected
 
 
@@ -102,7 +107,7 @@ def publish_fresh_files(
             else:
                 shutil.copy2(original, destination)
         if selected:
-            write_recovery_record(staged, selected, manifest.config)
+            write_recovery_record(staged, selected, manifest.config, uploads=manifest.uploads)
         if project_owner is not None:
             # Container-only caller. Never request Linux ownership from host workflows.
             for copied in [*staged.rglob("*"), staged]:

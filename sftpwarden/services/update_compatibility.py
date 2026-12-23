@@ -121,6 +121,20 @@ def deploy_authorized_contexts(contexts: list[dict[str, Any]]) -> list[dict[str,
 
     validate_context_snapshot(contexts)
     registry = load_registry()
+    from sftpwarden.services.access_status import previous_transport
+    from sftpwarden.services.credential_target import deployed
+    from sftpwarden.services.deployment_upgrade import context_config
+
+    for item in contexts:
+        entry = registry.contexts[item["name"]]
+        desired = context_config(entry).ftp
+        if (
+            desired.transport != "off"
+            or previous_transport(entry).get("ftp_transport", "off") != "off"
+        ) and deployed(entry) != desired:
+            raise SFTPWardenError(
+                "Deploy pending FTP changes separately before upgrading all contexts."
+            )
     results = []
     for item in contexts:
         entry = registry.contexts[item["name"]]

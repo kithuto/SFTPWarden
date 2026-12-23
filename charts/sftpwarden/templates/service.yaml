@@ -1,3 +1,19 @@
+{{- $runtimeConfig := fromYaml .Values.sftpwardenConfig -}}
+{{- $ftp := default dict (get $runtimeConfig "ftp") -}}
+{{- $active := ne (default "off" $ftp.transport) "off" -}}
+{{- $tls := eq $ftp.transport "explicit_tls" -}}
+{{- $low := int $ftp.passive_min_port -}}
+{{- $end := int (add 1 (int $ftp.passive_max_port)) -}}
+{{- if $active -}}
+{{- $control := int $ftp.port -}}
+{{- if or (not (has $ftp.transport (list "plain" "explicit_tls"))) (not $ftp.host) (not $ftp.advertised_address) (lt $control 1) (gt $control 65535) (lt $low 1) (gt $end 65536) (ge $low $end) (gt (sub $end $low) 64) -}}
+{{- fail "Invalid FTP transport or passive range" -}}
+{{- end -}}
+{{- range $p := list 22 (int .Values.service.port) $control -}}
+{{- if and (ge $p $low) (lt $p $end) -}}{{ fail "Overlapping FTP passive ports" }}{{- end -}}
+{{- end -}}
+{{- if or (eq $control 22) (eq $control (int .Values.service.port)) -}}{{ fail "FTP control port overlaps SFTP" }}{{- end -}}
+{{- end -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -7,9 +23,29 @@ metadata:
     {{- include "sftpwarden.labels" . | nindent 4 }}
 spec:
   type: {{ .Values.service.type }}
+  {{- if $active }}
+  ipFamilyPolicy: SingleStack
+  ipFamilies: [{{ if contains ":" $ftp.host }}IPv6{{ else }}IPv4{{ end }}]
+  {{- end }}
   selector:
     {{- include "sftpwarden.selectorLabels" . | nindent 4 }}
   ports:
     - name: sftp
-      port: 22
+      port: {{ .Values.service.port }}
       targetPort: sftp
+    {{- if $active }}
+    - name: ftp
+      port: {{ int $ftp.port }}
+      targetPort: ftp
+      {{- if eq .Values.service.type "NodePort" }}
+      nodePort: {{ int $ftp.port }}
+      {{- end }}
+    {{- range $p := untilStep $low $end 1 }}
+    - name: pasv-{{ $p }}
+      port: {{ $p }}
+      targetPort: pasv-{{ $p }}
+      {{- if eq $.Values.service.type "NodePort" }}
+      nodePort: {{ $p }}
+      {{- end }}
+    {{- end }}
+    {{- end }}

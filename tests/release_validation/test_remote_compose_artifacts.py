@@ -37,7 +37,8 @@ def test_remote_compose_artifact_and_recreation_apply_config_with_stable_identit
     root.mkdir(mode=0o700)
     server = PolicyRuntime(root, policy_image, sync=True)
     cleanup_stack.add(server.close)
-    config = default_project_config("remote-artifacts")
+    # PolicyRuntime supplies a v2 YAML provider for the two real login checks.
+    config = default_project_config("remote-artifacts", user_schema=2)
     config.docker.image = policy_image
     config.docker.container_name = server.name
     config.docker.compose_file = "local desired.yaml"

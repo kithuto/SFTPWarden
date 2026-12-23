@@ -153,7 +153,18 @@ def test_docker_compose_deploy_refresh_health_and_sftp_round_trip(
         encoding="utf-8",
     )
 
-    assert_ok(cli.run("init", "compose", "--root", root, "--provider", provider_kind, "--yes"))
+    assert_ok(
+        cli.run(
+            "init",
+            "--no-password-manager",
+            "compose",
+            "--root",
+            root,
+            "--provider",
+            provider_kind,
+            "--yes",
+        )
+    )
     fixed_image = None
     if candidate:
         run_external(["docker", "tag", candidate, "sftpwarden:local"])

@@ -69,7 +69,9 @@ sftpwarden runtime refresh --config /etc/sftpwarden/sftpwarden.yaml
 ### Effects
 
 Applies provider users to Linux users, UID/GID state, home/upload directories
-and OpenSSH authorized keys.
+and OpenSSH authorized keys. The 1.5 runtime also reconciles active
+credentials and closes sessions that lost access. It cannot change the
+configured FTP transport through refresh.
 It does not render or reload `sshd_config`. An undeployed provider configuration
 change blocks manual refresh; other pending config changes are reported and the
 deployed settings remain active.
@@ -134,6 +136,8 @@ retained, including installed OpenSSH expiry deadlines.
 
 Readiness checks current process identities, a supervisor heartbeat no older
 than 5 seconds, the local OpenSSH listener and successful reconciliation.
+The 1.5 runtime verifies the admission generation, the next key deadline
+and, when enabled, the FTP greeting and explicit TLS negotiation for FTPS.
 An unapplied failure immediately makes readiness false. For enabled sync, the
 maximum success age is `sync.interval_seconds + 30 + 30 + 5` seconds (one
 interval, attempt budget, retry cap and scheduling allowance). A pending attempt
@@ -143,7 +147,7 @@ requires successful initial policy, but has no recurring-success age limit.
 
 Reconciliation runs in a separate process group with a 30-second deadline,
 including its maximum 5-second runtime lock wait. Initial startup permits
-60 seconds. Shutdown gives each of the two children at most 5 seconds before
+60 seconds. Shutdown gives each supervised child at most 5 seconds before
 forcing termination. Probes never connect to a provider or wait for this lock;
 their local TCP check allows one second. External project health allows ten
 seconds for its selected Compose, SSH or Kubernetes command and fails when the

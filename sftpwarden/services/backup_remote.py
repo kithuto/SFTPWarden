@@ -164,6 +164,7 @@ def create_remote_runtime_backup(
             )
         try:
             manifest = verify_safety_archive(staged)
+            manifest.require_runtime(include_data)
         except (tarfile.TarError, OSError, ValueError):
             raise RuntimeError(
                 "Remote capture returned an invalid archive; no backup was published."

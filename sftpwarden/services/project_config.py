@@ -20,6 +20,8 @@ def update_project_field(
     expected: SFTPWardenConfig,
 ) -> SFTPWardenConfig:
     """Merge a selected field into fresh config, rejecting a conflicting edit."""
+    if field == "ftp" or field.startswith("ftp."):
+        raise ConfigError("Use the FTP preflight for transport and global changes.")
     path = expand_path(config_path)
     with state_transaction(path):
         current = load_config(path).model_dump(mode="json")

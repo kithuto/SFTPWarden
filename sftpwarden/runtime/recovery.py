@@ -18,6 +18,7 @@ from sftpwarden.config import SFTPWardenConfig, load_config
 from sftpwarden.runtime.configuration import APPLIED_CONFIG_PATH, load_runtime_config
 from sftpwarden.runtime.core import RuntimeState
 from sftpwarden.runtime.lifecycle import runtime_lock
+from sftpwarden.runtime.shared_storage import managed_group
 from sftpwarden.utils.archives import archive_relative_path
 from sftpwarden.utils.errors import RuntimeError
 from sftpwarden.utils.persistence import atomic_bytes, sync_directory
@@ -43,6 +44,7 @@ def validated_metadata(
     members: Mapping[str, object],
     state: RuntimeState,
     config: SFTPWardenConfig,
+    uploads: Mapping[str, str] | None = None,
 ) -> dict[str, RecoveryMember]:
     """Limit data ownership to retained identities and privileged operational roots."""
     result: dict[str, RecoveryMember] = {}
@@ -61,12 +63,23 @@ def validated_metadata(
             if parts[0] == "host_keys" and name.endswith(".pub"):
                 member.mode = 0o644
         elif parts[0] == "data":
-            if len(parts) <= 2:
+            if parts[1:2] == (".shared",):
+                shared_metadata(
+                    name, member.uid, member.gid, member.mode, member.type == "directory", state
+                )
+            elif len(parts) <= 2:
+                if member.type != "directory" or (len(parts) == 2 and parts[1] not in state.users):
+                    raise RuntimeError("Unknown private recovery root.")
                 member.uid = member.gid = 0
                 if member.type == "directory":
                     member.mode = int(config.isolation.root_permissions, 8)
             else:
                 validate_data_owner(name, (member.uid, member.gid), state)
+                upload = (uploads or {}).get(parts[1], config.isolation.upload_dir)
+                if upload.startswith("/".join(parts[2:]) + "/") and (
+                    member.type != "directory" or member.uid or member.gid or member.mode & 0o022
+                ):
+                    raise RuntimeError("Untrusted private chroot ancestor.")
         else:
             raise RuntimeError("Recovery metadata includes an unmanaged destination.")
         if name in {f"state/{RECOVERY_FILE}", f"state/{STATUS_FILE}", f"state/{BLOCK_FILE}"}:
@@ -75,6 +88,45 @@ def validated_metadata(
             )
         result[name] = member
     return result
+
+
+def shared_metadata(
+    name: str,
+    uid: int,
+    gid: int,
+    mode: int,
+    directory: bool,
+    state: RuntimeState,
+    *,
+    capture: bool = False,
+) -> int:
+    """Derive inheritance exclusively from a checked state mapping, never a tar bit."""
+    parts = archive_relative_path(name).parts
+    expected = (0, 0, 0o755)
+    if len(parts) >= 3:
+        folder = state.folders.get(parts[2])
+        if folder is None or folder.status == "destroyed":
+            raise RuntimeError("Unknown shared recovery root.")
+        anchor = tuple(folder.upload_dir.split("/"))
+        path = parts[3:]
+        if path[: len(anchor)] == anchor:
+            if len(path) == len(anchor):
+                expected = (0, folder.gid, 0o2770)
+            else:
+                if uid not in folder.owners:
+                    raise RuntimeError("Unrecognized historical folder owner.")
+                expected = (uid, folder.gid, 0o2770 if directory else 0o660)
+        elif anchor[: len(path)] != path:
+            raise RuntimeError("Recovery path is outside the shared upload tree.")
+    owner, group, permissions = expected
+    if (uid, gid, mode, directory) != (
+        owner,
+        group,
+        permissions if capture else permissions & 0o777,
+        permissions != 0o660,
+    ):
+        raise RuntimeError("Invalid shared recovery ownership or mode.")
+    return permissions
 
 
 def validate_data_owner(name: str, owner: tuple[int, int], state: RuntimeState) -> None:
@@ -93,6 +145,7 @@ def write_recovery_record(
     config: SFTPWardenConfig,
     *,
     requires_recreate: bool = False,
+    uploads: Mapping[str, str] | None = None,
 ) -> None:
     """Retain validated ownership for application in the Linux runtime at activation."""
     if not metadata:
@@ -101,7 +154,7 @@ def write_recovery_record(
     if not state_file.is_file():
         raise RuntimeError("Runtime recovery requires the retained state and UID/GID mappings.")
     state = RuntimeState.load(state_file)
-    members = validated_metadata(metadata, state, config)
+    members = validated_metadata(metadata, state, config, uploads)
     roots = {
         "data": config.server.data_dir,
         "state": config.server.state_dir,
@@ -114,6 +167,7 @@ def write_recovery_record(
                 "format": 1,
                 "roots": roots,
                 "requires_recreate": requires_recreate,
+                "uploads": uploads or {},
                 "members": {name: item.model_dump() for name, item in members.items()},
             },
             sort_keys=True,
@@ -179,7 +233,7 @@ def apply_recovery_metadata(config: SFTPWardenConfig) -> None:
         if record.get("requires_recreate") and APPLIED_CONFIG_PATH.exists():
             raise RuntimeError("Restored files require explicit deployment into a new container.")
         state = RuntimeState.load(directory / "state.json")
-        members = validated_metadata(record["members"], state, config)
+        members = validated_metadata(record["members"], state, config, record.get("uploads"))
         roots = {}
         for name in {archive_relative_path(name).parts[0] for name in members}:
             root_fd = os.open(locations[name], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -210,12 +264,18 @@ def apply_recovery_metadata(config: SFTPWardenConfig) -> None:
                     descriptor = _open_member(roots, name, member, stack)
                     _verify_payload(descriptor, member)
                     os.fchown(descriptor, member.uid, member.gid)
-                    os.fchmod(descriptor, member.mode)
+                    mode = member.mode
+                    if name.startswith("data/.shared/"):
+                        mode = shared_metadata(
+                            name, member.uid, member.gid, mode, member.type == "directory", state
+                        )
+                    with managed_group(member.gid if mode & 0o2000 else None):
+                        os.fchmod(descriptor, mode)
                     actual = os.fstat(descriptor)
                     if (actual.st_uid, actual.st_gid, stat.S_IMODE(actual.st_mode)) != (
                         member.uid,
                         member.gid,
-                        member.mode,
+                        mode,
                     ):
                         raise RuntimeError(
                             "The runtime filesystem did not retain recovery metadata."
