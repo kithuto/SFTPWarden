@@ -159,7 +159,7 @@ jobs:
           helpers=(
             tools/ci_candidate.py tools/pypi_candidate.py tools/lock_requirements.py
             tools/github_candidate.py tools/promote_image.py tools/promote_index.py
-            tools/sign_release.py
+            tools/sign_release.py tools/verify_openssh.py
             tools/fuzz_metadata.py tools/fuzz_providers.py
           )
           ruff check "${helpers[@]}" "${suites[@]}"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -9,6 +10,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+import pytest
 import yaml
 
 
@@ -304,6 +306,38 @@ def test_reused_artifacts_keep_original_provenance_and_are_rescanned_once() -> N
     assert all("--no-cache-filter base " in s["run"] for s in builds)
     assert "docker load" in str(scans["steps"])
     assert "trivy-action@" not in workflow_text("docker.yml")
+
+
+def test_openssh_check_is_required_on_fresh_and_reused_images() -> None:
+    steps = workflow_data("security.yml")["jobs"]["container-scan"]["steps"]
+    check = next(step for step in steps if step.get("id") == "openssh")
+    assert "if" not in check and not check.get("continue-on-error")
+    assert any("docker load" in s.get("run", "") for s in steps[: steps.index(check)])
+    assert "ARG OPENSSH_VERSION=" in check["run"]
+    assert "--pull=never" in check["run"] and "sftpwarden:security" in check["run"]
+    assert '"$pin" < tools/verify_openssh.py' in check["run"]
+
+
+def test_openssh_check_requires_the_exact_published_revision(monkeypatch) -> None:
+    from tools import verify_openssh
+
+    pin = "10.3_p1-r2"
+    versions = [pin]
+
+    def query(command, *, timeout):
+        assert command[:5] == ["apk", "query", "--no-cache", "--from", "none"]
+        assert command[6] == "https://dl-cdn.alpinelinux.org/alpine/v3.24/main"
+        assert command[-1] == "openssh-server" and 0 < timeout < 60
+        return json.dumps([{"version": version} for version in versions])
+
+    monkeypatch.setattr(subprocess, "check_output", query)
+    verify_openssh.verify(pin, pin, "3.24.4")
+    with pytest.raises(SystemExit, match="Dockerfile pin"):
+        verify_openssh.verify(pin, "10.3_p1-r1", "3.24.4")
+    for published in (["10.3_p1-r3"], ["10.4_p1-r0"], [], [pin, "10.3_p1-r3"]):
+        versions[:] = published
+        with pytest.raises(SystemExit, match="Cannot verify|OpenSSH changed"):
+            verify_openssh.verify(pin, pin, "3.24.4")
 
 
 def test_scorecard_only_scans_main_releases_and_scheduled_or_manual_runs() -> None:
