@@ -14,6 +14,14 @@ RUN gcc -DSW_PAM -D_GNU_SOURCE -fPIC -shared -Os -fstack-protector-strong \
     -Werror=implicit-function-declaration -Wl,-z,now,-z,relro,-z,defs \
     -o pam_sftpwarden.so /admit.c /pam-service.c -lpam -lcrypto \
     && install -Dm755 pam_sftpwarden.so /out/usr/lib/security/pam_sftpwarden.so
+COPY docker/runtime/qualify-pam.c /
+RUN --network=none mkdir -p /run/sftpwarden/sessions /data/jail \
+    && addgroup -g 49002 login_probe \
+    && adduser -D -H -u 49001 -h /data/jail -s /sbin/nologin probe \
+    && addgroup probe login_probe \
+    && gcc -DSW_PAM -D_GNU_SOURCE -Werror=implicit-function-declaration \
+        -Wl,--wrap=crypt,--wrap=rename -o qualify-pam /qualify-pam.c -lpam -lcrypto \
+    && ./qualify-pam
 
 FROM ${PYTHON_BASE} AS ftp-build
 ARG VSFTPD_VERSION

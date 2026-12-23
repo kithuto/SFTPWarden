@@ -70,7 +70,7 @@ Transfer bandwidth and volume limits, incremental backups and a recycle bin
 are feasibility studies without assigned releases. LDAP/AD, complex per-path
 policies and auditing changes outside the runtime remain outside the schedule.
 
-## [1.5.1] - Password manager CLI correction
+## [1.5.1] - Password manager CLI and concurrent FTP logins
 
 Use `sftpwarden password-manager` for all vault operations. The 1.5.0 spelling
 `sftpwarden context password-manager` remains a temporary alias in 1.5.1 and
@@ -79,6 +79,12 @@ will be removed in 1.6. Update scripts before upgrading to 1.6.
 The command uses the active context unless you specify
 `--context NAME` or `-c NAME`. Account commands stay under `sftpwarden user password`.
 Existing vaults, credentials and recovery codes require no migration.
+
+Concurrent FTP and FTPS logins could prevent the supervisor from checking
+session permissions in time and cause a shutdown. The runtime now releases
+the admission lock during password verification and checks the current
+grant again before admitting each session. Deploy the 1.5.1 runtime to
+apply this fix.
 
 ## [1.5.0] - Shared folders, password management and optional FTP
 
