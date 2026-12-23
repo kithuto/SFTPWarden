@@ -3,8 +3,9 @@
 Start here when creating a project. For installation and the first password-based
 connection, use [Getting Started](../getting-started.md).
 
-Run `init` in a new project directory. YAML is the built-in default; `--provider`
-overrides the environment or global default for this project.
+For a new project, run `init` in an empty directory. YAML is the built-in
+default. `--provider` overrides the environment or global default for this
+project. [Compare deployment options](../operations.md#choose-a-context).
 
 ## `sftpwarden init`
 
@@ -81,7 +82,7 @@ sftpwarden init prod --deploy helm --namespace sftpwarden --yes
 | `--remote-root` | `PATH` | global default, normally `~/sftpwarden` | Project root on the remote host. |
 | `--ssh-key` | `PATH` | SSH default | Explicit SSH private key path for remote contexts and Docker watcher mode. |
 | `--watcher` | `auto`, `systemd`, `openrc`, `runit`, `supervisord`, `launchd`, `windows-task`, `docker` | auto when needed | Watcher backend to install or reuse for remote local-sync contexts. |
-| `--remote-only` | flag | false | Registers a context that exists only on the remote host. No local project files are created. |
+| `--remote-only` | flag | false | With `--remote`, register an existing server project locally without creating a local project copy. |
 | `--skip-checks` | flag | false | Skips remote and Kubernetes prerequisite checks. Offline preparation also requires `--no-password-manager`. Enrolling the manager requires a connection. |
 | `--critical` | flag | false | Marks the context as critical so destructive or deployment commands ask for confirmation. |
 | `--no-password-manager` | flag | false | Choose verifier-only operation for the context. |
@@ -119,5 +120,8 @@ the table needed for named keys.
 
 ### When To Use It
 
-Use `init` for new projects. Use `sftpwarden context add` only when a project
-already exists and this machine just needs to register it.
+Use `init --remote` for a new local-sync project. In 1.5 it creates local
+files and does not import the project from the SSH host. Use a new destination.
+If the files exist only on the server, use
+[`context add --remote-only`](contexts.md#sftpwarden-context-add) or the
+[remote-only init example](../operations.md#register-a-remote-only-project).

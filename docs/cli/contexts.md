@@ -4,7 +4,9 @@ A context is a named environment registered on the operator machine. It tells
 SFTPWarden where the project lives, which provider it uses, whether it is local
 or remote and how remote sync should work.
 
-Changing your shell directory does not change the active context.
+See [Choose a context](../operations.md#choose-a-context) to compare local
+Compose, the two SSH modes, Kubernetes manifests and Helm.
+Changing directories leaves the saved default unchanged.
 `context use` selects an installation; `context clear` only clears that
 selection. `context remove` is a cleanup operation that can stop a runtime and
 delete a project directory. Read its effects before using it.
@@ -40,6 +42,7 @@ Subcommands:
 - `rename`
 - `remove`
 - `clear`
+- [`password-manager`](users.md#administrator-password-manager)
 - dynamic field commands documented under [`sftpwarden context FIELD`](#sftpwarden-context-field)
 
 ## `sftpwarden context ls`
@@ -142,7 +145,7 @@ or choose `--no-password-manager`.
 ```bash
 sftpwarden context add dev
 sftpwarden context add dev --root ~/sftpwarden-dev
-sftpwarden context add prod deploy@example.com:/opt/sftpwarden --critical
+sftpwarden context add prod deploy@example.com:/opt/sftpwarden --root ~/sftpwarden-prod --critical
 sftpwarden context add archive deploy@example.com:/opt/sftpwarden --remote-only --critical
 ```
 
@@ -157,7 +160,7 @@ sftpwarden context add archive deploy@example.com:/opt/sftpwarden --remote-only 
 
 | Flag | Value | Default | What it does |
 | --- | --- | --- | --- |
-| `--root` | `PATH` | `.` | Local project root for local and remote local-sync contexts. |
+| `--root` | `PATH` | `.` for local, `~/sftpwarden-<name>` for local-sync | Directory containing the existing local project. Unused for remote-only. |
 | `--provider` | `yaml`, `csv`, `sqlite`, `mysql`, `mariadb`, `postgresql`, `mongodb` | provider from local config or global default for remote | Provider type stored in the registry. |
 | `--user` | `TEXT` | parsed from remote URL or SSH default | Remote SSH user. |
 | `--port` | `INTEGER` | global SSH default | Remote SSH port. |
@@ -175,8 +178,12 @@ sftpwarden context add archive deploy@example.com:/opt/sftpwarden --remote-only 
 
 ### When To Use It
 
-Use `context add` when the SFTPWarden project already exists. Use
-`sftpwarden init` for new projects.
+Use [`init`](init.md) for a new project. For an existing installation, use
+`--root` to register the matching local project or `--remote-only` if its
+files live only on the server. Registration never downloads project files.
+For a remote project, specify `--provider` if its provider differs from
+your default. The SSH prerequisite checks do not detect the provider.
+Use a unique name. Reusing one replaces its registry entry.
 
 ## `sftpwarden context rename`
 
@@ -199,12 +206,12 @@ No command-specific options.
 
 ## `sftpwarden context remove`
 
-Removes a context and cleans project-owned local resources.
+Removes the named registration and cleans up project resources. To deselect
+the current context without deleting files, use [`context clear`](#sftpwarden-context-clear).
+Check the target first.
 
 ```bash
-sftpwarden context remove dev
-sftpwarden context remove dev --yes
-sftpwarden context remove prod --yes --delete-remote
+sftpwarden context show --name prod
 ```
 
 ### Arguments
@@ -217,16 +224,29 @@ sftpwarden context remove prod --yes --delete-remote
 
 | Flag | Value | Default | What it does |
 | --- | --- | --- | --- |
-| `--yes`, `-y` | flag | false | Accepts local cleanup confirmation. For remote contexts, `--yes` keeps remote files unless `--delete-remote` is also used. |
+| `--yes`, `-y` | flag | false | Skips both removal questions. Remote files are kept unless `--delete-remote` is also present. |
 | `--delete-remote` | flag | false | Also stops/removes remote runtime resources and deletes the remote project root for remote contexts. |
 
 ### Effects
 
-For local Compose contexts, SFTPWarden stops the local Compose runtime when
-possible and removes project-owned local files when they are not shared with
-another context. For remote local-sync contexts, it removes the local synced
-project folder and watcher traces. Remote files are left untouched unless
-`--delete-remote` is explicitly requested or confirmed interactively.
+For a remote context, the following commands are alternatives. Both prompts
+default to No. Declining the first cancels removal.
+
+| Command | Prompts | Remote result if you proceed |
+| --- | --- | --- |
+| `sftpwarden context remove prod` | Confirm local cleanup, then choose whether to remove the remote project. | The second answer determines whether the server is kept or removed. |
+| `sftpwarden context remove prod --yes` | None | Keeps the server and its files. |
+| `sftpwarden context remove prod --delete-remote` | One prompt about local cleanup. **Yes also authorizes remote deletion.** | Requests Compose shutdown and deletion of the remote directory. |
+| `sftpwarden context remove prod --yes --delete-remote` | None | Requests the same destructive cleanup on both machines. |
+
+Review the [cleanup examples and remote path warning](../operations.md#context-cleanup).
+Local cleanup preserves directories shared by registered contexts. It skips
+directory deletion if the project configuration cannot be verified or its
+project name differs from the context name. Check the reported paths.
+
+Protected password manager data or a pending FTP credential batch in a
+store being removed can block cleanup even with `--yes`. Back up first and
+review the [password manager](../password-manager.md) before retrying.
 
 ## `sftpwarden context clear`
 
