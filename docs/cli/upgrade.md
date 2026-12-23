@@ -10,7 +10,7 @@ Review [compatibility and rollback](../support-matrix.md) before migration.
 On the transition to 1.5, review the password manager choice for each
 context. Unattended updates can leave setup pending while servers continue
 running. After an external installer, complete pending setup interactively
-or use `context password-manager enable` or `disable`. Existing hashes do
+or use `password-manager enable` or `disable`. Existing hashes do
 not reveal original passwords. Coordinate rotation with each client to
 populate the manager, or verify a known value using `user password enroll`.
 Keep v1 or v2 to manage account passwords. FTP and shared folders require v3.

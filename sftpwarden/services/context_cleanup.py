@@ -118,7 +118,7 @@ def remove_context_with_cleanup(
     if any(store.state.vault or store.state.batch for store in stores):
         raise ContextError(
             "The project contains protected password material. Back it up and review "
-            "'context password-manager delete --dry-run' or cancel staged FTP before removal."
+            "'password-manager delete --dry-run' or cancel staged FTP before removal."
         )
     remote_messages = cleanup_remote_project(entry, runner=runner) if delete_remote else []
     local_runtime_messages: list[str] = []

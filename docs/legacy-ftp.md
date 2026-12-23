@@ -122,6 +122,12 @@ account cannot see it. Test a denied account. If login works but transfer
 fails, inspect the passive range, address family, firewall and data-channel
 TLS settings. Keep verification enabled.
 
+Test the number of simultaneous logins you expect at peak times. Password
+checks use CPU. If clients time out before login under load, check the
+container's CPU usage and budget. Stagger scheduled connections or provide
+more CPU. If a password or access grant changes during login, the runtime
+rejects the pending login. Reconnect with the current credentials.
+
 ## Remove access
 
 ```bash

@@ -353,7 +353,7 @@ stored there. External databases and backups elsewhere are separate.
 prompt mentions local cleanup, accepting it requests deletion at both ends.
 See [all four flag combinations](cli/contexts.md#sftpwarden-context-remove)
 before using this option. Use a verified absolute remote path. With a path
-starting in `~/`, version 1.5.0 can report success while leaving the remote
+starting in `~/`, versions 1.5.0 and 1.5.1 can report success while leaving the remote
 project running. Verify the service and directory on the host after removal.
 
 ## Kubernetes Deploy

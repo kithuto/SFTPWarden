@@ -71,9 +71,8 @@ PUBLIC_HELP_COMMANDS = public_cli_commands_from_code()
 ACCESS_COMMANDS = [
     command
     for command in PUBLIC_HELP_COMMANDS
-    if command[:1] == ["folder"]
-    or command[:2]
-    in (["config", "ftp"], ["user", "ftp"], ["user", "password"], ["context", "password-manager"])
+    if command[:1] in (["folder"], ["password-manager"])
+    or command[:2] in (["config", "ftp"], ["user", "ftp"], ["user", "password"])
 ]
 
 
@@ -92,7 +91,7 @@ def test_access_commands_reject_invalid_target(cli: ReleaseCli, command: list[st
         "folder resume": ["--operation-id", "missing"],
         "folder member add": ["acme", "alice"],
         "folder member remove": ["acme", "alice"],
-        "context password-manager revoke-device": ["missing"],
+        "password-manager revoke-device": ["missing"],
     }
     args = ["alice"] if command[0] == "user" else arguments.get(" ".join(command), [])
     result = cli.run(*command, *args, "--context", "absent-target")
@@ -108,7 +107,7 @@ CONTEXT_FIELD_COMMAND_SET = set(CONTEXT_FIELD_COMMANDS)
 @pytest.mark.release_validation
 @pytest.mark.parametrize(
     "command",
-    [["user", "create"], ["folder", "convert"], ["config", "ftp"], ["context", "password-manager"]],
+    [["user", "create"], ["folder", "convert"], ["config", "ftp"], ["password-manager"]],
 )
 def test_public_commands_have_help(cli: ReleaseCli, command: list[str]) -> None:
     """Check representative public entry points in fresh processes."""
@@ -134,6 +133,7 @@ def test_release_surface_is_discovered_from_code(capsys) -> None:
     commands = {" ".join(command) for command in PUBLIC_HELP_COMMANDS}
 
     assert "user create" in commands
+    assert "password-manager status" in commands
     assert "config project.name" in commands
     assert "context remote-root" in commands
     assert "helm upgrade" in commands

@@ -157,6 +157,13 @@ selects the work from the complete Git diff:
   Checksums and provenance are verified again; Python dependencies and both
   architectures' container images receive fresh security scans.
 
+Every release, including a security patch or a reused candidate, checks the
+patched OpenSSH binary and full package revision against the current Alpine
+`main` index for the runtime's stable branch on AMD64 and ARM64. If the index
+is unavailable, retry the security check. If the revision changed, follow the
+[OpenSSH update checks](tests/release_validation/README.md#shared-sftp-runtime)
+and validate a new candidate on `dev` before promotion.
+
 ### CodeQL analysis
 
 The release workflow selects CodeQL scans from the complete diff on pushes

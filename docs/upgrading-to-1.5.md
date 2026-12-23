@@ -1,6 +1,12 @@
 # Upgrade an existing installation to 1.5
 
-This guide covers the upgrade from a working 1.4.3 installation to 1.5.0.
+Use `sftpwarden password-manager` for vault operations. In 1.5.1,
+`sftpwarden context password-manager` is a temporary alias that prints a
+warning to standard error. Update scripts before 1.6 removes the alias.
+Check the target with `sftpwarden password-manager status --context NAME`.
+Existing vaults and recovery codes remain valid.
+
+The steps below cover the upgrade from a working 1.4.3 installation to 1.5.1.
 Check the [support matrix](support-matrix.md) and rehearse the upgrade and
 rollback on a disposable copy before scheduling maintenance. Use matching
 CLI, runtime, watcher and chart versions for the target installation.

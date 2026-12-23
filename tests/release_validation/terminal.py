@@ -82,7 +82,7 @@ def recover_and_verify(cli, root, code, password, context=None):
     secret = code.read_text().strip()
     master = os.urandom(24).hex()
     new_code = root / "replacement-code"
-    command = ["context", "password-manager", "recover", *selected, "--recovery-out"]
+    command = ["password-manager", "recover", *selected, "--recovery-out"]
     dialogue(
         cli,
         [*command, new_code],

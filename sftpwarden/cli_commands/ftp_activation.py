@@ -124,7 +124,7 @@ def configure(
                     if manager.state.batch:
                         result["next_action"] = (
                             "Review conflicting credentials with "
-                            "'context password-manager resolve-batch --dry-run'."
+                            "'password-manager resolve-batch --dry-run'."
                         )
                 except (SFTPWardenError, OSError):
                     result["next_action"] = (

@@ -53,10 +53,10 @@ def test_cluster_password_manager(cli, tmp_path, cleanup_stack, unique_name, tar
         "--yes",
     )
     assert_ok(result)
-    assert_ok(cli.run("context", "password-manager", "unlock", "--master-file", master))
-    assert_ok(cli.run("context", "password-manager", "disable", "--master-file", master))
-    assert_ok(cli.run("context", "password-manager", "enable", "--master-file", master))
-    assert_ok(cli.run("context", "password-manager", "status", "--json"))
+    assert_ok(cli.run("password-manager", "unlock", "--master-file", master))
+    assert_ok(cli.run("password-manager", "disable", "--master-file", master))
+    assert_ok(cli.run("password-manager", "enable", "--master-file", master))
+    assert_ok(cli.run("password-manager", "status", "--json"))
     assert master.read_text() not in result.output
     from .terminal import recover_and_verify
 

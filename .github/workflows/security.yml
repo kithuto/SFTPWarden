@@ -119,6 +119,14 @@ jobs:
           image: sftpwarden-watcher:security
           output-file: watcher-sbom.spdx.json
 
+      - name: Verify patched OpenSSH against the current Alpine revision
+        id: openssh
+        timeout-minutes: 1
+        run: |
+          pin=$(sed -n 's/^ARG OPENSSH_VERSION=//p' docker/runtime/Dockerfile)
+          docker run --rm --pull=never --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            -i --entrypoint python sftpwarden:security -I - "$pin" < tools/verify_openssh.py
+
       - name: Publish complete reports and enforce container policy
         id: container-policy
         if: always()

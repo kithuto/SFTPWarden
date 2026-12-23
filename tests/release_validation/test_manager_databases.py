@@ -68,7 +68,6 @@ def test_separate_contexts_one_authority(
     master = private("first-master")
     assert_ok(
         cli.run(
-            "context",
             "password-manager",
             "enable",
             "--master-file",

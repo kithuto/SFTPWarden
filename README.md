@@ -37,7 +37,7 @@ environment for development. Start with Docker Compose and a YAML file of users.
 Remote servers, database-backed users and Kubernetes are available when your
 environment needs them.
 
-This guide covers **SFTPWarden 1.5.0**. Check the
+This guide covers **SFTPWarden 1.5.1**. Check the
 [support matrix](docs/support-matrix.md) before upgrading an existing server.
 The [1.5 upgrade guide](docs/upgrading-to-1.5.md) explains when to update the
 runtime and watcher and how to bring existing accounts into the password manager.
@@ -115,7 +115,7 @@ helps you find commands and options as you type.
 
 This example creates a local server accessible only from your own machine.
 Use a new directory and context name. During setup, choose
-whether to enable the [context password manager](docs/cli/init.md) and save
+whether to enable the [password manager](docs/cli/init.md) and save
 its recovery code if enabled. Choose Alice's login password separately.
 The manager supports account passwords on v1, v2 and v3. For an existing
 database, check [identity storage](docs/providers.md#account-identity-in-all-user-schemas).
@@ -193,7 +193,7 @@ If you enabled the password manager, check whether it has Bob's current
 password before sharing it with him. These commands show status only.
 
 ```bash
-sftpwarden context password-manager status
+sftpwarden password-manager status
 sftpwarden user password status bob
 ```
 

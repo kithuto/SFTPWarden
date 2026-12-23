@@ -489,7 +489,7 @@ def test_managed_password_lifecycle(
         return result.output
 
     unlock = ("--master-file", master)
-    manager = ("context", "password-manager")
+    manager = ("password-manager",)
     status = ("user", "password", "status", "alice", "--json")
     run("init", "managed", "--root", root, "--yes", *unlock, "--recovery-out", code)
     assert code.stat().st_size > 0

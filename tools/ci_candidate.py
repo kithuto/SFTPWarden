@@ -42,6 +42,7 @@ RELEASE_CI_FILES = frozenset(
         "tools/promote_image.py",
         "tools/promote_index.py",
         "tools/sign_release.py",
+        "tools/verify_openssh.py",
         "tools/pypi_candidate.py",
         "tests/packaging/test_ci_candidate.py",
         "tests/packaging/test_locked_dependencies.py",

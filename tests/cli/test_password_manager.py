@@ -27,7 +27,7 @@ pytestmark = pytest.mark.usefixtures("capable_candidate")
 
 
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFMsDFmvcbuEKKQ2nRx6M4jxyJuS9KoOesN7GyrXw+d+"
-M = ("context", "password-manager")
+M = ("password-manager",)
 P = ("user", "password")
 
 
@@ -85,6 +85,35 @@ def setup(project, provider="yaml", version=3):
 
 def active():
     return manager_for(resolve_context())
+
+
+def test_password_manager_context_override_is_scoped_to_one_command(project):
+    root, _, _, _, run = setup(project)
+    run("init", "other", "--root", root.parent / "other", "--no-password-manager", "--yes")
+    run("context", "use", "other")
+    assert json.loads(run(*M, "status", "--json"))["context"] == "other"
+    for flag in ("--context", "-c"):
+        selected = json.loads(run(*M, "status", flag, "test", "--json"))
+        assert selected["context"] == "test" and selected["entries"] == 1
+        account = json.loads(run(*P, "status", "alice", flag, "test", "--json"))
+        assert account["availability"] == "current"
+    assert resolve_context().name == "other"
+    assert json.loads(run(*M, "status", "--json"))["entries"] == 0
+
+
+def test_temporary_manager_alias_keeps_json_and_warns_only_on_stderr(project):
+    setup(project)
+    runner = CliRunner()
+    args = [*M, "status", "--context", "test", "--json"]
+    current = runner.invoke(app, args)
+    alias = runner.invoke(app, ["context", *args])
+    assert current.exit_code == alias.exit_code == 0
+    assert json.loads(alias.stdout) == json.loads(current.stdout)
+    assert not current.stderr
+    assert "deprecated" in alias.stderr and "will be removed in 1.6" in alias.stderr
+    assert "sftpwarden password-manager" in alias.stderr
+    assert "password-manager" not in runner.invoke(app, ["context", "--help"]).stdout
+    assert "1.6" in runner.invoke(app, ["context", *M, "--help"]).stdout
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX mode checks")
