@@ -11,6 +11,11 @@ can add access whenever it is needed. Read
 [how synchronization works](operations.md#automatic-user-synchronization) for
 timing and how changes reach each deployment type.
 
+**The built-in [password manager](password-manager.md)** lets administrators
+generate, retrieve and rotate passwords issued to users. Each context can have
+its own encrypted vault. When several administrators manage the same installation,
+they can use that vault from different workstations.
+
 Start with one server on your computer. The same CLI can manage a Docker server
 over SSH or deploy to Kubernetes with manifests or Helm. This documentation
 covers SFTPWarden **1.5.0**. Check the [support matrix](support-matrix.md)
