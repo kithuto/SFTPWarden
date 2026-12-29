@@ -70,6 +70,23 @@ Transfer bandwidth and volume limits, incremental backups and a recycle bin
 are feasibility studies without assigned releases. LDAP/AD, complex per-path
 policies and auditing changes outside the runtime remain outside the schedule.
 
+## [1.5.2] - 2026-12-29
+
+### Security
+
+- Update Psycopg and psycopg-binary to 3.3.11 in the runtime. The driver
+  now rejects malformed PostgreSQL responses that could cause out-of-bounds
+  memory access. It also fixes cursor cleanup and prepared statement handling.
+- Update Pygments to 2.21.1 in the runtime and watcher to prevent excessive
+  CPU use and infinite loops when highlighting malformed input.
+
+### Upgrade
+
+Redeploy both images to apply the fixes. No configuration or database
+migration is required for this patch. Existing Python environments should
+also upgrade Pygments and, when using PostgreSQL, `psycopg[binary]`.
+The CLI's dependency ranges have not changed.
+
 ## [1.5.1] - Password manager CLI and concurrent FTP logins
 
 Use `sftpwarden password-manager` for all vault operations. The 1.5.0 spelling
