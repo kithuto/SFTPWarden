@@ -37,7 +37,7 @@ environment for development. Start with Docker Compose and a YAML file of users.
 Remote servers, database-backed users and Kubernetes are available when your
 environment needs them.
 
-This guide covers **SFTPWarden 1.5.1**. Check the
+This guide covers **SFTPWarden 1.5.2**. Check the
 [support matrix](docs/support-matrix.md) before upgrading an existing server.
 The [1.5 upgrade guide](docs/upgrading-to-1.5.md) explains when to update the
 runtime and watcher and how to bring existing accounts into the password manager.
