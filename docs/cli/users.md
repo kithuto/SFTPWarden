@@ -277,7 +277,7 @@ An account password can also serve FTP when selected. An FTP-only password
 cannot authenticate SFTP. All [account management operations](../providers.md#account-identity-in-all-user-schemas)
 work with v1 and v2 account passwords. Only v3 supports FTP-only scope.
 
-**Compatibility in 1.5.1.** The temporary alias `sftpwarden context password-manager`
+**Compatibility in 1.5.2.** The temporary alias `sftpwarden context password-manager`
 prints a warning to standard error. From 1.6, use only `sftpwarden password-manager`.
 
 | Command | Effect |
